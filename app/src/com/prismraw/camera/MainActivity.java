@@ -63,7 +63,7 @@ public final class MainActivity extends Activity implements CameraEngine.Listene
     private boolean superRawQa;
     private final InstantPerformance instantPerf=new InstantPerformance();private boolean instantProcessing;
     private double[] previewAudit;private int previewAuditCount;private long lastPreviewAudit;
-    private boolean cameraReady;private Size previewSize;private int selectedIndex;
+    private boolean cameraReady,cameraStartRequested;private Size previewSize;private int selectedIndex;
     private enum N7State { IDLE, ARMED, CAPTURING, PROCESSING }
     private N7State n7State=N7State.IDLE;
     private int n7Captured;
@@ -149,7 +149,7 @@ public final class MainActivity extends Activity implements CameraEngine.Listene
         observed=text("",11,TEXT);observed.setPadding(dp(12),0,0,0);readings.addView(observed);
         FrameLayout.LayoutParams readingsSize=new FrameLayout.LayoutParams(-2,dp(26),Gravity.TOP|Gravity.START);
         readingsSize.setMargins(dp(12),dp(10),dp(10),0);finder.addView(readings,readingsSize);
-        preview.setSurfaceTextureListener(new TextureView.SurfaceTextureListener(){public void onSurfaceTextureAvailable(SurfaceTexture t,int w,int h){startCamera();}public void onSurfaceTextureSizeChanged(SurfaceTexture t,int w,int h){transformPreview();}public boolean onSurfaceTextureDestroyed(SurfaceTexture t){if(engine!=null)engine.close();cameraReady=false;return true;}public void onSurfaceTextureUpdated(SurfaceTexture t){instantPerf.frame(instantProcessing);previewLookStats.frame();if(previewAudit!=null){long now=System.nanoTime();if(lastPreviewAudit!=0&&previewAuditCount<previewAudit.length)previewAudit[previewAuditCount++]=(now-lastPreviewAudit)/1e6;lastPreviewAudit=now;}}});
+        preview.setSurfaceTextureListener(new TextureView.SurfaceTextureListener(){public void onSurfaceTextureAvailable(SurfaceTexture t,int w,int h){startCameraIfNeeded();}public void onSurfaceTextureSizeChanged(SurfaceTexture t,int w,int h){transformPreview();}public boolean onSurfaceTextureDestroyed(SurfaceTexture t){cameraStartRequested=false;if(engine!=null)engine.close();cameraReady=false;return true;}public void onSurfaceTextureUpdated(SurfaceTexture t){instantPerf.frame(instantProcessing);previewLookStats.frame();if(previewAudit!=null){long now=System.nanoTime();if(lastPreviewAudit!=0&&previewAuditCount<previewAudit.length)previewAudit[previewAuditCount++]=(now-lastPreviewAudit)/1e6;lastPreviewAudit=now;}}});
         preview.setOnTouchListener(this::touchPreview);
         preview.setOnClickListener(v->{
             PointF point=previewClick;
@@ -225,12 +225,19 @@ public final class MainActivity extends Activity implements CameraEngine.Listene
         status=text("等待相机权限",11,TEXT);status.setGravity(Gravity.CENTER);status.setBackgroundColor(0x78171816);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);dock.addView(status,new LinearLayout.LayoutParams(-1,dp(26)));
     }
-    @Override protected void onResume(){super.onResume();if(deviceOrientation!=null&&deviceOrientation.canDetectOrientation())deviceOrientation.enable();resumed=true;showN7Fallback();lastInstantResult=InstantService.prefs(this).getString("result","");instantPerf.reset(captureMode);instantMain.post(instantPoll);HdrRenderService.listen(this,hdrFinished);showRenderError();refreshThumbnail();updateMode();grid.shown=getSharedPreferences("preferences",0).getBoolean("grid",true);grid.invalidate();gridKey.setSelected(grid.shown);gridKey.setAlpha(grid.shown?1f:.65f);if(getSharedPreferences("preferences",0).getBoolean("keepScreen",true))getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{Manifest.permission.CAMERA},41);else startCamera();}
-    @Override protected void onPause(){instantExposure.stop();if(deviceOrientation!=null)deviceOrientation.disable();previewLookStats.stop(this);previewStyle=-1;unregisterReceiver(hdrFinished);resumed=false;hideN7Fallback();clearFocusMark();instantPerf.save(getApplicationContext());instantMain.removeCallbacks(instantPoll);if(thumbnailRequest!=null)thumbnailRequest.cancel();cameraReady=false;if(n7State==N7State.ARMED)n7State=N7State.IDLE;refreshCaptureControls();if(engine!=null)engine.close();super.onPause();}
+    @Override protected void onResume(){super.onResume();if(deviceOrientation!=null&&deviceOrientation.canDetectOrientation())deviceOrientation.enable();resumed=true;showN7Fallback();lastInstantResult=InstantService.prefs(this).getString("result","");instantPerf.reset(captureMode);instantMain.post(instantPoll);HdrRenderService.listen(this,hdrFinished);showRenderError();refreshThumbnail();updateMode();grid.shown=getSharedPreferences("preferences",0).getBoolean("grid",true);grid.invalidate();gridKey.setSelected(grid.shown);gridKey.setAlpha(grid.shown?1f:.65f);if(getSharedPreferences("preferences",0).getBoolean("keepScreen",true))getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{Manifest.permission.CAMERA},41);else startCameraIfNeeded();}
+    @Override protected void onPause(){instantExposure.stop();if(deviceOrientation!=null)deviceOrientation.disable();previewLookStats.stop(this);previewStyle=-1;unregisterReceiver(hdrFinished);resumed=false;cameraStartRequested=false;hideN7Fallback();clearFocusMark();instantPerf.save(getApplicationContext());instantMain.removeCallbacks(instantPoll);if(thumbnailRequest!=null)thumbnailRequest.cancel();cameraReady=false;if(n7State==N7State.ARMED)n7State=N7State.IDLE;refreshCaptureControls();if(engine!=null)engine.close();super.onPause();}
     @Override protected void onDestroy(){thumbnailWorker.shutdownNow();if(engine!=null)engine.destroy();instantExposure.close();super.onDestroy();}
-    @Override public void onRequestPermissionsResult(int request,String[] names,int[] values){super.onRequestPermissionsResult(request,names,values);if(request==41&&values.length>0&&values[0]==PackageManager.PERMISSION_GRANTED)startCamera();else{state("需要相机权限才能取景和拍摄",false);new AlertDialog.Builder(this).setTitle("允许相机权限").setMessage("允许 JCam 使用相机取景和保存原始 DNG。你也可以在照片页导入已有 DNG。").setPositiveButton("应用设置",(d,w)->startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName())))).setNegativeButton("取消",null).show();}}
+    @Override public void onRequestPermissionsResult(int request,String[] names,int[] values){super.onRequestPermissionsResult(request,names,values);if(request!=41)return;if(values.length>0&&values[0]==PackageManager.PERMISSION_GRANTED)startCameraIfNeeded();else{state("需要相机权限才能取景和拍摄",false);new AlertDialog.Builder(this).setTitle("允许相机权限").setMessage("允许 JCam 使用相机取景和保存原始 DNG。你也可以在照片页导入已有 DNG。").setPositiveButton("应用设置",(d,w)->startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName())))).setNegativeButton("取消",null).show();}}
+    @Override public void onWindowFocusChanged(boolean focused){
+        super.onWindowFocusChanged(focused);
+        if(focused)startCameraIfNeeded();
+    }
+    private void startCameraIfNeeded(){if(!cameraStartRequested)startCamera();}
     private void startCamera(){
-        if(!resumed||!preview.isAvailable()||checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED)return;
+        cameraStartRequested=false;
+        if(!resumed||!hasWindowFocus()||preview==null||!preview.isAvailable()||checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED)return;
+        cameraStartRequested=true;
         clearFocusMark();
         cameraReady=false;
         refreshCaptureControls();

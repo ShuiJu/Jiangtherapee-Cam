@@ -22,6 +22,10 @@ import java.util.function.Consumer;
 
 final class CameraEngine {
     private static final long MAX_MANUAL_SHUTTER_NS = 62_500_000L;
+    private static final long OPEN_TIMEOUT_MS = 4000;
+    private static final long OPEN_RETRY_DELAY_MS = 500;
+    private static final long AVAILABILITY_TIMEOUT_MS = 10000;
+    private static final int MAX_OPEN_RETRIES = 3;
 
     interface Listener {
         void state(String text,boolean ready);
@@ -111,6 +115,9 @@ final class CameraEngine {
     private CameraDevice device;private CameraCaptureSession session;private ImageReader reader,lowGainReader;private Surface previewSurface;
     private ImageWriter remosaicWriter;
     private SurfaceTexture activeTexture;
+    private Runnable openTimeout, openRetry;
+    private CameraManager.AvailabilityCallback retryAvailability;
+    private int openRetries;
     private CaptureRequest.Builder repeating;private Lens lens;private int generation;private long captureSequence;private boolean ready,busy;
     private CameraCatalog.Output output=CameraCatalog.Output.DEFAULT;
     private CameraCatalog.Stream activeStream;
@@ -163,6 +170,7 @@ final class CameraEngine {
     void open(Lens selected, SurfaceTexture texture, CameraCatalog.Output selectedOutput) {
         worker.post(()->{
             output=selectedOutput;
+            openRetries=0;
             openWorker(selected,texture);
         });
     }
@@ -173,26 +181,131 @@ final class CameraEngine {
             return;
         }
         status("正在连接相机",false);
+        Log.i("JCamCamera", "Opening camera " + selected.openId + " for lens " + selected.id);
         try{
             manager.openCamera(lens.openId,new CameraDevice.StateCallback(){
-                public void onOpened(CameraDevice d){if(token!=generation){d.close();return;}device=d;configure(token,texture,0);}
-                public void onDisconnected(CameraDevice d){d.close();if(token==generation){closeWorker();status("相机已断开，请重新进入",false);}}
+                public void onOpened(CameraDevice d){
+                    if(token!=generation){d.close();return;}
+                    cancelOpenWait();
+                    device=d;
+                    configure(token,texture,0);
+                }
+                public void onDisconnected(CameraDevice d){
+                    d.close();
+                    if(token==generation) retryOpen(texture,"打开失败：相机已断开",true);
+                }
                 public void onError(CameraDevice d,int error){
                     d.close();if(token!=generation)return;
-                    if(error==ERROR_CAMERA_DEVICE||error==ERROR_CAMERA_DISABLED)routeFailed(texture,"相机暂不可用（"+error+"）");
-                    else {closeWorker();status("相机暂不可用（"+error+"）",false);}
+                    Log.w("JCamCamera", "Camera " + selected.openId + " callback error " + error);
+                    String message="相机暂不可用（"+error+"）";
+                    switch(error){
+                        case ERROR_CAMERA_IN_USE:
+                        case ERROR_MAX_CAMERAS_IN_USE:
+                            retryOpen(texture,"打开失败：相机正被占用",true);
+                            break;
+                        case ERROR_CAMERA_DEVICE:
+                            recoverOpenRoute(texture,message);
+                            break;
+                        case ERROR_CAMERA_SERVICE:
+                            retryOpen(texture,message,false);
+                            break;
+                        case ERROR_CAMERA_DISABLED:
+                            stopOpening("打开失败：系统已禁止相机访问");
+                            break;
+                        default:
+                            stopOpening(message);
+                    }
                 }
             },worker);
+            openTimeout=()->{
+                if(token==generation) recoverOpenRoute(texture,"打开失败：连接相机超时");
+            };
+            worker.postDelayed(openTimeout,OPEN_TIMEOUT_MS);
         }catch(IllegalArgumentException e){routeFailed(texture,"打开失败："+e.getMessage());}
         catch(CameraAccessException e){
-            if(e.getReason()==CameraAccessException.CAMERA_ERROR)routeFailed(texture,"打开失败："+e.getMessage());
-            else{closeWorker();status("打开失败："+e.getMessage(),false);}
+            Log.w("JCamCamera", "Cannot open camera " + selected.openId + " (" + e.getReason() + ")", e);
+            switch(e.getReason()){
+                case CameraAccessException.CAMERA_IN_USE:
+                case CameraAccessException.MAX_CAMERAS_IN_USE:
+                    retryOpen(texture,"打开失败：相机正被占用",true);
+                    break;
+                case CameraAccessException.CAMERA_DISCONNECTED:
+                    if(lens.alternative!=null)routeFailed(texture,"打开失败：相机已断开");
+                    else retryOpen(texture,"打开失败：相机已断开",true);
+                    break;
+                case CameraAccessException.CAMERA_ERROR:
+                    recoverOpenRoute(texture,"打开失败：相机设备异常");
+                    break;
+                case CameraAccessException.CAMERA_DISABLED:
+                    String detail=String.valueOf(e.getMessage()).toLowerCase(Locale.ROOT);
+                    if(detail.contains("from background"))
+                        retryOpen(texture,"打开失败：系统尚未允许前台相机访问",false);
+                    else if(detail.contains("sensor privacy"))
+                        stopOpening("打开失败：请开启系统相机访问");
+                    else
+                        stopOpening("打开失败：系统已禁止相机访问");
+                    break;
+                default:
+                    stopOpening("打开失败："+e.getMessage());
+            }
+        }catch(SecurityException e){
+            Log.w("JCamCamera", "Permission denied for camera " + selected.openId, e);
+            stopOpening("打开失败：请允许 JCam 使用相机");
         }catch(RuntimeException e){closeWorker();status("打开失败："+e.getMessage(),false);}
+    }
+    private void recoverOpenRoute(SurfaceTexture texture,String message){
+        if(lens.alternative!=null) routeFailed(texture,message);
+        else retryOpen(texture,message,false);
+    }
+    private void stopOpening(String message){
+        closeWorker();
+        status(message,false);
+    }
+    private void retryOpen(SurfaceTexture texture,String failure,boolean waitForAvailability){
+        if(openRetries>=MAX_OPEN_RETRIES){stopOpening(failure);return;}
+        Lens selected=lens;
+        closeWorker();
+        int token=generation;
+        int attempt=++openRetries;
+        Log.i("JCamCamera", "Waiting to reopen camera " + selected.openId + " (" + attempt + "/" + MAX_OPEN_RETRIES + "): " + failure);
+        status("等待相机恢复（"+attempt+"/"+MAX_OPEN_RETRIES+"）",false);
+        Runnable reopen=()->{
+            if(token==generation)openWorker(selected,texture);
+        };
+        if(!waitForAvailability){
+            openRetry=reopen;
+            worker.postDelayed(openRetry,OPEN_RETRY_DELAY_MS);
+            return;
+        }
+        retryAvailability=new CameraManager.AvailabilityCallback(){
+            @Override public void onCameraAvailable(String id){
+                if(token==generation&&this==retryAvailability&&selected.openId.equals(id))reopen.run();
+            }
+        };
+        openRetry=()->{
+            if(token==generation)stopOpening(failure);
+        };
+        worker.postDelayed(openRetry,AVAILABILITY_TIMEOUT_MS);
+        try{
+            manager.registerAvailabilityCallback(retryAvailability,worker);
+        }catch(RuntimeException e){
+            retryAvailability=null;
+            Log.w("JCamCamera", "Cannot observe availability for camera " + selected.openId, e);
+            stopOpening(failure);
+        }
+    }
+    private void cancelOpenWait(){
+        if(openTimeout!=null){worker.removeCallbacks(openTimeout);openTimeout=null;}
+        if(openRetry!=null){worker.removeCallbacks(openRetry);openRetry=null;}
+        if(retryAvailability!=null){
+            manager.unregisterAvailabilityCallback(retryAvailability);
+            retryAvailability=null;
+        }
     }
     private void routeFailed(SurfaceTexture texture,String message){
         Lens next=lens.alternative;
         if(next!=null){openWorker(next,texture);return;}
-        closeWorker();status(message,false);
+        stopOpening(message);
     }
     private void configure(int token,SurfaceTexture texture,int index){
         if(token!=generation)return;
@@ -1452,6 +1565,7 @@ final class CameraEngine {
         vivoHdrMetering = null;
     }
     private void closeWorker(){
+        cancelOpenWait();
         discardJsrSfBurst();
         failN7Capture("N7 拍摄已中止");
         clearVivoHdrMetering();
