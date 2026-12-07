@@ -77,7 +77,7 @@ final class VivoHdrProcessor {
                     new File(script, "vivo_hdr_export.py").getPath(), job.getPath());
             command.directory(job).redirectErrorStream(true).redirectOutput(log);
             Map<String, String> env = command.environment();
-            env.put("LD_LIBRARY_PATH", lib + ":" + runtime + "/links");
+            env.put("LD_LIBRARY_PATH", runtime + "/links");
             env.put("JTL_LIB", lib);
             env.put("PYTHONHOME", runtime.getPath());
             env.put("PYTHONPATH", script + ":" + runtime + "/stdlib.zip:" + runtime + "/python:" + runtime + "/jtl");

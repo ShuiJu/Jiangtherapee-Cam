@@ -17,14 +17,79 @@ final class InstantPreview {
  private static JSONObject manifest;private static final HashMap<String,Bitmap>luts=new HashMap<>();
  private static JSONObject manifest(Context c)throws Exception{if(manifest==null){try(InputStream in=c.getAssets().open("instant-preview/manifest.json");ByteArrayOutputStream out=new ByteArrayOutputStream()){byte[]b=new byte[4096];int n;while((n=in.read(b))!=-1)out.write(b,0,n);manifest=new JSONObject(new String(out.toByteArray(),StandardCharsets.UTF_8));}}return manifest;}
  private static Bitmap lut(Context c,String preset)throws Exception{Bitmap b=luts.get(preset);if(b==null){try(InputStream in=c.getAssets().open("instant-preview/"+manifest(c).getJSONObject(preset).getString("file"))){BitmapFactory.Options options=new BitmapFactory.Options();options.inScaled=false;options.inPreferredConfig=Bitmap.Config.ARGB_8888;b=BitmapFactory.decodeStream(in,null,options);}if(b==null||b.getWidth()!=289||b.getHeight()!=17)throw new IOException("Preview LUT dimensions");luts.put(preset,b);}return b;}
- static String apply(View view,String preset){if(view==null)return"none";try{if(Build.VERSION.SDK_INT>=31)view.setRenderEffect(null);if(view instanceof ImageView)((ImageView)view).clearColorFilter();if(view instanceof TextureView)((TextureView)view).setLayerPaint(null);if(preset==null||preset.isEmpty())return"none";if(!preset.equals("high")&&!preset.equals("low"))throw new IllegalArgumentException("preview preset");if(Build.VERSION.SDK_INT>=33){Api33.apply(view,lut(view.getContext(),preset));return"agsl_lut";}}catch(Exception|LinkageError e){Log.w("JCamPreview","GPU LUT unavailable; use simple preview",e);}if(preset==null||preset.isEmpty())return"none";try{JSONArray a=manifest(view.getContext()).getJSONObject(preset).getJSONArray("colorMatrix");float[]values=new float[20];for(int i=0;i<20;i++)values[i]=(float)a.getDouble(i);ColorMatrixColorFilter filter=new ColorMatrixColorFilter(values);if(view instanceof ImageView)((ImageView)view).setColorFilter(filter);else if(view instanceof TextureView){Paint paint=new Paint();paint.setColorFilter(filter);((TextureView)view).setLayerPaint(paint);}return"color_matrix";}catch(Exception e){Log.w("JCamPreview","Preview unavailable",e);return"none";}}
+ static String apply(View view,String preset){return apply(view,preset,false);}
+ static String apply(View view,String preset,boolean preserveCameraColor){
+  if(view==null)return "none";
+  if(Build.VERSION.SDK_INT>=33)Api33.clear(view);
+  else if(Build.VERSION.SDK_INT>=31)view.setRenderEffect(null);
+  if(view instanceof ImageView)((ImageView)view).clearColorFilter();
+  if(view instanceof TextureView)((TextureView)view).setLayerPaint(null);
+  if(preset==null||preset.isEmpty())return "none";
+  if(!preset.equals("high")&&!preset.equals("low"))throw new IllegalArgumentException("preview preset");
+  if(Build.VERSION.SDK_INT>=33){
+   try{
+    Api33.apply(view,lut(view.getContext(),preset),preserveCameraColor);
+    return preserveCameraColor?"agsl_tone":"agsl_lut";
+   }catch(Exception|LinkageError e){Log.w("JCamPreview","GPU LUT unavailable",e);}
+  }
+  if(preserveCameraColor)return "none";
+  try{
+   JSONArray matrix=manifest(view.getContext()).getJSONObject(preset).getJSONArray("colorMatrix");
+   float[] values=new float[20];
+   for(int i=0;i<values.length;i++)values[i]=(float)matrix.getDouble(i);
+   ColorMatrixColorFilter filter=new ColorMatrixColorFilter(values);
+   if(view instanceof ImageView)((ImageView)view).setColorFilter(filter);
+   else if(view instanceof TextureView){
+    Paint paint=new Paint();
+    paint.setColorFilter(filter);
+    ((TextureView)view).setLayerPaint(paint);
+   }
+   return "color_matrix";
+  }catch(Exception e){Log.w("JCamPreview","Preview unavailable",e);return "none";}
+ }
  static void exposure(View view,float value){if(Build.VERSION.SDK_INT>=33)Api33.exposure(view,value);}
- static boolean factory(View view){if(Build.VERSION.SDK_INT<33)return false;File f=new File(view.getContext().getFilesDir(),"instant-preview-factory.png");if(!f.isFile())return false;Bitmap b=BitmapFactory.decodeFile(f.getPath());if(b==null||b.getWidth()!=289||b.getHeight()!=17){if(b!=null)b.recycle();return false;}Api33.apply(view,b);return true;}
+ static boolean factory(View view){if(Build.VERSION.SDK_INT<33)return false;File f=new File(view.getContext().getFilesDir(),"instant-preview-factory.png");if(!f.isFile())return false;Bitmap b=BitmapFactory.decodeFile(f.getPath());if(b==null||b.getWidth()!=289||b.getHeight()!=17){if(b!=null)b.recycle();return false;}Api33.apply(view,b,false);return true;}
  @android.annotation.TargetApi(33) private static final class Api33 {
-  private static final String SOURCE="uniform shader content; uniform shader colorLut; uniform float exposureGain; half4 main(float2 p) { half4 s=content.eval(p); float3 rgb=clamp(float3(s.rgb)/max(float(s.a),0.0001),0.0,1.0); float r=rgb.r*16.0; float g=rgb.g*16.0; float b=rgb.b*16.0; float lo=floor(b); float hi=min(lo+1.0,16.0); float3 a=float3(colorLut.eval(float2(lo*17.0+r+0.5,g+0.5)).rgb); float3 z=float3(colorLut.eval(float2(hi*17.0+r+0.5,g+0.5)).rgb); return half4(clamp(mix(a,z,fract(b))*exposureGain,0.0,1.0)*float(s.a),s.a); }";
+  private static final String SOURCE =
+      "uniform shader content; uniform shader colorLut;\n" +
+      "uniform float exposureGain; uniform float preserveCameraColor;\n" +
+      "float3 lookup(float3 rgb) {\n" +
+      "  float3 index = rgb * 16.0;\n" +
+      "  float lo = floor(index.b);\n" +
+      "  float hi = min(lo + 1.0, 16.0);\n" +
+      "  float2 base = index.rg + 0.5;\n" +
+      "  float3 a = float3(colorLut.eval(base + float2(lo * 17.0, 0.0)).rgb);\n" +
+      "  float3 b = float3(colorLut.eval(base + float2(hi * 17.0, 0.0)).rgb);\n" +
+      "  return mix(a, b, fract(index.b));\n" +
+      "}\n" +
+      "half4 main(float2 p) {\n" +
+      "  half4 s = content.eval(p);\n" +
+      "  float3 rgb = clamp(float3(s.rgb) / max(float(s.a), 0.0001), 0.0, 1.0);\n" +
+      "  float3 adjusted;\n" +
+      "  if (preserveCameraColor > 0.5) {\n" +
+      "    float3 weights = float3(0.2126, 0.7152, 0.0722);\n" +
+      "    float luma = dot(rgb, weights);\n" +
+      "    float target = dot(lookup(float3(luma)), weights);\n" +
+      "    float headroom = 1.0 / max(max(rgb.r, max(rgb.g, rgb.b)), 0.0001);\n" +
+      "    adjusted = rgb * min(target * exposureGain / max(luma, 0.0001), headroom);\n" +
+      "  } else {\n" +
+      "    adjusted = clamp(lookup(rgb) * exposureGain, 0.0, 1.0);\n" +
+      "  }\n" +
+      "  return half4(adjusted * float(s.a), s.a);\n" +
+      "}\n";
   private static final WeakHashMap<View,RuntimeShader>active=new WeakHashMap<>();
+  static void clear(View view){active.remove(view);view.setRenderEffect(null);}
   static void exposure(View view,float value){RuntimeShader s=active.get(view);if(s!=null){s.setFloatUniform("exposureGain",value);view.setRenderEffect(RenderEffect.createRuntimeShaderEffect(s,"content"));view.invalidate();}}
-  static void apply(View view,Bitmap bitmap){BitmapShader lookup=new BitmapShader(bitmap,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP);lookup.setFilterMode(BitmapShader.FILTER_MODE_LINEAR);RuntimeShader shader=new RuntimeShader(SOURCE);shader.setFloatUniform("exposureGain",1f);active.put(view,shader);shader.setInputShader("colorLut",lookup);view.setRenderEffect(RenderEffect.createRuntimeShaderEffect(shader,"content"));}
+  static void apply(View view,Bitmap bitmap,boolean preserveCameraColor){
+   BitmapShader lookup=new BitmapShader(bitmap,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP);
+   lookup.setFilterMode(BitmapShader.FILTER_MODE_LINEAR);
+   RuntimeShader shader=new RuntimeShader(SOURCE);
+   shader.setFloatUniform("exposureGain",1f);
+   shader.setFloatUniform("preserveCameraColor",preserveCameraColor?1f:0f);
+   shader.setInputShader("colorLut",lookup);
+   view.setRenderEffect(RenderEffect.createRuntimeShaderEffect(shader,"content"));
+   active.put(view,shader);
+  }
  }
  static final class Stats {
   private final float[]intervals=new float[2000];private String preset="",backend="none";private long started,last,frames;private int count;

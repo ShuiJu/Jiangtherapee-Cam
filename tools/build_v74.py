@@ -24,8 +24,10 @@ RAWNR_LIBRARIES = (
     "libvdnn.so", "libvivo_raw_nr.so", "libvivo_raw_nr_cpu.so",
 )
 RUNTIME = "assets/jsr-sf-runtime.zip"
-RUNTIME_CHANGES = ("dng.py", "vivo_hdr_export.py")
+RUNTIME_CHANGES = ("dng.py", "vivo_hdr_export.py", "n7_align.py", "neif_aligned.py", "NEIF-LICENSE.txt")
 ARM64 = "lib/arm64-v8a/"
+N7_PRIORS = ("prior.tflite", "prior-compatible.tflite")
+RAWNR_PRIVATE_LIBS = "assets/rawnr-private-libs.txt"
 
 
 def sha256(path):
@@ -44,6 +46,8 @@ def main():
         parser.add_argument("--" + name, type=lambda value: Path(value).resolve(), required=True)
     parser.add_argument("--rawnr-lib", type=lambda value: Path(value).resolve(), action="append", default=[])
     parser.add_argument("--ndk-clang", type=lambda value: Path(value).resolve())
+    parser.add_argument("--n7-priors", type=Path, required=True,
+                        help="Directory with the HTP and LiteRT N7 Prior exports")
     args = parser.parse_args()
     libs = {path.name: path for path in args.rawnr_lib}
     if libs and (set(libs) != set(RAWNR_LIBRARIES) or len(libs) != len(args.rawnr_lib) or not args.ndk_clang):
@@ -55,6 +59,11 @@ def main():
             raise ValueError(f"Unexpected PD2547MA binary: {name}")
     if not os.environ.get("JCAM_SIGN_PASSWORD"):
         parser.error("Set JCAM_SIGN_PASSWORD to the V7.3 signing password")
+    priors = {"assets/n7v5/" + name: args.n7_priors.resolve() / name for name in N7_PRIORS}
+    for path in priors.values():
+        with path.open("rb") as model:
+            if model.read(8)[4:] != b"TFL3":
+                raise ValueError(f"Invalid N7 Prior asset: {path}")
     root = Path(__file__).resolve().parents[1]
     deps = sorted(args.java_deps.glob("*.jar"))
     tools, jdk = args.build_tools, args.jdk
@@ -94,7 +103,9 @@ def main():
             if any(ARM64 + name in base.namelist() for name in libs):
                 raise ValueError("RAWNR runtime overlaps the V7.3 native runtime")
             for entry in base.infolist():
-                if not entry.is_dir() and entry.filename.startswith(("lib/", "assets/")) and entry.filename != RUNTIME:
+                if entry.filename in priors:
+                    apk.write(priors[entry.filename], entry.filename, ZIP_STORED)
+                elif not entry.is_dir() and entry.filename.startswith(("lib/", "assets/")) and entry.filename != RUNTIME:
                     copy_entry(base, apk, entry)
             asset = work / "jsr-sf-runtime.zip"
             with ZipFile(BytesIO(base.read(RUNTIME))) as old, ZipFile(asset, "w", ZIP_DEFLATED) as new:
@@ -108,6 +119,8 @@ def main():
                 apk.write(path, path.name)
             for name, path in libs.items():
                 apk.write(path, ARM64 + name, ZIP_STORED)
+            if libs:
+                apk.writestr(RAWNR_PRIVATE_LIBS, "\n".join(sorted(libs)) + "\n")
         aligned, signed = work / "aligned.apk", work / "signed.apk"
         run(tools / "zipalign.exe", "-P", "16", "4", unsigned, aligned)
         signer = [*java, "-jar", tools / "lib/apksigner.jar"]

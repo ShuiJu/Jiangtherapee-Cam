@@ -1,5 +1,5 @@
 <?xml version='1.0' encoding='utf-8'?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.jcam.camera.beta" android:versionCode="39" android:versionName="7.4.0">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.jcam.camera.beta" android:versionCode="40" android:versionName="8.0.0">
   <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35" />
   <uses-permission android:name="android.permission.CAMERA" />
   <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
@@ -10,7 +10,7 @@
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
   <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
   <uses-feature android:name="android.hardware.camera.any" android:required="true" />
-  <application android:extractNativeLibs="true" android:name="com.prismraw.camera.JCamApplication" android:label="JCam V7.4" android:icon="@drawable/jcam_icon" android:theme="@style/PrismTheme" android:debuggable="false" android:allowBackup="false" android:largeHeap="true" android:supportsRtl="true" android:usesCleartextTraffic="false">
+  <application android:extractNativeLibs="true" android:name="com.prismraw.camera.JCamApplication" android:label="JCam V8" android:icon="@drawable/jcam_icon" android:theme="@style/PrismTheme" android:debuggable="false" android:allowBackup="false" android:largeHeap="true" android:supportsRtl="true" android:usesCleartextTraffic="false">
     <uses-native-library android:name="libcdsprpc.so" android:required="false"/>
     <uses-native-library android:name="libOpenCL.so" android:required="false"/>
     <uses-native-library android:name="libneuronusdk_adapter.mtk.so" android:required="false"/>

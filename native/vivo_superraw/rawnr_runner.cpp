@@ -105,9 +105,25 @@ bool output_signal(const char* path, uint16_t* pixels, size_t count) {
     return false;
 }
 
+void restore_bayer_grid(uint16_t* pixels, int width, int height, int flip) {
+    if (flip & 1) {
+        for (int y = 0; y < height; ++y) {
+            auto* row = pixels + static_cast<size_t>(y) * width;
+            std::reverse(row, row + width);
+        }
+    }
+    if (flip & 2) {
+        for (int y = 0; y < height / 2; ++y) {
+            auto* row = pixels + static_cast<size_t>(y) * width;
+            auto* opposite = pixels + static_cast<size_t>(height - 1 - y) * width;
+            std::swap_ranges(row, row + width, opposite);
+        }
+    }
+}
+
 int process(int width, int height, int reference, const std::vector<int>& batches,
             const char* output, float adrc, const std::array<float, 3>& wb,
-            const std::vector<Input>& inputs) {
+            const std::vector<Input>& inputs, int bayer_flip) {
     // The executable gets its own linker search path and exits after one capture.
     void* library = dlopen("libvivo_raw_nr.so", RTLD_NOW | RTLD_LOCAL);
     if (!library) {
@@ -191,6 +207,7 @@ int process(int width, int height, int reference, const std::vector<int>& batche
     std::printf("\nJCam RAWNR status=%d release=%d process_ms=%.3f samples=%zu complete=%d guard=%d\n",
                 status, released, process_ms, samples, complete, intact);
     if (status || released || !intact || !complete) return 5;
+    restore_bayer_grid(pixels, width, height, bayer_flip);
     return output_signal(output, pixels, samples) ? 0 : 6;
 }
 }  // namespace
@@ -199,6 +216,9 @@ int main(int argc, char** argv) {
     constexpr int first_frame = 10;
     constexpr int frame_arguments = 5;
     int width, height, reference;
+    int bayer_flip = 0;
+    const char* flip_env = std::getenv("JCAM_RAWNR_BAYER_FLIP");
+    if (flip_env && !integer(flip_env, 0, 3, bayer_flip)) return 1;
     float adrc;
     std::array<float, 3> wb;
     const int frame_count = (argc - first_frame) / frame_arguments;
@@ -229,5 +249,5 @@ int main(int argc, char** argv) {
             !positive(argv[at + 2], input.analog) || !positive(argv[at + 3], input.digital) ||
             !positive(argv[at + 4], input.exposure_ratio)) return 1;
     }
-    return process(width, height, reference, batches, argv[5], adrc, wb, inputs);
+    return process(width, height, reference, batches, argv[5], adrc, wb, inputs, bayer_flip);
 }

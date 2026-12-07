@@ -1,5 +1,13 @@
 # Jiangtherapee Cam · JCam
 
+## JCam V8
+
+[下载 APK](https://github.com/y-g-jiang/Jiangtherapee-Cam/releases/download/v8.0.0/JCam-V8.apk) · [更新日志与 SHA-256](https://github.com/y-g-jiang/Jiangtherapee-Cam/releases/tag/v8.0.0)
+
+JSR N7 在 RAW 配准后估计噪声，改善长焦暗光下的曝光。点按对焦后保持锁定，手动对焦时等镜头稳定再拍摄。公开版的拍摄菜单提供单帧 DNG 和 JSR N7。
+
+适用于 Android 10+ ARM64，版本号 8.0.0，版本码 40。
+
 ## JCam V7
 
 [下载 APK](https://github.com/y-g-jiang/Jiangtherapee-Cam/releases/download/v7.0.0/JCam-V7.apk) · [发布说明与 SHA-256](https://github.com/y-g-jiang/Jiangtherapee-Cam/releases/tag/v7.0.0)

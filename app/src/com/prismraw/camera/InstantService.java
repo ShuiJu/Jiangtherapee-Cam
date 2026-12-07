@@ -30,14 +30,20 @@ public final class InstantService extends JobService {
         return marked;
     }
     static synchronized void enqueue(Context c,Uri source,String preset)throws Exception{
-        enqueue(c,source,preset,new JSONObject(c.getSharedPreferences("instant-capture-tuning",0).getString(source.toString(),"{}")));
+        enqueue(c,source,preset,new JSONObject(c.getSharedPreferences("instant-capture-tuning",0).getString(source.toString(),"{}")),false);
     }
-    static synchronized void enqueue(Context c,Uri source,String preset,JSONObject capture)throws Exception{
+    static synchronized void enqueueCapture(Context c,Uri source,String preset,JSONObject capture)throws Exception{
+        enqueue(c,source,preset,capture,true);
+    }
+    private static void enqueue(Context c,Uri source,String preset,JSONObject capture,boolean fromCamera)throws Exception{
         if(busy(c))throw new IOException("一瞬正在处理，请稍后再试");
         if(!preset.equals("high")&&!preset.equals("low"))throw new IOException("未知一瞬风格");
         if(capture.length()>0){android.content.SharedPreferences saved=c.getSharedPreferences("instant-capture-tuning",0);android.content.SharedPreferences.Editor e=saved.edit();if(saved.getAll().size()>=128)e.clear();e.putString(source.toString(),capture.toString()).apply();}
         PersistableBundle data=new PersistableBundle();data.putString("source",source.toString());data.putString("preset",preset);
         data.putString("captureTuning",capture.toString());
+        data.putBoolean("fromCamera",fromCamera);
+        boolean lock5000K=c.getSharedPreferences("processing",0).getBoolean("instant5000K",true);
+        data.putBoolean("lock5000K",fromCamera?capture.optBoolean("requested5000K",lock5000K):lock5000K);
         data.putString("backend",InstantBackend.requested(c));
         data.putString("id",java.util.UUID.randomUUID().toString());
         JobInfo job=new JobInfo.Builder(JOB,new ComponentName(c,InstantService.class)).setExtras(data).setOverrideDeadline(0).build();
@@ -107,7 +113,10 @@ public final class InstantService extends JobService {
         final InstantM9.Prepared m9;
         if(InstantM9.raw(input)){
             prefs(this).edit().putString("message","正在显影 RAW · 原片已保留").apply();
-            m9=InstantM9.prepare(this,input,job,new JSONObject(args.getString("captureTuning","{}")));
+            JSONObject settings=new JSONObject(args.getString("captureTuning","{}"));
+            boolean lock5000K=getSharedPreferences("processing",0).getBoolean("instant5000K",true);
+            settings.put("lock5000K",args.getBoolean("lock5000K",lock5000K));
+            m9=InstantM9.prepare(this,input,job,settings);
             if(stopped){m9.bitmap.recycle();throw new IOException("处理已中断");}
         }else m9=null;
         File identity=new File(getApplicationInfo().nativeLibraryDir,"libjcam_instant_identity.so");
@@ -135,8 +144,9 @@ public final class InstantService extends JobService {
         boolean jpeg=backend.equals("tflite");
         File image=new File(out,jpeg?"result.jpg":"result.png"),report=new File(out,"report.json");
         JSONObject receipt=new JSONObject(new String(Files.readAllBytes(report.toPath()),StandardCharsets.UTF_8));
+        boolean cameraRaw=m9!=null&&args.getBoolean("fromCamera",false);
         if(m9!=null){InstantM9.attachProfile(this,image);receipt.put("m9Frontend",m9.receipt).put("leicaSnapshotApplied",true).put("image_preparation","Per-file RAW black/white, CFA gain maps, source/target DCP, OffLineM9 AE/TMC/CC/TDL/Gamma/CV").put("outputColorSpace","Display P3 native chain").put("output_sha256",sha(image));
-            Files.copy(new File(job,"preview-lut.png").toPath(),new File(getFilesDir(),"instant-preview-factory.png").toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            if(cameraRaw)Files.copy(new File(job,"preview-lut.png").toPath(),new File(getFilesDir(),"instant-preview-factory.png").toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         }
         receipt.put("engine",backend).put("requestedBackend",choice);if(!fallback.isEmpty())receipt.put("automaticFallback",fallback);
         if(!receipt.optString("status").equals("passed")||!receipt.getJSONObject("stages").getBoolean("colorfix")||!image.isFile())
@@ -154,7 +164,9 @@ public final class InstantService extends JobService {
         android.util.Log.i("JCamInstant","Saved image: wall="+seconds+"s, input="+inputSeconds+"s, raw="+(m9==null?0:m9.receipt.optDouble("prepareWallSeconds"))+"s, render="+receipt.optDouble("render_seconds")+"s, finish="+receipt.optDouble("finish_seconds")+"s, save="+receipt.getDouble("mediaSaveSeconds")+"s");
         receipt.put("backend","app-uid-no-su").put("appUid",android.os.Process.myUid()).put("appWallSeconds",seconds).put("source",source.toString()).put("result",result.toString()).put("runtimeSha256",jpeg?InstantNpuRuntime.identity(this):InstantCpuRuntime.digest(this));
         RawStore.audit(this,"instant-last.json",receipt);
-        prefs(this).edit().putString("state","passed").putString("result",result.toString()).putString("message",String.format(java.util.Locale.CHINA,"一瞬已保存 · %.1f 秒",seconds)).apply();
+        prefs(this).edit().putString("state","passed").putString("result",result.toString())
+                .putString("captureResultPreset",cameraRaw?preset:"")
+                .putString("message",String.format(java.util.Locale.CHINA,"一瞬已保存 · %.1f 秒",seconds)).apply();
         // Keep the small numerical receipt and native log, release decoded copies.
         input.delete();image.delete();new File(out,"input_srgb.png").delete();
     }

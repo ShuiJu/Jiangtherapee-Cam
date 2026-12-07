@@ -30,9 +30,20 @@ final class VivoNight {
                 && new File(lib, "libvivo_raw_nr_cpu.so").isFile();
     }
 
+    static int bayerFlip(String cfa) throws IOException {
+        switch (cfa) {
+            case "RGGB": return 0;
+            case "GRBG": return 1;
+            case "GBRG": return 2;
+            case "BGGR": return 3;
+            default: throw new IOException("夜景需要标准 Bayer RAW");
+        }
+    }
+
     static void merge(Context context, VivoHdrBurst burst, VivoHdrBurst.Inputs inputs) throws Exception {
-        if (inputs.files.length != FRAME_COUNT || inputs.counts.length != 1 || !"RGGB".equals(inputs.cfa))
-            throw new IOException("夜景需要完整的 8 帧 RGGB");
+        if (inputs.files.length != FRAME_COUNT || inputs.counts.length != 1)
+            throw new IOException("夜景需要完整的 8 帧同曝光 RAW");
+        int flip = bayerFlip(inputs.cfa);
         Range<Integer> isoRange = burst.characteristics.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);
         if (isoRange == null || isoRange.getLower() <= 0) throw new IOException("缺少夜景传感器 ISO 范围");
         int baseIso = isoRange.getLower();
@@ -59,6 +70,7 @@ final class VivoNight {
         ProcessBuilder command = new ProcessBuilder(args).directory(lib).redirectErrorStream(true).redirectOutput(log);
         command.environment().put("LD_LIBRARY_PATH", lib.getPath());
         command.environment().put("LD_PRELOAD", new File(lib, DEPENDENCY).getPath());
+        command.environment().put("JCAM_RAWNR_BAYER_FLIP", Integer.toString(flip));
         Process process = command.start();
         try {
             if (!process.waitFor(30, TimeUnit.SECONDS)) throw new IOException("夜景 RAWNR 处理超时");

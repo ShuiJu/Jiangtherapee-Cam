@@ -101,6 +101,8 @@ def main():
  jsr_sources['classic_tables.json']=(args.jsr_source/'JSR_V19.2.1/resources/classic2x' if args.jsr_source else classic_source)/'classic_tables.json'
  jsr_sources['run.py']=ROOT/'mobile-jsr-sf/run.py'
  jsr_sources['n7_align.py']=ROOT/'mobile-jsr-sf/n7_align.py'
+ jsr_sources['neif_aligned.py']=ROOT/'mobile-jsr-sf/neif_aligned.py'
+ jsr_sources['NEIF-LICENSE.txt']=ROOT/'mobile-jsr-sf/NEIF-LICENSE.txt'
  jsr_sources['n7_dng.py']=ROOT/'mobile-jsr-sf/n7_dng.py'
  jsr_sources['dng.py']=ROOT/'mobile-jsr-sf/dng.py'
  jsr_sources['vivo_hdr_export.py']=ROOT/'mobile-jsr-sf/vivo_hdr_export.py'

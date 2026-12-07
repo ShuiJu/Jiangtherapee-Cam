@@ -39,6 +39,22 @@ def write_alignment(job, accepted, positions):
         positions.tofile(out)
 
 
+def measure_noise(job, width, height, accepted, positions):
+    start = monotonic()
+    from neif_aligned import estimate, fit_profile
+
+    def load(frame):
+        return (np.memmap(job / f"{frame}.f32", dtype="<f4", mode="r"),
+                np.memmap(job / f"{frame}.u8", dtype="u1", mode="r"))
+
+    curves = estimate(width, height, accepted, positions, load)
+    phases = []
+    for phase in curves:
+        status = {}
+        phases.append(dict(fit_profile(phase, status), pairCurves=len(phase), **status))
+    return dict(phases=phases, alignedFrames=int(accepted.sum()), ms=round(1000 * (monotonic() - start), 2))
+
+
 def meter_exposure(job, spec, opcodes):
     width, height = spec["width"], spec["height"]
     raw = np.memmap(job / "0.f32", mode="r", dtype="<f4", shape=(height, width))
@@ -154,6 +170,12 @@ def main(job):
         "validBlocks": [r.valid_block_count for r in aligned.frames],
         "stagesSeconds": times,
     }), flush=True)
+    if spec.get("measureNoise"):
+        try:
+            noise = measure_noise(job, w, h, accepted, positions)
+            (job / "n7-neif.json").write_text(json.dumps(noise, allow_nan=False), encoding="utf-8")
+        except (OSError, ValueError, ImportError, MemoryError, np.linalg.LinAlgError) as error:
+            print("N7_NEIF unavailable:", error, flush=True)
 
 
 if __name__ == "__main__":

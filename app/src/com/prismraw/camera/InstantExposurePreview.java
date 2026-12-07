@@ -14,11 +14,11 @@ final class InstantExposurePreview {
  void close(){stop();worker.shutdown();}
  void maybe(Activity a,TextureView view,int mode,boolean ready){String wanted=mode==6?"high":mode==7?"low":"";if(!wanted.equals(preset)){stop();preset=wanted;InstantPreview.exposure(view,1);}}
  void capture(TextureView view){Bitmap b=view.getBitmap(240,320);if(b!=null){capturedScene=mean(b);capturedAt=SystemClock.elapsedRealtime();b.recycle();}}
- void tableChanged(){gain=1;}
- void result(Activity a,TextureView view,Uri uri){
+ void result(Activity a,TextureView view,Uri uri,boolean locked5000K){
   if(preset.isEmpty()||capturedAt==0||SystemClock.elapsedRealtime()-capturedAt>20000)return;
   Bitmap current=view.getBitmap(240,320);if(current==null)return;double scene=mean(current);current.recycle();
   if(Math.abs(Math.log(scene/Math.max(.001,capturedScene))/Math.log(2))>.2)return;
+  if(locked5000K&&InstantPreview.factory(view))gain=1;
   int token=generation;Rect rect=new Rect();if(!view.getGlobalVisibleRect(rect)||rect.isEmpty())return;Bitmap shown=Bitmap.createBitmap(240,320,Bitmap.Config.ARGB_8888);
   PixelCopy.request(a.getWindow(),rect,shown,status->{if(status!=PixelCopy.SUCCESS||token!=generation){shown.recycle();return;}double visible=mean(shown);shown.recycle();double previous=gain;worker.execute(()->{Bitmap finalImage=null;try{
    finalImage=GalleryThumbnails.decode(a,uri,false,false,720,new CancellationSignal());if(finalImage==null)return;double target=mean(finalImage),value=Math.max(.2,Math.min(3,previous*target/Math.max(.005,visible)));

@@ -3,12 +3,10 @@ package com.prismraw.camera;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Matrix;
-import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CaptureResult;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.util.Log;
-import android.util.Pair;
 
 import org.json.JSONObject;
 import org.json.JSONArray;
@@ -36,7 +34,7 @@ import java.util.List;
 /** Produces a full-resolution N7 V5 linear DNG and JPEG from the selected RAW frames. */
 final class N7Job {
     private static final String TAG = "JCamN7";
-    private static final String WEIGHTS = "N7-N20 Fast-steered EMA 5600";
+    private static final String WEIGHTS = "N7-N20 Fast-steered noise-mismatch EMA 24800";
     private static final String[] STAGES = {"setupAndRegistrationMs", "frameCheckMs", "featuresMs",
         "priorMs", "renderMs", "nativeMs", "peakRssKiB", "tiles", "graphCells", "haloCells",
         "frameInferenceMs", "mappedInputs", "copiedInputs", "lookaheadSubmitMs", "registeredFrames",
@@ -49,6 +47,7 @@ final class N7Job {
     private final Progress listener;
     private final File alignmentLog;
     private Process matcher;
+    private boolean alignmentReady;
 
     private N7Job(Progress listener, File job) {
         this.listener = listener;
@@ -89,14 +88,15 @@ final class N7Job {
             int width=first.width, height=first.height, flip=first.flip;
             int[] phase=first.phase;
             float[] noise = new float[batch.frames.length * 8];
-            int noiseFallbackPhases = noiseProfile(batch, phase, noise);
+            boolean measureNoise = temporalNoiseEnabled(context);
+            noiseProfile(batch, noise);
             double[] color=DngColor.cameraToSrgb(first.metadata,new EditRecipe());
             for(Decoded next:inputs) {
                 if(width!=next.width || height!=next.height || flip!=next.flip)
                     throw new IOException("连拍 RAW 的尺寸或方向发生变化");
                 if(!Arrays.equals(phase,next.phase)) throw new IOException("连拍 RAW 的 CFA 发生变化");
             }
-            worker.startAlignment(context.getApplicationContext(), batch, inputs, color, job);
+            worker.startAlignment(context.getApplicationContext(), batch, inputs, color, job, measureNoise);
             long inputMs = SystemClock.elapsedRealtime() - started;
             boolean rotate = flip == 5 || flip == 6;
             int jpegWidth = 2 * (rotate ? height : width);
@@ -110,6 +110,7 @@ final class N7Job {
                 Files.copy(source, kernel.toPath());
             }
             long acceleratorMs = SystemClock.elapsedRealtime() - acceleratorStart;
+            JSONObject temporalNoise = worker.temporalNoise(job, first, batch.frames.length, noise, measureNoise);
             double[] values = worker.runNative(htp, kernel.getPath(), job.getPath(), width, height,
                 flip, phase, noise, color, batch.n7PreviewExposureScale, bitmap, 320);
             for (int i = 0; i < inputs.length; i++) {
@@ -158,7 +159,8 @@ final class N7Job {
                 .put("publishMs", SystemClock.elapsedRealtime() - publishStart)
                 .put("processingMs", SystemClock.elapsedRealtime() - started)
                 .put("networkBackend", htp.backend()).put("weights", WEIGHTS)
-                .put("registration", "Classic ARM NEON").put("noiseFallbackPhases", noiseFallbackPhases);
+                .put("registration", "Classic ARM NEON").put("noisePrior", "ISO calibration")
+                .put("temporalNoise", temporalNoise);
             for (int i = 0; i < STAGES.length; i++) metrics.put(STAGES[i], values[i]);
             Log.i(TAG, metrics.toString());
             RawStore.audit(context, "n7-processing.json", metrics);
@@ -223,7 +225,8 @@ final class N7Job {
         return new File(job, "result.dng");
     }
 
-    private void startAlignment(Context app, JsrSfBurst batch, Decoded[] inputs, double[] color, File job) throws Exception {
+    private void startAlignment(Context app, JsrSfBurst batch, Decoded[] inputs, double[] color, File job,
+                                boolean measureNoise) throws Exception {
         Decoded reference = inputs[0];
         Integer iso = batch.results[0].get(CaptureResult.SENSOR_SENSITIVITY);
         JSONArray frameSpecs = new JSONArray();
@@ -231,7 +234,8 @@ final class N7Job {
         JSONObject spec = new JSONObject().put("width", reference.width).put("height", reference.height)
             .put("iso", iso == null || iso <= 0 ? 100 : iso)
             .put("cfa", new JSONArray(reference.phase)).put("frames", frameSpecs)
-            .put("renderExposureScale", batch.n7PreviewExposureScale);
+            .put("renderExposureScale", batch.n7PreviewExposureScale)
+            .put("measureNoise", measureNoise);
         if (batch.n7AutoEv != null) {
             spec.put("autoEv", batch.n7AutoEv).put("cameraToSrgb", new JSONArray(color));
         }
@@ -240,11 +244,13 @@ final class N7Job {
     }
 
     void awaitAlignment() throws IOException, InterruptedException {
+        if (alignmentReady) return;
         int status = matcher.waitFor();
         if (alignmentLog.length() > 0 && alignmentLog.length() < 64 * 1024) {
             for (String line : Files.readAllLines(alignmentLog.toPath(), StandardCharsets.UTF_8)) Log.i(TAG, line);
         }
         if (status != 0) throw new IOException("Classic NEON 配准失败，退出码 " + status);
+        alignmentReady = true;
     }
 
     private void stopAlignment() {
@@ -262,57 +268,104 @@ final class N7Job {
         if (interrupted) Thread.currentThread().interrupt();
     }
 
-    private static int noiseProfile(JsrSfBurst batch, int[] phase, float[] values) {
-        Integer layout = batch.characteristics.get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT);
-        int phaseOffset = noisePhaseOffset(layout, phase);
-        int fallbackPhases = 0;
+    private static void noiseProfile(JsrSfBurst batch, float[] values) {
         for (int f = 0; f < batch.frames.length; ++f) {
-            Pair<Double, Double>[] profile = batch.results[f].get(CaptureResult.SENSOR_NOISE_PROFILE);
             Integer iso = batch.results[f].get(CaptureResult.SENSOR_SENSITIVITY);
-            fallbackPhases += writeNoise(values, 8*f, profile, phaseOffset, iso);
+            writeNoise(values, 8*f, iso);
         }
-        return fallbackPhases;
     }
 
-    static int noisePhaseOffset(Integer layout, int[] phase) {
-        if(layout == null) return 0;
-        int sensorRed;
-        switch (layout) {
-            case CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_RGGB: sensorRed = 0; break;
-            case CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_GRBG: sensorRed = 1; break;
-            case CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_GBRG: sensorRed = 2; break;
-            case CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_BGGR: sensorRed = 3; break;
-            default: return 0;
+    private JSONObject temporalNoise(File job, Decoded reference, int frames, float[] noise,
+                                     boolean measureNoise) throws Exception {
+        JSONObject summary = new JSONObject();
+        if (!measureNoise) return summary.put("mode", "iso_calibration");
+        awaitAlignment();
+        long started = SystemClock.elapsedRealtime();
+        double black = 0;
+        for (int p = 0; p < 4; p++) black += reference.classic.getJSONArray(p).getDouble(0) / 4;
+        // The f32 plane is already normalized per pixel. This span only scales the statistics.
+        double span = reference.metadata.getDouble("white") - black;
+        JSONObject neif = readNeif(job);
+        JSONArray neifPhases = neif.optJSONArray("phases");
+        summary.put("neif", neif);
+        double[] neifRead = new double[4], neifShot = new double[4];
+        boolean needsFallback = false;
+        for (int p = 0; p < 4; p++) {
+            JSONObject phase = neifPhases == null ? null : neifPhases.optJSONObject(p);
+            if (phase != null) {
+                neifRead[p] = positiveVariance(phase.optDouble("readVariance", 0));
+                neifShot[p] = positiveVariance(phase.optDouble("shot", 0));
+            }
+            needsFallback |= neifRead[p] == 0 || neifShot[p] == 0;
         }
-        // Camera2 uses sensor CFA positions. Translate them if the active RAW is cropped by an odd offset.
-        for (int p = 0; p < 4; ++p) {
-            if (phase[p] == 0) return p ^ sensorRed;
+        N7TemporalNoise.Estimate estimate = new N7TemporalNoise.Estimate();
+        if (needsFallback) {
+            try {
+                estimate = N7TemporalNoise.estimate(job, reference.width, reference.height, frames, span, noise);
+            } catch (IOException error) {
+                Log.w(TAG, "N7 temporal noise could not read the aligned RAW samples", error);
+            }
         }
-        return 0;
+        N7TemporalNoise.Phase[] phases = estimate.phases;
+        JSONArray measurements = new JSONArray();
+        int reads = 0, shots = 0;
+        for (int p = 0; p < phases.length; p++) {
+            N7TemporalNoise.Phase sample = phases[p];
+            double read = neifRead[p] > 0 ? neifRead[p] : sample.read;
+            double shot = neifShot[p] > 0 ? neifShot[p] : sample.shot;
+            JSONObject phase = new JSONObject().put("phase", p).put("stableTiles", sample.tiles)
+                .put("darkTiles", sample.dark).put("brightTiles", sample.bright)
+                .put("rowVariance", sample.row).put("fallbackShot", noise[p])
+                .put("fallbackReadVariance", noise[p + 4]);
+            if (read > 0) {
+                reads++;
+                phase.put("readSource", neifRead[p] > 0 ? "NEIF" : "N7")
+                    .put("readVariance", read).put("readSigmaDn", Math.sqrt(read) * span);
+                for (int f = 0; f < frames; f++) noise[8 * f + 4 + p] = (float) read;
+            }
+            if (shot > 0) {
+                shots++;
+                phase.put("shotSource", neifShot[p] > 0 ? "NEIF" : "N7").put("shot", shot);
+                for (int f = 0; f < frames; f++) noise[8 * f + p] = (float) shot;
+            }
+            measurements.put(phase);
+        }
+        summary.put("mode", "aligned_temporal").put("frames", frames)
+            .put("alignedFrames", neif.optInt("alignedFrames", estimate.alignedFrames)).put("spanDn", span)
+            .put("readPhases", reads).put("shotPhases", shots).put("phases", measurements)
+            .put("ms", SystemClock.elapsedRealtime() - started);
+        Log.i(TAG, "N7_TEMPORAL_NOISE " + summary);
+        return summary;
     }
 
-    static int writeNoise(float[] values, int offset, Pair<Double, Double>[] profile, int phaseOffset, Integer iso) {
+    private static double positiveVariance(double value) {
+        return value > 0 && Double.isFinite(value) ? value : 0;
+    }
+
+    private static boolean temporalNoiseEnabled(Context context) {
+        return context.getSharedPreferences("preferences", Context.MODE_PRIVATE)
+            .getBoolean(N7TemporalNoise.PREFERENCE, true);
+    }
+
+    private static JSONObject readNeif(File job) {
+        File report = new File(job, "n7-neif.json");
+        if (!report.isFile()) return new JSONObject();
+        try {
+            return new JSONObject(new String(Files.readAllBytes(report.toPath()), StandardCharsets.UTF_8));
+        } catch (IOException | org.json.JSONException error) {
+            Log.w(TAG, "Could not read the NEIF estimate", error);
+            return new JSONObject();
+        }
+    }
+
+    private static void writeNoise(float[] values, int offset, Integer iso) {
         // Same electron-domain curve as mobile-jsr-sf/run.py, expressed in normalized RAW units.
         int sensitivity = iso == null || iso <= 0 ? 100 : iso;
         double fullwell = 43900.0 * 50.0 / sensitivity;
         double stops = Math.log(sensitivity / 50.0) / Math.log(2.0);
         double read = 20.0 * Math.pow(0.25, Math.max(0.0, Math.min(1.0, stops / 5.0)));
-        float fallbackShot = (float) (1.0 / fullwell);
-        float fallbackRead = (float) Math.pow(read / fullwell, 2);
-        int fallbackPhases = 0;
-        for (int p = 0; p < 4; ++p) {
-            int c = p ^ phaseOffset;
-            Pair<Double, Double> measured = profile != null && c < profile.length ? profile[c] : null;
-            float shot = measured == null || measured.first == null ? Float.NaN : measured.first.floatValue();
-            float variance = measured == null || measured.second == null || measured.second < 0
-                ? Float.NaN : measured.second.floatValue();
-            boolean hasShot = Float.isFinite(shot) && shot > 0;
-            boolean hasRead = Float.isFinite(variance);
-            values[offset + p] = hasShot ? shot : fallbackShot;
-            values[offset + 4 + p] = hasRead ? variance : fallbackRead;
-            if (!hasShot || !hasRead) ++fallbackPhases;
-        }
-        return fallbackPhases;
+        Arrays.fill(values, offset, offset + 4, (float) (1.0 / fullwell));
+        Arrays.fill(values, offset + 4, offset + 8, (float) Math.pow(read / fullwell, 2));
     }
 
     private static final class Decoded {

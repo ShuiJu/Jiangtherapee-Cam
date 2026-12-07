@@ -41,6 +41,7 @@ public final class MainActivity extends Activity implements CameraEngine.Listene
     private static final String N7_PLATFORM_NOTICE_SHOWN="n7PlatformNoticeShown";
     private static final String SUPER_RAW_LABEL="SuperRAW";
     private static final String NIGHT_LABEL="夜景";
+    private static final boolean SHOW_NIGHT_MODE=false;
     private final BroadcastReceiver hdrFinished=new BroadcastReceiver(){
         @Override public void onReceive(Context context,Intent intent){refreshThumbnail();showRenderError();}
     };
@@ -66,6 +67,8 @@ public final class MainActivity extends Activity implements CameraEngine.Listene
     private final InstantPerformance instantPerf=new InstantPerformance();private boolean instantProcessing;
     private double[] previewAudit;private int previewAuditCount;private long lastPreviewAudit;
     private boolean cameraReady,cameraStartRequested;private Size previewSize;private int selectedIndex;
+    private String cameraUnavailableMessage="相机正在准备，请稍后再试";
+    private Toast nightNotice;
     private enum N7State { IDLE, ARMED, CAPTURING, PROCESSING }
     private N7State n7State=N7State.IDLE;
     private int n7Captured;
@@ -83,7 +86,15 @@ public final class MainActivity extends Activity implements CameraEngine.Listene
     private final Runnable instantPoll=new Runnable(){public void run(){
         if(!resumed)return;
         String result=InstantService.prefs(MainActivity.this).getString("result","");
-        if(!result.isEmpty()&&!result.equals(lastInstantResult)){lastInstantResult=result;if(CaptureStyles.instantPreset(activeSingleStyle())!=null){if(InstantPreview.factory(preview))instantExposure.tableChanged();instantExposure.result(MainActivity.this,preview,Uri.parse(result));}refreshThumbnail(Uri.parse(result));}
+        if(!result.isEmpty()&&!result.equals(lastInstantResult)){
+            lastInstantResult=result;
+            Uri image=Uri.parse(result);
+            SharedPreferences instantPrefs=InstantService.prefs(MainActivity.this);
+            String preset=CaptureStyles.instantPreset(activeSingleStyle());
+            if(preset!=null && preset.equals(instantPrefs.getString("captureResultPreset","")))
+                instantExposure.result(MainActivity.this,preview,image,instant5000KLocked());
+            refreshThumbnail(image);
+        }
         boolean wasInstant=instantProcessing;instantProcessing=InstantService.busy(MainActivity.this);
         if(instantProcessing||wasInstant)status.setText(InstantService.prefs(MainActivity.this).getString("message","一瞬处理中"));
         instantExposure.maybe(MainActivity.this,preview,activeSingleStyle(),cameraReady);instantMain.postDelayed(this,500);
@@ -112,7 +123,7 @@ public final class MainActivity extends Activity implements CameraEngine.Listene
         return availableMode(mode,superRawQa,night)?mode:SINGLE_DNG;
     }
     private static boolean availableMode(int mode,boolean superRawQa,boolean night) {
-        return mode==SINGLE_DNG||mode==N7||(mode==SUPER_RAW&&superRawQa)||(mode==NIGHT&&night);
+        return mode==SINGLE_DNG||mode==N7||(mode==SUPER_RAW&&superRawQa)||(mode==NIGHT&&SHOW_NIGHT_MODE&&night);
     }
     @Override protected void onSaveInstanceState(Bundle state){super.onSaveInstanceState(state);state.putInt("sessionMode",captureMode);state.putBoolean("n7Armed",n7State==N7State.ARMED);}
     private TextView text(String value,int size,int color){TextView v=new TextView(this);v.setText(value);v.setTextColor(color);v.setTextSize(size);v.setGravity(Gravity.CENTER_VERTICAL);v.setFontFeatureSettings("tnum");return v;}
@@ -242,6 +253,7 @@ public final class MainActivity extends Activity implements CameraEngine.Listene
         cameraStartRequested=true;
         clearFocusMark();
         cameraReady=false;
+        cameraUnavailableMessage="正在连接相机，请稍后再试";
         refreshCaptureControls();
         try{
             if(engine==null){engine=new CameraEngine(this,this);selectedIndex=CameraCatalog.main(engine.lenses);buildLenses();}
@@ -304,11 +316,15 @@ public final class MainActivity extends Activity implements CameraEngine.Listene
         return false;
     }
     private void buildLenses(){lensRow.removeAllViews();int index=0;for(CameraEngine.Lens l:engine.lenses){final int i=index++;Button b=button(l.label(),v->{if(!resumed)return;selectedIndex=i;startCamera();});b.setContentDescription("镜头 "+l.label()+"，相机 "+l.id);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(dp(68),dp(48));p.setMargins(0,0,dp(2),0);lensRow.addView(b,p);}}
-    @Override public void state(String message,boolean ready){if(isFinishing()||isDestroyed())return;cameraReady=ready&&resumed;status.setText(message);refreshCaptureControls();slider.setEnabled(cameraReady&&!(parameter.equals("EV")&&manual));boolean lensRecoverable=message.startsWith("该镜头")||message.startsWith("相机会话失败")||message.startsWith("打开失败")||message.startsWith("预览启动失败")||message.startsWith("相机暂不可用");
+    @Override public void state(String message,boolean ready){if(isFinishing()||isDestroyed())return;cameraReady=ready&&resumed;if(!ready)cameraUnavailableMessage=message;status.setText(message);refreshCaptureControls();slider.setEnabled(cameraReady&&!(parameter.equals("EV")&&manual));boolean lensRecoverable=message.startsWith("该镜头")||message.startsWith("相机会话失败")||message.startsWith("打开失败")||message.startsWith("预览启动失败")||message.startsWith("相机暂不可用");
         for(int i=0;i<lensRow.getChildCount();i++)lensRow.getChildAt(i).setEnabled(cameraReady||lensRecoverable);}
     @Override public void opened(CameraEngine.Lens opened,Size size,Size rawSize){if(!resumed)return;lens=opened;
-        if((captureMode==N7&&!engine.jsrSfAvailable)||(captureMode==SUPER_RAW&&!engine.vivoHdrAvailable)
-                ||(captureMode==NIGHT&&!engine.nightAvailable))chooseMode(SINGLE_DNG);
+        if(captureMode==NIGHT&&!engine.nightAvailable){
+            chooseMode(SINGLE_DNG);
+            showNightNotice("此镜头的 RAW 会话不支持夜景");
+        }else if((captureMode==N7&&!engine.jsrSfAvailable)||(captureMode==SUPER_RAW&&!engine.vivoHdrAvailable)){
+            chooseMode(SINGLE_DNG);
+        }
         previewSize=size;this.rawSize=rawSize;android.util.Log.i("JCamPreview","CAMERA_STREAM "+size);manual=false;manualFocus=false;whiteLocked=false;evIndex=0;autoButton.setText("自动");wbButton.setText("AWB");focusButton.setText("对焦");resolution.setText(String.format(Locale.US,"%s  ·  %.1f MP",sensorOutput.dcg==null?(sensorOutput.profile==null?"系统取景":"镜头配置"):(sensorOutput.dcg.lofic?"LOFIC 请求":"DCG 请求"),rawSize.getWidth()*rawSize.getHeight()/1e6));
         isoButton.setEnabled(lens.manual());timeButton.setEnabled(lens.manual());focusButton.setEnabled(lens.maxDiopters()>0);wbButton.setEnabled(Boolean.TRUE.equals(lens.characteristics.get(CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE)));
         for(int i=0;i<lensRow.getChildCount();i++){Button b=(Button)lensRow.getChildAt(i);boolean chosen=engine.lenses.get(i).id.equals(lens.id);b.setTextColor(chosen?0xffedc7a0:TEXT);b.setSelected(chosen);b.setBackground(shape(chosen?0xff393832:0x00000000,24));}
@@ -398,7 +414,18 @@ public final class MainActivity extends Activity implements CameraEngine.Listene
     @Override public void observed(int iso,long ns,float diopters){currentIso=iso;currentTime=ns;currentFocus=diopters;observed.setText("ISO "+iso+"    "+timeLabel(ns)+(manual?"    M":"    A"));}
     private String timeLabel(long ns){double s=ns/1e9;return s>=1?String.format(Locale.US,"%.1f s",s):"1/"+Math.max(1,Math.round(1/s))+" s";}
     private void resetAutomatic(){if(engine==null||lens==null||!cameraReady)return;clearFocusMark();manual=false;manualFocus=false;whiteLocked=false;evIndex=0;engine.manualExposure(false,currentIso,currentTime);engine.setFocus(false,0);engine.lockAwb(false);engine.setEv(0);autoButton.setText("自动");focusButton.setText("对焦");refreshInstantWhiteBalance();selectParameter("EV");}
-    void refreshInstantWhiteBalance(){instantExposure.stop();InstantPreview.exposure(preview,1f);boolean instant=CaptureStyles.instantPreset(activeSingleStyle())!=null,on=instant&&getSharedPreferences("processing",0).getBoolean("instant5000K",true);if(engine!=null)engine.setInstant5000K(on);wbButton.setText(on?"5000K":instant?"AWB":whiteLocked?"WB 锁定":"AWB");wbButton.setContentDescription(instant?"一瞬5000K锁定，"+(on?"已开启":"已关闭"):"白平衡");}
+    private boolean instant5000KLocked(){
+        return getSharedPreferences("processing",0).getBoolean("instant5000K",true);
+    }
+    void refreshInstantWhiteBalance(){
+        String preset=CaptureStyles.instantPreset(activeSingleStyle());
+        boolean instant=preset!=null, locked=instant&&instant5000KLocked();
+        instantExposure.stop();
+        if(engine!=null)engine.setInstantWhiteBalance(instant,locked);
+        previewLookStats.start(this,preset,InstantPreview.apply(preview,preset,instant&&!locked));
+        wbButton.setText(locked?"5000K":instant?"AWB":whiteLocked?"WB 锁定":"AWB");
+        wbButton.setContentDescription(instant?"一瞬5000K锁定，"+(locked?"已开启":"已关闭"):"白平衡");
+    }
     private void toggleWhiteBalance(){if(engine==null||!cameraReady)return;if(CaptureStyles.instantPreset(activeSingleStyle())!=null){boolean on=getSharedPreferences("processing",0).getBoolean("instant5000K",true);getSharedPreferences("processing",0).edit().putBoolean("instant5000K",!on).apply();refreshInstantWhiteBalance();return;}whiteLocked=!whiteLocked;engine.lockAwb(whiteLocked);wbButton.setText(whiteLocked?"WB 锁定":"AWB");}
     private void toggleParameter(String name){if(!cameraReady||lens==null)return;setDrawer(true);boolean hide=parameterTray.getVisibility()==View.VISIBLE&&parameter.equals(name);selectParameter(name);parameterTray.setVisibility(hide?View.GONE:View.VISIBLE);if(hide)setDrawer(false);}
     private void selectParameter(String name){if(lens==null)return;parameter=name;updating=true;slider.setMax(1000);slider.setEnabled(cameraReady);for(Button b:new Button[]{evButton,isoButton,timeButton,focusButton})b.setTextColor(TEXT);
@@ -510,7 +537,7 @@ public final class MainActivity extends Activity implements CameraEngine.Listene
         boolean armed = n7State == N7State.ARMED;
         syncStylePreview();
         boolean canArm = captureMode == N7 && engine != null && engine.jsrSfAvailable;
-        shutter.setEnabled(cameraReady && !capturing);
+        shutter.setEnabled(captureMode==NIGHT || (cameraReady && !capturing));
         shutter.setAlpha(shutter.isEnabled() ? 1f : .4f);
         shutter.setContentDescription(captureMode==NIGHT?"拍摄夜景":captureMode==SUPER_RAW?"拍摄 SuperRAW":
                 armed?"JSR N7 连拍并合成":"拍摄并保存原始 DNG");
@@ -568,6 +595,12 @@ public final class MainActivity extends Activity implements CameraEngine.Listene
         Toast.makeText(this, "已保存 " + file.name, Toast.LENGTH_SHORT).show();
     }
     private void shutterPressed(View view) {
+        if (captureMode == NIGHT) {
+            if (!nightCameraReady()) return;
+            shutterFeedback(view);
+            engine.captureNight(this::showNightNotice);
+            return;
+        }
         if (engine == null || !cameraReady || n7State == N7State.CAPTURING) return;
         if (captureMode == N7 && n7State == N7State.ARMED) {
             n7State = N7State.CAPTURING;
@@ -579,7 +612,6 @@ public final class MainActivity extends Activity implements CameraEngine.Listene
         }
         shutterFeedback(view);
         if(captureMode==SUPER_RAW)engine.captureVivoHdr(true);
-        else if(captureMode==NIGHT)engine.captureNight();
         else {
             int style = activeSingleStyle();
             if (CaptureStyles.instantPreset(style) != null) {
@@ -628,7 +660,6 @@ public final class MainActivity extends Activity implements CameraEngine.Listene
         previewStyle = style;
         String preset = CaptureStyles.instantPreset(style);
         refreshInstantWhiteBalance();
-        previewLookStats.start(this, preset, InstantPreview.apply(preview, preset));
         if (preset != null) InstantNpuRuntime.warm(this, preset);
     }
 
@@ -646,21 +677,22 @@ public final class MainActivity extends Activity implements CameraEngine.Listene
                 && CameraCatalog.supportsBurst(engine.lenses.get(selectedIndex));
         boolean n7Supported=n7Installed && engine!=null && (engine.jsrSfAvailable || burstWithDefault);
         boolean superRawSupported=superRawQa && engine!=null && (engine.vivoHdrAvailable || burstWithDefault);
-        boolean nightInstalled=VivoNight.available(this);
-        boolean nightSupported=nightInstalled && engine!=null && (engine.nightAvailable ||
-                (burstWithDefault && !engine.lenses.get(selectedIndex).frontFacing));
+        boolean nightInstalled=SHOW_NIGHT_MODE&&VivoNight.available(this);
+        int nightLens=nightInstalled?nightLensIndex():-1;
         int[] modes={SINGLE_DNG,N7,SUPER_RAW,NIGHT};
         for(int mode:modes){
-            if(!availableMode(mode,superRawQa,nightInstalled))continue;
+            if(!availableMode(mode,superRawQa,true))continue;
             boolean active=captureMode==mode;
             String label=captureModeLabel(mode);
+            if(mode==NIGHT && nightLens>=0 && nightLens!=selectedIndex)
+                label+=" · "+engine.lenses.get(nightLens).label();
             Button key=button(label+(active?"   ✓":""),v->{
                 popup.dismiss();
                 chooseMode(mode);
             });
             key.setTag("pipeline_"+mode);key.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
             key.setSelected(active);key.setPadding(dp(12),0,dp(12),0);
-            key.setEnabled(mode==SINGLE_DNG || active || (mode==N7?n7Supported:mode==NIGHT?nightSupported:superRawSupported));
+            key.setEnabled(mode==SINGLE_DNG || mode==NIGHT || active || (mode==N7?n7Supported:superRawSupported));
             key.setBackground(Ui.ripple(this,active?0xff44453f:0xff272825,10));
             items.addView(key,new LinearLayout.LayoutParams(-1,dp(48)));
         }
@@ -727,8 +759,54 @@ public final class MainActivity extends Activity implements CameraEngine.Listene
     private static boolean usesBurstOutput(int mode) {
         return mode==N7||mode==SUPER_RAW||mode==NIGHT;
     }
+    private void showNightNotice(String message){
+        if(!resumed || isFinishing() || isDestroyed())return;
+        if(nightNotice!=null)nightNotice.cancel();
+        nightNotice=Toast.makeText(this,message,Toast.LENGTH_SHORT);
+        nightNotice.show();
+    }
+    private boolean nightCameraReady(){
+        if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){
+            showNightNotice("夜景需要相机权限");
+            return false;
+        }
+        if(engine==null || !cameraReady){
+            showNightNotice(cameraUnavailableMessage);
+            return false;
+        }
+        return true;
+    }
+    private int nightLensIndex(){
+        if(engine==null || engine.lenses.isEmpty())return -1;
+        if(cameraReady && engine.nightAvailable)return selectedIndex;
+        if((!cameraReady || sensorOutput!=CameraCatalog.Output.DEFAULT)
+                && CameraCatalog.supportsDefaultNight(engine.lenses.get(selectedIndex)))return selectedIndex;
+        int main=CameraCatalog.main(engine.lenses);
+        if(main!=selectedIndex && CameraCatalog.supportsDefaultNight(engine.lenses.get(main)))return main;
+        for(int i=0;i<engine.lenses.size();i++){
+            if(i!=selectedIndex && CameraCatalog.supportsDefaultNight(engine.lenses.get(i)))return i;
+        }
+        return -1;
+    }
     private void chooseMode(int mode){
-        if(n7State==N7State.CAPTURING||!availableMode(mode,superRawQa,VivoNight.available(this)))return;
+        if(n7State==N7State.CAPTURING){
+            if(mode==NIGHT)showNightNotice("JSR N7 正在连拍，结束后可切换夜景");
+            return;
+        }
+        if(!availableMode(mode,superRawQa,true))return;
+        int targetLens=selectedIndex;
+        if(mode==NIGHT){
+            if(!VivoNight.available(this)){
+                showNightNotice("此安装包缺少夜景组件");
+                return;
+            }
+            if(!nightCameraReady())return;
+            targetLens=nightLensIndex();
+            if(targetLens<0){
+                showNightNotice("此设备当前没有可用于夜景的后置 RAW 镜头");
+                return;
+            }
+        }
         boolean enteringN7 = captureMode != N7 && mode == N7;
         if(n7State!=N7State.PROCESSING){
             n7State=mode==N7?N7State.ARMED:N7State.IDLE;
@@ -736,10 +814,16 @@ public final class MainActivity extends Activity implements CameraEngine.Listene
         }
         boolean changesBurstOutput=usesBurstOutput(captureMode)!=usesBurstOutput(mode) && lens!=null
                 && (sensorOutput!=CameraCatalog.Output.DEFAULT||!preferredOutput(lens).equals(CameraCatalog.Output.DEFAULT.id));
+        boolean reopenCamera=changesBurstOutput || targetLens!=selectedIndex;
+        selectedIndex=targetLens;
+        if(reopenCamera){
+            cameraReady=false;
+            cameraUnavailableMessage="正在切换相机，请稍后再试";
+        }
         instantPerf.reset(mode);
         captureMode=mode;
         updateMode();
-        if(changesBurstOutput&&resumed&&engine!=null)startCamera();
+        if(reopenCamera&&resumed&&engine!=null)startCamera();
         if (enteringN7) showN7PlatformNotice();
     }
     private void showN7PlatformNotice() {

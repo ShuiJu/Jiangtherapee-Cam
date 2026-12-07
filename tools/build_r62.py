@@ -134,7 +134,8 @@ def main():
     qnn_device_libraries = ("libQnnHtpV73Stub.so", "libQnnHtpV73Skel.so")
     with zipfile.ZipFile(args.base) as original, zipfile.ZipFile(unaligned, "a", zipfile.ZIP_DEFLATED) as target:
         runtime_sources = {
-            "assets/jsr-sf-runtime.zip": ("mobile-jsr-sf", ("run.py", "dng.py", "n7_align.py", "n7_dng.py", "vivo_hdr_export.py")),
+            "assets/jsr-sf-runtime.zip": ("mobile-jsr-sf", ("run.py", "dng.py", "n7_align.py", "n7_dng.py",
+                                                          "neif_aligned.py", "NEIF-LICENSE.txt", "vivo_hdr_export.py")),
             "assets/jtl-runtime.zip": ("mobile-jtl", ("jtl/engine.py", "jtl/linear_dng.py", "jtl/lossless_jpeg.py", "jtl/mobile.py", "jtl/raw_core.py", "jtl/sensor.py", "jtl/fast_preview.py")),
             "assets/m9-runtime.zip": ("m9", ("m9_mobile.py", "m9/dcp.py")),
         }

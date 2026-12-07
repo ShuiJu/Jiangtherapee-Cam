@@ -110,6 +110,7 @@ final class JsrSfProcessor {
                 ZipEntry entry;
                 while ((entry = archive.getNextEntry()) != null) {
                     String name = entry.getName();
+                    if (name.equals("NEIF-LICENSE.txt")) continue;
                     if (!name.matches("[a-zA-Z0-9_]+\\.(py|wgsl|json)")) throw new IOException("JSR-SF 资源路径无效");
                     Files.copy(archive, new File(source, name).toPath());
                 }
@@ -120,7 +121,7 @@ final class JsrSfProcessor {
             new File(source, script).getPath(), job.getPath());
         command.directory(job).redirectErrorStream(true).redirectOutput(log);
         Map<String, String> environment = command.environment();
-        environment.put("LD_LIBRARY_PATH", lib + ":" + runtime + "/links");
+        environment.put("LD_LIBRARY_PATH", runtime + "/links");
         environment.put("JTL_LIB", lib);
         environment.put("PYTHONHOME", runtime.getPath());
         environment.put("PYTHONPATH", source + ":" + runtime + "/stdlib.zip:" + runtime + "/python:" + runtime + "/jtl");

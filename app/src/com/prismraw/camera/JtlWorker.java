@@ -11,6 +11,7 @@ import org.json.*;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.security.MessageDigest;
 import java.util.*;
 import java.util.zip.*;
@@ -59,7 +60,7 @@ final class JtlWorker implements AutoCloseable {
     static synchronized File install(Context app)throws Exception{
         File base=app.getNoBackupFilesDir(), target=new File(base,"jtl-103-r8-wb"), staging=new File(base,"jtl-103-installing");
         File generation=new File(target,"library-dir"); String libDir=app.getApplicationInfo().nativeLibraryDir;
-        String runtimeVersion="vignette-1\n"+libDir;
+        String runtimeVersion="vignette-1-night-isolated\n"+libDir;
         if(generation.isFile()&&runtimeVersion.equals(new String(Files.readAllBytes(generation.toPath()),StandardCharsets.UTF_8)))return target;
         remove(target);
         remove(staging); if(!staging.mkdir())throw new IOException("无法准备本机显影组件");
@@ -67,6 +68,25 @@ final class JtlWorker implements AutoCloseable {
             ZipEntry item; while((item=in.getNextEntry())!=null){File dest=child(staging,item.getName());dest.getParentFile().mkdirs();if(item.isDirectory())dest.mkdirs();else try(OutputStream out=new FileOutputStream(dest)){pipe(in,out);} }
             File manifest=new File(staging,"native-links.json");JSONObject links=new JSONObject(new String(Files.readAllBytes(manifest.toPath()),StandardCharsets.UTF_8));
             Iterator<String> keys=links.keys();while(keys.hasNext()){String key=keys.next();File dest=child(staging,key);dest.getParentFile().mkdirs();File lib=child(new File(app.getApplicationInfo().nativeLibraryDir),links.getString(key));if(!lib.isFile())throw new IOException("组件缺失 · "+lib.getName());Os.symlink(lib.getAbsolutePath(),dest.getAbsolutePath());}
+            File[] libraries=new File(libDir).listFiles(file -> file.getName().endsWith(".so") && file.isFile());
+            if(libraries==null)throw new IOException("无法读取本机显影库");
+            File searchPath=new File(staging,"links");
+            // Keep Night runner dependencies out of the Python linker's search path.
+            Set<String> nightLibraries=new HashSet<>();
+            if(new File(libDir,"libJCamRawNrRunner.so").isFile()){
+                try(BufferedReader reader=new BufferedReader(new InputStreamReader(
+                        app.getAssets().open("rawnr-private-libs.txt"),StandardCharsets.US_ASCII))){
+                    String name;
+                    while((name=reader.readLine())!=null)nightLibraries.add(name);
+                }
+            }
+            for(File library:libraries){
+                String name=library.getName();
+                if(nightLibraries.contains(name))continue;
+                File link=new File(searchPath,name);
+                if(!Files.exists(link.toPath(),LinkOption.NOFOLLOW_LINKS))
+                    Os.symlink(library.getAbsolutePath(),link.getPath());
+            }
             Files.write(new File(staging,"library-dir").toPath(),runtimeVersion.getBytes(StandardCharsets.UTF_8));
             if(!staging.renameTo(target))throw new IOException("显影组件初始化失败");return target;
         }finally{remove(staging);}
@@ -97,7 +117,7 @@ final class JtlWorker implements AutoCloseable {
             StringBuilder hash=new StringBuilder();for(byte b:digest.digest())hash.append(String.format(Locale.ROOT,"%02x",b&255));
             String lib=app.getApplicationInfo().nativeLibraryDir;
             ProcessBuilder pb=new ProcessBuilder(lib+"/libjtlrunner.so","-BusS",runtime+"/jtl/mobile.py",input.getPath()).directory(job);
-            Map<String,String> env=pb.environment();env.put("LD_LIBRARY_PATH",lib+":"+runtime+"/links");env.put("JTL_LIB",lib);env.put("JTL_INITIAL_PROFILE",initialProfile);env.put("PYTHONHOME",runtime.getPath());env.put("PYTHONPATH",runtime+"/stdlib.zip:"+runtime+"/python:"+runtime+"/jtl");env.put("HOME",job.getPath());env.put("TMPDIR",job.getPath());env.put("OPENBLAS_NUM_THREADS","1");
+            Map<String,String> env=pb.environment();env.put("LD_LIBRARY_PATH",runtime+"/links");env.put("JTL_LIB",lib);env.put("JTL_INITIAL_PROFILE",initialProfile);env.put("PYTHONHOME",runtime.getPath());env.put("PYTHONPATH",runtime+"/stdlib.zip:"+runtime+"/python:"+runtime+"/jtl");env.put("HOME",job.getPath());env.put("TMPDIR",job.getPath());env.put("OPENBLAS_NUM_THREADS","1");
             File cache=new File(app.getCacheDir(),"jtl-preview-v5");cache.mkdirs();env.put("JTL_PREVIEW_CACHE",new File(cache,hash+".npz").getPath());
             pb.redirectError(new File(job,"engine.log"));synchronized(this){if(closed)return;process=pb.start();writer=new BufferedWriter(new OutputStreamWriter(process.getOutputStream(),StandardCharsets.UTF_8));}
             try(BufferedReader lines=new BufferedReader(new InputStreamReader(process.getInputStream(),StandardCharsets.UTF_8))){String line;while(!closed&&(line=lines.readLine())!=null){

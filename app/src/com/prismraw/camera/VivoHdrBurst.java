@@ -69,16 +69,6 @@ final class VivoHdrBurst implements AutoCloseable {
         return night ? "夜景" : superRaw ? "SuperRAW" : "AIHDR";
     }
 
-    static boolean supportsNight(CameraCharacteristics characteristics, int width, int height) {
-        try {
-            Rect area = activeArea(characteristics, width, height);
-            int phase = (area.top & 1) * 2 + (area.left & 1);
-            return cfa(characteristics).charAt(phase) == 'R';
-        } catch (IOException unavailable) {
-            return false;
-        }
-    }
-
     static boolean supports(CameraCharacteristics characteristics, int format, int width, int height) {
         if (width < 256 || height < 256 || width % 2 != 0 || height % 2 != 0) return false;
         if (format != ImageFormat.RAW_SENSOR && (format != ImageFormat.RAW10 || width % 4 != 0)) return false;
@@ -169,6 +159,11 @@ final class VivoHdrBurst implements AutoCloseable {
         Frame first = frames[0];
         Rect area = activeArea(characteristics, first.width, first.height);
         String sensorCfa = cfa(characteristics);
+        StringBuilder croppedCfa = new StringBuilder(4);
+        for (int y = 0; y < 2; y++) for (int x = 0; x < 2; x++)
+            croppedCfa.append(sensorCfa.charAt(((y + area.top) & 1) * 2 + ((x + area.left) & 1)));
+        // An even-sized mirror toggles the corresponding Bayer phase without moving samples off-grid.
+        int bayerFlip = night ? VivoNight.bayerFlip(croppedCfa.toString()) : 0;
         for (Frame frame : frames) {
             if (frame.width != first.width || frame.height != first.height || frame.format != first.format)
                 throw new IOException("HDR RAW 帧几何发生变化");
@@ -215,7 +210,8 @@ final class VivoHdrBurst implements AutoCloseable {
                 groupRead += noise[1];
                 File normalized = new File(job, "normalized-" + i + ".u16");
                 frame.normalize(normalized, area, black(characteristics, results[i]),
-                        white(characteristics, results[i], frame.format), night ? VivoNight.INPUT_PEDESTAL : 0);
+                        white(characteristics, results[i], frame.format), night ? VivoNight.INPUT_PEDESTAL : 0,
+                        bayerFlip);
                 modelFrameIndices[files.size()] = i;
                 files.add(normalized);
             }
@@ -233,9 +229,6 @@ final class VivoHdrBurst implements AutoCloseable {
         }
         if (reference < 0 || groups == 0 || markers[reference] != 0)
             throw new IOException("HDR 拍摄计划缺少基准曝光");
-        StringBuilder croppedCfa = new StringBuilder(4);
-        for (int y = 0; y < 2; y++) for (int x = 0; x < 2; x++)
-            croppedCfa.append(sensorCfa.charAt(((y + area.top) & 1) * 2 + ((x + area.left) & 1)));
         return new Inputs(files.toArray(new File[0]), Arrays.copyOf(counts, groups),
                 Arrays.copyOf(capturedCounts, groups), Arrays.copyOf(modelFrameIndices, files.size()),
                 Arrays.copyOf(exposures, groups), Arrays.copyOf(seconds, groups),
@@ -369,7 +362,7 @@ final class VivoHdrBurst implements AutoCloseable {
             return format == ImageFormat.RAW10 ? RawStore.unpackRaw10(source, width, height, rowBytes) : source;
         }
 
-        void normalize(File target, Rect area, float[] black, int white, int pedestal) throws IOException {
+        void normalize(File target, Rect area, float[] black, int white, int pedestal, int bayerFlip) throws IOException {
             short[][] lut = new short[4][white + 1];
             for (int phase = 0; phase < 4; phase++) {
                 if (!Float.isFinite(black[phase]) || black[phase] < 0 || black[phase] >= white)
@@ -381,11 +374,15 @@ final class VivoHdrBurst implements AutoCloseable {
             }
             ByteBuffer input = packed();
             byte[] row = new byte[rowBytes], output = new byte[area.width() * 2];
+            int xStep = (bayerFlip & 1) == 0 ? 1 : -1;
+            int yStep = (bayerFlip & 2) == 0 ? 1 : -1;
+            int xStart = xStep > 0 ? area.left : area.right - 1;
+            int yStart = yStep > 0 ? area.top : area.bottom - 1;
             try (FileOutputStream stream = new FileOutputStream(target)) {
-                for (int y = area.top; y < area.bottom; y++) {
+                for (int i = 0, y = yStart; i < area.height(); i++, y += yStep) {
                     input.position(y * rowBytes);
                     input.get(row);
-                    for (int x = area.left, j = 0; x < area.right; x++) {
+                    for (int x = xStart, j = 0; j < output.length; x += xStep) {
                         int code;
                         if (format == ImageFormat.RAW10) {
                             int group = (x / 4) * 5, phase = x % 4;

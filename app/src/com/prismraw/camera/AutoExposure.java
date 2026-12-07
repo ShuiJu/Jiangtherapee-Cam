@@ -31,6 +31,14 @@ final class AutoExposure {
         return new AutoExposure(shutter, iso);
     }
 
+    AutoExposure recoverN7Underexposure(long meteredNs, int meteredIso, long maxShutterNs, int maxIso) {
+        if (iso < maxIso) return this;
+        long needed = Math.round((double) meteredNs * meteredIso / iso);
+        // Keep ordinary handheld exposure until the gain ceiling would force a digital push.
+        long shutter = Math.min(needed, Math.min(maxShutterNs, 4 * shutterNs));
+        return shutter > shutterNs ? new AutoExposure(shutter, iso) : this;
+    }
+
     static double n7HighlightScale(int[] preview) {
         if (preview.length == 0) return 1.0;
         int bright = 0;

@@ -98,6 +98,25 @@ final class CameraCatalog {
         return false;
     }
 
+    static boolean supportsVivoBurst(CameraEngine.Lens lens, Stream stream) {
+        return lens.manual() && !stream.highResolution() && VivoHdrBurst.supports(lens.characteristics,
+                stream.format, stream.raw.getWidth(), stream.raw.getHeight());
+    }
+
+    static boolean supportsNight(CameraEngine.Lens lens, Stream stream) {
+        return !lens.frontFacing && stream.raw.getWidth() <= 8192 && stream.raw.getHeight() <= 8192
+                && supportsVivoBurst(lens, stream);
+    }
+
+    static boolean supportsDefaultNight(CameraEngine.Lens lens) {
+        for (CameraEngine.Lens route = lens; route != null; route = route.alternative) {
+            for (Stream stream : route.streams) {
+                if (supports(route, stream, Output.DEFAULT) && supportsNight(route, stream)) return true;
+            }
+        }
+        return false;
+    }
+
     private static long pixels(Size s){return (long)s.getWidth()*s.getHeight();}
     private static long rank(Size s,Size array,Rect active){
         long n=pixels(s);

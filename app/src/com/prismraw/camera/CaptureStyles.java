@@ -71,8 +71,57 @@ final class CaptureStyles {
         Ui.gap(sheet,8);
         Button none=Ui.button(activity,"无滤镜"+(mode==0?"  ✓":""),mode==0,true,v->{selection.apply(0,stock);dialog.dismiss();});none.setContentDescription("无滤镜");sheet.addView(none,new LinearLayout.LayoutParams(-1,Ui.dp(activity,48)));Ui.gap(sheet,14);
         sheet.addView(Ui.title(activity,"一瞬",16,Ui.FOREGROUND));Ui.gap(sheet,8);
-        LinearLayout instant=Ui.row(activity);android.graphics.Bitmap snapshot=activity instanceof MainActivity?((MainActivity)activity).filterPreviewFrame():null;
-        for(int i=0;i<2;i++){final int option=i;boolean chosen=mode==(i==0?6:7);LinearLayout card=Ui.column(activity);card.setPadding(Ui.dp(activity,3),Ui.dp(activity,3),Ui.dp(activity,3),Ui.dp(activity,3));card.setBackground(Ui.ripple(activity,chosen?0xff554640:0xff303030,12));if(snapshot!=null){ImageView image=new ImageView(activity);image.setScaleType(ImageView.ScaleType.CENTER_CROP);image.setImageBitmap(snapshot);InstantPreview.apply(image,i==0?"high":"low");card.addView(image,new LinearLayout.LayoutParams(-1,Ui.dp(activity,98)));}TextView label=Ui.text(activity,(i==0?"日光":"低光")+(chosen?"  ✓":""),16,Ui.FOREGROUND);label.setGravity(Gravity.CENTER);card.addView(label,new LinearLayout.LayoutParams(-1,Ui.dp(activity,42)));card.setContentDescription(i==0?"一瞬日光近似预览":"一瞬低光近似预览");card.setTag("camera_instant_"+(i==0?"high":"low"));card.setSelected(chosen);card.setOnClickListener(v->{selection.apply(option==0?6:7,stock);dialog.dismiss();});LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(0,-2,1);if(i==1)size.leftMargin=Ui.dp(activity,8);instant.addView(card,size);}sheet.addView(instant);Ui.gap(sheet,6);sheet.addView(Ui.text(activity,"取景为近似预览，拍摄后生成完整一瞬成片。",12,Ui.DIM));Ui.gap(sheet,6);Switch kelvin=new Switch(activity);kelvin.setText("一瞬锁定 5000K");kelvin.setTextColor(Ui.FOREGROUND);kelvin.setContentDescription("一瞬锁定5000K");kelvin.setChecked(activity.getSharedPreferences("processing",0).getBoolean("instant5000K",true));kelvin.setOnCheckedChangeListener((v,on)->{activity.getSharedPreferences("processing",0).edit().putBoolean("instant5000K",on).apply();if(activity instanceof MainActivity)((MainActivity)activity).refreshInstantWhiteBalance();});sheet.addView(kelvin,new LinearLayout.LayoutParams(-1,Ui.dp(activity,46)));Ui.gap(sheet,20);
+        LinearLayout instant=Ui.row(activity);
+        MainActivity camera=activity instanceof MainActivity?(MainActivity)activity:null;
+        android.graphics.Bitmap snapshot=camera==null?null:camera.filterPreviewFrame();
+        android.content.SharedPreferences processing=activity.getSharedPreferences("processing",0);
+        boolean locked=processing.getBoolean("instant5000K",true);
+        ImageView[] instantImages=new ImageView[2];
+        for(int i=0;i<2;i++){
+            int style=i==0?DAYLIGHT:LOW_LIGHT;
+            String preset=instantPreset(style);
+            String name=i==0?"日光":"低光";
+            boolean chosen=mode==style;
+            LinearLayout card=Ui.column(activity);
+            int inset=Ui.dp(activity,3);
+            card.setPadding(inset,inset,inset,inset);
+            card.setBackground(Ui.ripple(activity,chosen?0xff554640:0xff303030,12));
+            if(snapshot!=null){
+                ImageView image=new ImageView(activity);
+                image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                image.setImageBitmap(snapshot);
+                InstantPreview.apply(image,preset,!locked);
+                instantImages[i]=image;
+                card.addView(image,new LinearLayout.LayoutParams(-1,Ui.dp(activity,98)));
+            }
+            TextView label=Ui.text(activity,name+(chosen?"  ✓":""),16,Ui.FOREGROUND);
+            label.setGravity(Gravity.CENTER);
+            card.addView(label,new LinearLayout.LayoutParams(-1,Ui.dp(activity,42)));
+            card.setContentDescription("一瞬"+name+"近似预览");
+            card.setTag("camera_instant_"+preset);
+            card.setSelected(chosen);
+            card.setOnClickListener(v->{selection.apply(style,stock);dialog.dismiss();});
+            LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(0,-2,1);
+            if(i==1)size.leftMargin=Ui.dp(activity,8);
+            instant.addView(card,size);
+        }
+        sheet.addView(instant);
+        Ui.gap(sheet,6);
+        sheet.addView(Ui.text(activity,"取景为近似预览，拍摄后生成完整一瞬成片。",12,Ui.DIM));
+        Ui.gap(sheet,6);
+        Switch kelvin=new Switch(activity);
+        kelvin.setText("一瞬锁定 5000K");
+        kelvin.setTextColor(Ui.FOREGROUND);
+        kelvin.setContentDescription("一瞬锁定5000K");
+        kelvin.setChecked(locked);
+        kelvin.setOnCheckedChangeListener((v,on)->{
+            processing.edit().putBoolean("instant5000K",on).apply();
+            if(camera!=null)camera.refreshInstantWhiteBalance();
+            InstantPreview.apply(instantImages[0],"high",!on);
+            InstantPreview.apply(instantImages[1],"low",!on);
+        });
+        sheet.addView(kelvin,new LinearLayout.LayoutParams(-1,Ui.dp(activity,46)));
+        Ui.gap(sheet,20);
         sheet.addView(Ui.title(activity,"JTL",16,Ui.FOREGROUND));Ui.gap(sheet,8);
         LinearLayout jtl=Ui.row(activity);String look=activity.getSharedPreferences("processing",0).getString("jtlLook","vivid");
         for(int i=0;i<2;i++){final String profile=i==0?"vivid":"classic";boolean chosen=mode==9&&profile.equals(look);Button key=Ui.button(activity,(i==0?"生动":"经典")+(chosen?"  ✓":""),chosen,true,v->{activity.getSharedPreferences("processing",0).edit().putString("jtlLook",profile).apply();selection.apply(9,stock);dialog.dismiss();});key.setTag("camera_jtl_"+profile);LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(0,Ui.dp(activity,50),1);if(i==1)size.leftMargin=Ui.dp(activity,8);jtl.addView(key,size);}sheet.addView(jtl);Ui.gap(sheet,18);

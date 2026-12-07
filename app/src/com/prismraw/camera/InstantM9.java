@@ -35,13 +35,12 @@ final class InstantM9 {
    File f=new File(root,item.getName());if(!f.getCanonicalPath().startsWith(root.getCanonicalPath()+File.separator))throw new IOException("Invalid M9 asset path");f.getParentFile().mkdirs();if(item.isDirectory())f.mkdirs();else try(OutputStream out=new FileOutputStream(f)){pipe(in,out);}
   }}Files.write(identity.toPath(),lib.getBytes(StandardCharsets.UTF_8));return root;
  }
- static Prepared prepare(Context c,File input,File job,JSONObject capture)throws Exception{
+ static Prepared prepare(Context c,File input,File job,JSONObject settings)throws Exception{
   long start=System.nanoTime();
-  File runtime=JtlWorker.install(c),chain=assets(c),config=new File(job,"m9-settings.json");JSONObject settings=new JSONObject(capture.toString());
-  settings.put("lock5000K",c.getSharedPreferences("processing",0).getBoolean("instant5000K",true));
+  File runtime=JtlWorker.install(c),chain=assets(c),config=new File(job,"m9-settings.json");
   Files.write(config.toPath(),settings.toString().getBytes(StandardCharsets.UTF_8));String lib=c.getApplicationInfo().nativeLibraryDir;
   ProcessBuilder pb=new ProcessBuilder(lib+"/libjtlrunner.so","-BusS",chain+"/m9_mobile.py",input.getPath(),job.getPath(),chain.getPath(),config.getPath()).directory(job);
-  Map<String,String> env=pb.environment();env.put("LD_LIBRARY_PATH",lib+":"+runtime+"/links");env.put("JTL_LIB",lib);env.put("PYTHONHOME",runtime.toString());env.put("PYTHONPATH",chain+":"+runtime+"/stdlib.zip:"+runtime+"/python:"+runtime+"/jtl");env.put("HOME",job.getPath());env.put("TMPDIR",job.getPath());env.put("OPENBLAS_NUM_THREADS","1");env.put("PYTHONIOENCODING","utf-8");
+  Map<String,String> env=pb.environment();env.put("LD_LIBRARY_PATH",runtime+"/links");env.put("JTL_LIB",lib);env.put("PYTHONHOME",runtime.toString());env.put("PYTHONPATH",chain+":"+runtime+"/stdlib.zip:"+runtime+"/python:"+runtime+"/jtl");env.put("HOME",job.getPath());env.put("TMPDIR",job.getPath());env.put("OPENBLAS_NUM_THREADS","1");env.put("PYTHONIOENCODING","utf-8");
   double setupSeconds=(System.nanoTime()-start)/1e9;
   File log=new File(job,"m9-front.log");pb.redirectErrorStream(true).redirectOutput(log);java.lang.Process p=pb.start();active=p;
   try{if(!p.waitFor(90,TimeUnit.SECONDS)){p.destroyForcibly();throw new IOException("RAW 前端超时，原片已保留");}if(p.exitValue()!=0){String text=new String(Files.readAllBytes(log.toPath()),StandardCharsets.UTF_8);android.util.Log.e("JCamM9",text);throw new IOException("RAW 前端未完成，原片已保留");}}
