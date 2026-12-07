@@ -24,7 +24,7 @@ def main(job):
     spec['baselineExposure'] = float(source_baseline + math.log2(peak))
     ref = SimpleNamespace(peak=1. / .999, white=[16383] * 4, black=[0] * 4,
                           cfa=tuple(spec['cfa']), orientation=spec['orientation'],
-                          preview_gain=peak)
+                          preview_gain=peak, raw_code_white=spec.get('rawCodeWhite'))
     lut, gain = prepare_export(job, source, shape, ref)
     export(job, shape, ref, spec, lut, gain)
 

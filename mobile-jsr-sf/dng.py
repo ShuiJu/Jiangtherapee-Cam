@@ -135,7 +135,12 @@ def preview_jpeg(codes, shape, orientation):
 def write_container(dest, pixels, shape, jpeg, lut, gain, ref, spec):
     h, w = shape
     mosaic = np.memmap(pixels, mode='r', dtype='<u2', shape=shape)
+    raw_code_white = getattr(ref, 'raw_code_white', None)
+    if raw_code_white is not None and (not 0 < raw_code_white <= 65535 or mosaic.max() > raw_code_white):
+        raise ValueError('Merged CFA exceeds its declared white level')
     def quantize(rows):
+        if raw_code_white is not None:
+            return rows
         packed = np.empty_like(rows)
         for i, mapping in enumerate(lut):
             ry, rx = divmod(i, 2)
@@ -155,7 +160,7 @@ def write_container(dest, pixels, shape, jpeg, lut, gain, ref, spec):
     phase = tuple('RGB'.index(color) for color in ref.cfa)
     raw_tags = [(33421, 3, 2, (2, 2), True), (33422, 1, 4, phase, True),
                 (50710, 1, 3, (0, 1, 2), True), (50711, 3, 1, 1, True),
-                (50714, 3, 1, 0, True), (50717, 4, 1, 65535, True)]
+                (50714, 3, 1, 0, True), (50717, 4, 1, raw_code_white or 65535, True)]
     # tifffile 2025.5.10 looks up a compressor even for a pre-encoded JPEG strip.
     compressors = tifffile.TIFF.COMPRESSORS
     try:

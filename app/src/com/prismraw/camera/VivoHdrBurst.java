@@ -34,6 +34,7 @@ final class VivoHdrBurst implements AutoCloseable {
     final CameraCharacteristics characteristics;
     final int orientation;
     final boolean superRaw;
+    final boolean night;
     final int[] markers;
     final long[] timestamps;
     final List<CaptureRequest> requests;
@@ -47,9 +48,10 @@ final class VivoHdrBurst implements AutoCloseable {
     int received;
 
     VivoHdrBurst(Context context, CameraCharacteristics characteristics, int orientation,
-                 long discardThrough, int[] markers, boolean superRaw, long shutterAt,
+                 long discardThrough, int[] markers, boolean superRaw, boolean night, long shutterAt,
                  List<CaptureRequest> requests) throws IOException {
         this.superRaw = superRaw;
+        this.night = night;
         if (markers.length == 0 || markers.length > 16) throw new IOException("无效的 HDR 拍摄计划");
         this.characteristics = characteristics;
         this.orientation = orientation;
@@ -61,6 +63,20 @@ final class VivoHdrBurst implements AutoCloseable {
         results = new CaptureResult[markers.length];
         frames = new Frame[markers.length];
         job = Files.createTempDirectory(context.getCacheDir().toPath(), "vivo-hdr-").toFile();
+    }
+
+    static String modeName(boolean superRaw, boolean night) {
+        return night ? "夜景" : superRaw ? "SuperRAW" : "AIHDR";
+    }
+
+    static boolean supportsNight(CameraCharacteristics characteristics, int width, int height) {
+        try {
+            Rect area = activeArea(characteristics, width, height);
+            int phase = (area.top & 1) * 2 + (area.left & 1);
+            return cfa(characteristics).charAt(phase) == 'R';
+        } catch (IOException unavailable) {
+            return false;
+        }
     }
 
     static boolean supports(CameraCharacteristics characteristics, int format, int width, int height) {
@@ -120,10 +136,11 @@ final class VivoHdrBurst implements AutoCloseable {
         final float[] exposures, exposureSeconds, shot, read, whiteBalance;
         final int reference, width, height;
         final String cfa;
+        final int[] clarity;
 
         Inputs(File[] files, int[] counts, int[] capturedCounts, int[] modelFrameIndices, float[] exposures, float[] exposureSeconds,
                float[] shot, float[] read, float[] whiteBalance, int reference, int width, int height,
-               String cfa) {
+               String cfa, int[] clarity) {
             this.files = files;
             this.counts = counts;
             this.capturedCounts = capturedCounts;
@@ -137,6 +154,7 @@ final class VivoHdrBurst implements AutoCloseable {
             this.width = width;
             this.height = height;
             this.cfa = cfa;
+            this.clarity = clarity;
         }
     }
 
@@ -157,9 +175,9 @@ final class VivoHdrBurst implements AutoCloseable {
         }
         int selectedEv0 = -1;
         int ev0Count = 0;
+        int[] clarity = new int[markers.length];
         for (int marker : markers) if (marker == 0) ev0Count++;
         if (ev0Count > 1) {
-            int[] clarity = new int[markers.length];
             int phase = VivoHdrReference.greenPhase(sensorCfa);
             for (int i = 0; i < markers.length; i++) {
                 if (markers[i] != 0) continue;
@@ -170,7 +188,7 @@ final class VivoHdrBurst implements AutoCloseable {
             }
             selectedEv0 = VivoHdrReference.ordinaryEv0(markers, clarity);
         }
-        int inputLimit = superRaw ? 1 : NR_FRAME_LIMIT;
+        int inputLimit = night ? VivoNight.FRAME_COUNT : superRaw ? 1 : NR_FRAME_LIMIT;
         for (int marker : EXPOSURE_MARKERS) {
             int count = 0;
             double groupExposure = 0, groupShot = 0, groupRead = 0;
@@ -197,7 +215,7 @@ final class VivoHdrBurst implements AutoCloseable {
                 groupRead += noise[1];
                 File normalized = new File(job, "normalized-" + i + ".u16");
                 frame.normalize(normalized, area, black(characteristics, results[i]),
-                        white(characteristics, results[i], frame.format));
+                        white(characteristics, results[i], frame.format), night ? VivoNight.INPUT_PEDESTAL : 0);
                 modelFrameIndices[files.size()] = i;
                 files.add(normalized);
             }
@@ -222,7 +240,7 @@ final class VivoHdrBurst implements AutoCloseable {
                 Arrays.copyOf(capturedCounts, groups), Arrays.copyOf(modelFrameIndices, files.size()),
                 Arrays.copyOf(exposures, groups), Arrays.copyOf(seconds, groups),
                 Arrays.copyOf(shot, groups), Arrays.copyOf(read, groups),
-                whiteBalance(results[reference]), reference, area.width(), area.height(), croppedCfa.toString());
+                whiteBalance(results[reference]), reference, area.width(), area.height(), croppedCfa.toString(), clarity);
     }
 
     void writeDng(int index, OutputStream output) throws Exception {
@@ -351,14 +369,14 @@ final class VivoHdrBurst implements AutoCloseable {
             return format == ImageFormat.RAW10 ? RawStore.unpackRaw10(source, width, height, rowBytes) : source;
         }
 
-        void normalize(File target, Rect area, float[] black, int white) throws IOException {
+        void normalize(File target, Rect area, float[] black, int white, int pedestal) throws IOException {
             short[][] lut = new short[4][white + 1];
             for (int phase = 0; phase < 4; phase++) {
                 if (!Float.isFinite(black[phase]) || black[phase] < 0 || black[phase] >= white)
                     throw new IOException("HDR RAW 黑白电平不一致");
                 for (int value = 0; value <= white; value++) {
-                    lut[phase][value] = (short) Math.round(Math.max(0f, (value - black[phase])
-                            / (white - black[phase])) * VivoAihdr.WHITE_LEVEL);
+                    lut[phase][value] = (short) (pedestal + Math.round(Math.max(0f, (value - black[phase])
+                            / (white - black[phase])) * (VivoAihdr.WHITE_LEVEL - pedestal)));
                 }
             }
             ByteBuffer input = packed();

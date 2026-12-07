@@ -122,7 +122,7 @@ final class CameraEngine {
     private CameraCatalog.Output output=CameraCatalog.Output.DEFAULT;
     private CameraCatalog.Stream activeStream;
     volatile boolean jpegMode,instant5000K;volatile int deviceDegrees;private InstantWhiteBalance fixedWhite;
-    volatile boolean jsrSfAvailable, vivoHdrAvailable;
+    volatile boolean jsrSfAvailable, vivoHdrAvailable, nightAvailable;
     private volatile boolean burstWriting;
     private Image pendingImage,pendingLowGain;private CaptureResult pendingResult;
     private TotalCaptureResult remosaicInputResult;
@@ -393,11 +393,14 @@ final class CameraEngine {
                         apply(repeating);session.setRepeatingRequest(repeating.build(),previewCallback,worker);ready=true;
                         jsrSfAvailable = lens.manual() && !jpegMode && !stream.highResolution() && output.dcg==null && output.profile==null &&
                             JsrSfBurst.supports(stream.format, actualSize.getWidth(), actualSize.getHeight());
-                        vivoHdrAvailable = lens.manual() && !jpegMode && !stream.highResolution()
-                                && output.dcg == null && output.profile == null && VivoAihdr.available(context)
+                        boolean bayerBurst = lens.manual() && !jpegMode && !stream.highResolution()
+                                && output.dcg == null && output.profile == null
                                 && VivoHdrBurst.supports(lens.characteristics, stream.format,
                                 actualSize.getWidth(), actualSize.getHeight());
-                        if (jsrSfAvailable || vivoHdrAvailable) {
+                        vivoHdrAvailable = bayerBurst && VivoAihdr.available(context);
+                        nightAvailable = bayerBurst && !lens.frontFacing && VivoNight.available(context)
+                                && VivoHdrBurst.supportsNight(lens.characteristics, actualSize.getWidth(), actualSize.getHeight());
+                        if (jsrSfAvailable || vivoHdrAvailable || nightAvailable) {
                             android.hardware.camera2.params.StreamConfigurationMap map =
                                 lens.characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
                             try {
@@ -719,7 +722,12 @@ final class CameraEngine {
 
     void captureVivoHdr(boolean superRaw) {
         long shutterAt = SystemClock.elapsedRealtime();
-        worker.post(() -> captureAfterFocus(() -> captureVivoHdrWorker(superRaw, shutterAt)));
+        worker.post(() -> captureAfterFocus(() -> captureVivoHdrWorker(superRaw, false, shutterAt)));
+    }
+
+    void captureNight() {
+        long shutterAt = SystemClock.elapsedRealtime();
+        worker.post(() -> captureAfterFocus(() -> captureVivoHdrWorker(false, true, shutterAt)));
     }
 
     private static final class VivoHdrMetering {
@@ -758,11 +766,12 @@ final class CameraEngine {
     }
 
     /** Camera2 bracket for AIHDR and the experimental RAWBRP CFA processor. */
-    private void captureVivoHdrWorker(boolean superRaw, long shutterAt) {
-        final String modeName = superRaw ? "SuperRAW" : "AIHDR";
+    private void captureVivoHdrWorker(boolean superRaw, boolean night, long shutterAt) {
+        final String modeName = VivoHdrBurst.modeName(superRaw, night);
         if (!canStartExposure()) return;
-        if (!vivoHdrAvailable || burstWriting) {
-            status(vivoHdrAvailable ? "上一组 HDR 正在合成" : "当前镜头不支持 " + modeName + " 包围曝光", true);
+        boolean available = night ? nightAvailable : vivoHdrAvailable;
+        if (!available || burstWriting) {
+            status(available ? "上一组 RAW 正在合成" : "当前镜头不支持 " + modeName + " 连拍", true);
             return;
         }
         try {
@@ -791,6 +800,16 @@ final class CameraEngine {
                         ? tapFocus.distance : observedFocus);
             if (Boolean.TRUE.equals(lens.characteristics.get(CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE)))
                 setIfAvailable(request, CaptureRequest.CONTROL_AWB_LOCK, true);
+            if (night) {
+                int[] markers = new int[VivoNight.FRAME_COUNT];
+                VivoHdrSchedule.CameraExposure shot = new VivoHdrSchedule.CameraExposure(
+                        timeRange.clamp(baseTime), gainRange.clamp(baseIso));
+                VivoHdrSchedule.CameraExposure[] exposures = new VivoHdrSchedule.CameraExposure[markers.length];
+                Arrays.fill(exposures, shot);
+                Log.i("JCamVivoHdr", "NIGHT_SUBMITTED count=" + markers.length + " ns=" + shot.timeNs + " iso=" + shot.iso);
+                submitVivoHdrRequests(request, markers, exposures, false, true, shutterAt);
+                return;
+            }
             if (!manual && !superRaw) {
                 beginVivoHdrMetering(request, sensor, tuningSensor, baseTime, baseIso, shutterAt);
                 return;
@@ -937,31 +956,41 @@ final class CameraEngine {
                                    long shutterNs, int iso, VivoHdrSchedule.Frame preview, int[] scheduled,
                                    VivoHdrSchedule.Slot[] automatic, boolean superRaw, int flickerHz, long shutterAt)
             throws Exception {
-        final String modeName = superRaw ? "SuperRAW" : "AIHDR";
         Range<Integer> gainRange = lens.characteristics.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);
-        int[] accepted = new int[scheduled.length];
-        int acceptedCount = 0;
-        List<CaptureRequest> requests = new ArrayList<>(scheduled.length);
-        StringBuilder summary = new StringBuilder();
         VivoHdrSchedule.CameraExposure[] projected = automatic == null
                 ? VivoHdrSchedule.projectProRawCapture(scheduled, preview, shutterNs, iso, sensor, gainRange.getLower())
                 : VivoHdrSchedule.projectBracket(scheduled, preview, automatic, sensor, gainRange.getLower());
         VivoHdrSchedule.applyCamera2PreviewEcho(scheduled, projected, preview, sensor, gainRange.getLower(), flickerHz);
+        if (automatic != null) {
+            StringBuilder summary = new StringBuilder();
+            for (int i = 0; i < scheduled.length; i++) {
+                VivoHdrSchedule.CameraExposure shot = projected[i];
+                if (shot != null) summary.append(' ').append(scheduled[i]).append(':').append(shot.timeNs)
+                        .append("ns@").append(shot.iso);
+            }
+            Log.i("JCamVivoHdr", "AUTO_BRACKET" + summary);
+        }
+        submitVivoHdrRequests(request, scheduled, projected, superRaw, false, shutterAt);
+    }
+
+    private void submitVivoHdrRequests(CaptureRequest.Builder request, int[] scheduled,
+            VivoHdrSchedule.CameraExposure[] exposures, boolean superRaw, boolean night, long shutterAt) throws Exception {
+        final String modeName = VivoHdrBurst.modeName(superRaw, night);
+        int[] accepted = new int[scheduled.length];
+        int acceptedCount = 0;
+        List<CaptureRequest> requests = new ArrayList<>(scheduled.length);
         for (int i = 0; i < scheduled.length; i++) {
             int marker = scheduled[i];
-            VivoHdrSchedule.CameraExposure shot = projected[i];
+            VivoHdrSchedule.CameraExposure shot = exposures[i];
             if (shot == null) continue;
-            if (automatic != null)
-                summary.append(' ').append(marker).append(':').append(shot.timeNs).append("ns@").append(shot.iso);
             applyVivoHdrExposure(request, shot.timeNs, shot.iso);
             request.setTag(acceptedCount);
             accepted[acceptedCount++] = marker;
             requests.add(request.build());
         }
         int[] markers = Arrays.copyOf(accepted, acceptedCount);
-        if (automatic != null) Log.i("JCamVivoHdr", "AUTO_BRACKET" + summary);
         VivoHdrBurst batch = new VivoHdrBurst(context, lens.characteristics, rawOrientation(),
-                latestCaptureTimestamp, markers, superRaw, shutterAt, requests);
+                latestCaptureTimestamp, markers, superRaw, night, shutterAt, requests);
         vivoHdrBurst = batch;
         busy = true;
         session.captureBurst(requests, new CameraCaptureSession.CaptureCallback() {
@@ -999,7 +1028,7 @@ final class CameraEngine {
     private void finishVivoHdrIfReady() {
         VivoHdrBurst batch = vivoHdrBurst;
         if (batch == null || batch.received != batch.frames.length) return;
-        final String modeName = batch.superRaw ? "SuperRAW" : "AIHDR";
+        final String modeName = VivoHdrBurst.modeName(batch.superRaw, batch.night);
         vivoHdrBurst = null;
         worker.removeCallbacks(captureTimeout);
         busy = false;
@@ -1017,7 +1046,7 @@ final class CameraEngine {
                 Log.w("JCamVivoHdr", "HDR fusion failed", error);
                 try {
                     last = VivoHdrProcessor.recover(context, batch);
-                    message = last == null ? modeName + " 合成失败" : modeName + " 合成失败 · 已保留包围曝光原片";
+                    message = last == null ? modeName + " 合成失败" : modeName + " 合成失败 · 已保留 RAW 原片";
                 } catch (Exception recovery) {
                     Log.w("JCamVivoHdr", "HDR source recovery", recovery);
                     message = modeName + " 原片保存失败";
@@ -1575,6 +1604,7 @@ final class CameraEngine {
             vivoHdrBurst = null;
         }
         vivoHdrAvailable = false;
+        nightAvailable = false;
         generation++;activeTexture=null;ready=false;jsrSfAvailable=false;sfBurst=null;publishingBurst=false;latestCaptureTimestamp=0;
         clearTapFocus();shotAfterFocus=null;focusCrop=null;
         if (n7MeterTimeout != null) worker.removeCallbacks(n7MeterTimeout);
