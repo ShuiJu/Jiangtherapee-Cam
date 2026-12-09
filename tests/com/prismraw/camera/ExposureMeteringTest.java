@@ -1,5 +1,7 @@
 package com.prismraw.camera;
 
+import android.graphics.ImageFormat;
+
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -88,6 +90,14 @@ public final class ExposureMeteringTest {
         packed();
         priority();
         search();
+        check(JsrSfBurst.supportsN7(ImageFormat.RAW_SENSOR, 4624, 3472),
+                "the disk-backed N7 path must accept native 16 MP telephoto RAW");
+        check(!JsrSfBurst.supportsInMemory(ImageFormat.RAW_SENSOR, 4624, 3472, 512L << 20),
+                "the legacy heap-backed burst must still reject the 16 MP stream with a 512 MiB heap");
+        check(JsrSfBurst.supportsN7(ImageFormat.RAW10, 4624, 3472)
+                && !JsrSfBurst.supportsN7(ImageFormat.RAW10, 4622, 3472)
+                && !JsrSfBurst.supportsN7(ImageFormat.RAW12, 4624, 3472),
+                "N7 only accepts the Bayer formats its frame reader can unpack");
         check(AutoExposure.baseIso(50, 800) == 50 && AutoExposure.baseIso(100, null) == 0
                 && AutoExposure.baseIso(100, 80) == 0, "only lock a sensitivity supported by analog metadata");
         System.out.println("Exposure metering: RAW16/10/12, clipping budget, quantized search and base ISO passed");

@@ -145,7 +145,8 @@ final class CameraEngine {
     private CameraCatalog.Stream activeStream;
     volatile boolean jpegMode,instant5000K;volatile int deviceDegrees;private InstantWhiteBalance fixedWhite;
     private boolean instantStyle, repeatingUsedInstant5000K;
-    volatile boolean jsrSfAvailable, vivoHdrAvailable, nightAvailable;
+    volatile boolean n7Available, vivoHdrAvailable, nightAvailable;
+    private boolean jsrSfAvailable;
     private volatile boolean burstWriting;
     private Image pendingImage,pendingLowGain;private CaptureResult pendingResult;
     private TotalCaptureResult remosaicInputResult;
@@ -423,12 +424,13 @@ final class CameraEngine {
                         apply(repeating);session.setRepeatingRequest(repeating.build(),previewCallback,worker);ready=true;
                         jsrSfAvailable = lens.manual() && !jpegMode && !stream.highResolution() && output.dcg==null && output.profile==null &&
                             JsrSfBurst.supports(stream.format, actualSize.getWidth(), actualSize.getHeight());
+                        n7Available = !jpegMode && CameraCatalog.supportsN7(lens, stream, output);
                         boolean plainRaw = !jpegMode && output.dcg == null && output.profile == null;
                         vivoHdrAvailable = plainRaw && CameraCatalog.supportsVivoBurst(lens, stream)
                                 && VivoAihdr.available(context);
                         nightAvailable = plainRaw && CameraCatalog.supportsNight(lens, stream)
                                 && VivoNight.available(context);
-                        if (jsrSfAvailable || vivoHdrAvailable || nightAvailable) {
+                        if (n7Available || jsrSfAvailable || vivoHdrAvailable || nightAvailable) {
                             android.hardware.camera2.params.StreamConfigurationMap map =
                                 lens.characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
                             try {
@@ -1338,7 +1340,7 @@ final class CameraEngine {
             status(meteringBlock,true);
             return;
         }
-        if (!jsrSfAvailable) {
+        if (!(n7 ? n7Available : jsrSfAvailable)) {
             if (n7) failN7Capture("当前 RAW 输出不支持 N7 连拍");
             status("当前镜头的 RAW 不支持 JSR-SF 连拍", true);
             return;
@@ -2011,6 +2013,7 @@ final class CameraEngine {
             vivoHdrBurst = null;
         }
         vivoHdrAvailable = false;
+        n7Available = false;
         nightAvailable = false;
         generation++;activeTexture=null;ready=false;jsrSfAvailable=false;sfBurst=null;publishingBurst=false;latestCaptureTimestamp=0;
         clearFocus();shotAfterFocus=null;focusCrop=null;

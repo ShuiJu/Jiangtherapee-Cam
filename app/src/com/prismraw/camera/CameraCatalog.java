@@ -90,10 +90,23 @@ final class CameraCatalog {
                     && route.dcgModes.stream().anyMatch(mode -> mode.id().equals(output.dcg.id()))));
     }
 
-    static boolean supportsBurst(CameraEngine.Lens lens) {
+    static boolean supportsN7(CameraEngine.Lens lens, Stream stream, Output output) {
+        return lens.manual() && output.dcg == null && output.profile == null && !stream.highResolution()
+                && JsrSfBurst.supportsN7(stream.format, stream.raw.getWidth(), stream.raw.getHeight());
+    }
+
+    static boolean supportsN7Output(CameraEngine.Lens lens, Output output) {
         for (CameraEngine.Lens route = lens; route != null; route = route.alternative) {
-            if (route.manual() && route.streams.stream().anyMatch(stream -> !stream.highResolution()
-                    && JsrSfBurst.supports(stream.format, stream.raw.getWidth(), stream.raw.getHeight()))) return true;
+            for (Stream stream : route.streams)
+                if (supports(route, stream, output) && supportsN7(route, stream, output)) return true;
+        }
+        return false;
+    }
+
+    static boolean supportsDefaultVivoBurst(CameraEngine.Lens lens) {
+        for (CameraEngine.Lens route = lens; route != null; route = route.alternative) {
+            for (Stream stream : route.streams)
+                if (supports(route, stream, Output.DEFAULT) && supportsVivoBurst(route, stream)) return true;
         }
         return false;
     }

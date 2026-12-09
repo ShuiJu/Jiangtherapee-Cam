@@ -268,9 +268,7 @@ public final class MainActivity extends Activity implements CameraEngine.Listene
             if(engine==null){engine=new CameraEngine(this,this);selectedIndex=CameraCatalog.main(engine.lenses);buildLenses();}
             if(engine.lenses.isEmpty()){state("系统没有开放可用的 RAW 镜头",false);return;}
             selectedIndex=Math.min(selectedIndex,engine.lenses.size()-1);lens=engine.lenses.get(selectedIndex);
-            String wanted=usesBurstOutput(captureMode)?CameraCatalog.Output.DEFAULT.id:preferredOutput(lens);
-            List<CameraCatalog.Output> outputs=sensorOutputs(lens);
-            sensorOutput=outputs.stream().filter(o->o.id.equals(wanted)).findFirst().orElse(outputs.get(0));
+            sensorOutput=outputFor(lens,captureMode);
             engine.deviceDegrees=deviceDegrees;
             engine.setMeteringOptions(meteringMode,forceBaseIso);
             engine.open(lens,preview.getSurfaceTexture(),sensorOutput);
@@ -278,6 +276,16 @@ public final class MainActivity extends Activity implements CameraEngine.Listene
     }
     private String preferredOutput(CameraEngine.Lens selected){
         return getSharedPreferences("preferences",0).getString("rawOutput."+selected.id,CameraCatalog.Output.DEFAULT.id);
+    }
+    private CameraCatalog.Output outputFor(CameraEngine.Lens selected,int mode){
+        List<CameraCatalog.Output> outputs=sensorOutputs(selected);
+        if(usesDefaultBurstOutput(mode))return outputs.stream().filter(o->o==CameraCatalog.Output.DEFAULT)
+                .findFirst().orElse(outputs.get(0));
+        String wanted=preferredOutput(selected);
+        CameraCatalog.Output preferred=outputs.stream().filter(o->o.id.equals(wanted)).findFirst().orElse(outputs.get(0));
+        if(mode==N7 && !CameraCatalog.supportsN7Output(selected,preferred)
+                && CameraCatalog.supportsN7Output(selected,CameraCatalog.Output.DEFAULT))return CameraCatalog.Output.DEFAULT;
+        return preferred;
     }
     private List<CameraCatalog.Output> sensorOutputs(CameraEngine.Lens selected) {
         List<CameraCatalog.Output> outputs=CameraCatalog.outputs(selected);
@@ -332,7 +340,10 @@ public final class MainActivity extends Activity implements CameraEngine.Listene
         if(captureMode==NIGHT&&!engine.nightAvailable){
             chooseMode(SINGLE_DNG);
             showNightNotice("此镜头的 RAW 会话不支持夜景");
-        }else if((captureMode==N7&&!engine.jsrSfAvailable)||(captureMode==SUPER_RAW&&!engine.vivoHdrAvailable)){
+        }else if(captureMode==N7&&!engine.n7Available){
+            chooseMode(SINGLE_DNG);
+            Toast.makeText(this,"当前 RAW 会话不支持 JSR N7",Toast.LENGTH_SHORT).show();
+        }else if(captureMode==SUPER_RAW&&!engine.vivoHdrAvailable){
             chooseMode(SINGLE_DNG);
         }
         previewSize=size;this.rawSize=rawSize;android.util.Log.i("JCamPreview","CAMERA_STREAM "+size);manual=false;manualFocus=false;whiteLocked=false;evIndex=0;autoButton.setText("自动");wbButton.setText("AWB");focusButton.setText("对焦");resolution.setText(String.format(Locale.US,"%s  ·  %.1f MP",sensorOutput.dcg==null?(sensorOutput.profile==null?"系统取景":"镜头配置"):(sensorOutput.dcg.lofic?"LOFIC 请求":"DCG 请求"),rawSize.getWidth()*rawSize.getHeight()/1e6));
@@ -612,7 +623,7 @@ public final class MainActivity extends Activity implements CameraEngine.Listene
         boolean processing = n7State == N7State.PROCESSING;
         boolean armed = n7State == N7State.ARMED;
         syncStylePreview();
-        boolean canArm = captureMode == N7 && engine != null && engine.jsrSfAvailable;
+        boolean canArm = captureMode == N7 && engine != null && engine.n7Available;
         shutter.setEnabled(captureMode==NIGHT || (cameraReady && !capturing));
         shutter.setAlpha(shutter.isEnabled() ? 1f : .4f);
         shutter.setContentDescription(captureMode==NIGHT?"拍摄夜景":captureMode==SUPER_RAW?"拍摄 SuperRAW":
@@ -749,10 +760,12 @@ public final class MainActivity extends Activity implements CameraEngine.Listene
         LinearLayout items=Ui.column(this);items.setPadding(dp(8),dp(8),dp(8),dp(8));
         PopupWindow popup=new PopupWindow(items,dp(208),-2,true);
         popup.setBackgroundDrawable(shape(0xff272825,18));popup.setElevation(dp(8));popup.setOutsideTouchable(true);
-        boolean burstWithDefault=engine!=null && !engine.lenses.isEmpty() && sensorOutput!=CameraCatalog.Output.DEFAULT
-                && CameraCatalog.supportsBurst(engine.lenses.get(selectedIndex));
-        boolean n7Supported=n7Installed && engine!=null && (engine.jsrSfAvailable || burstWithDefault);
-        boolean superRawSupported=superRawQa && engine!=null && (engine.vivoHdrAvailable || burstWithDefault);
+        CameraEngine.Lens selected=engine!=null&&!engine.lenses.isEmpty()?engine.lenses.get(selectedIndex):null;
+        CameraCatalog.Output n7Output=n7Installed&&selected!=null?outputFor(selected,N7):null;
+        boolean n7Supported=n7Output!=null && (n7Output.id.equals(sensorOutput.id) && cameraReady
+                ? engine.n7Available : CameraCatalog.supportsN7Output(selected,n7Output));
+        boolean superRawSupported=superRawQa && selected!=null && (engine.vivoHdrAvailable
+                || (sensorOutput!=CameraCatalog.Output.DEFAULT && CameraCatalog.supportsDefaultVivoBurst(selected)));
         boolean nightInstalled=SHOW_NIGHT_MODE&&VivoNight.available(this);
         int nightLens=nightInstalled?nightLensIndex():-1;
         int[] modes={SINGLE_DNG,N7,SUPER_RAW,NIGHT};
@@ -785,10 +798,14 @@ public final class MainActivity extends Activity implements CameraEngine.Listene
         for(int i=0;i<outputs.size();i++)if(outputs.get(i).id.equals(sensorOutput.id))active=i;
         new AlertDialog.Builder(this).setTitle("传感器输出")
                 .setSingleChoiceItems(labels,active,(dialog,index)->{
-                    getSharedPreferences("preferences",0).edit().putString("rawOutput."+selected.id,outputs.get(index).id).apply();
+                    if(n7State==N7State.CAPTURING){dialog.dismiss();return;}
+                    CameraCatalog.Output requested=outputs.get(index);
+                    getSharedPreferences("preferences",0).edit().putString("rawOutput."+selected.id,requested.id).apply();
                     dialog.dismiss();
-                    if(usesBurstOutput(captureMode))chooseMode(SINGLE_DNG);
+                    if(usesDefaultBurstOutput(captureMode))chooseMode(SINGLE_DNG);
                     else startCamera();
+                    if(captureMode==N7 && !requested.id.equals(outputFor(selected,N7).id))
+                        Toast.makeText(this,"所选输出不支持 JSR N7，当前使用默认 RAW",Toast.LENGTH_SHORT).show();
                 })
                 .setNeutralButton("导入镜头配置",(dialog,which)->importCameraProfile())
                 .setPositiveButton("厂商接口",(dialog,which)->showVendorKeys(selected))
@@ -816,7 +833,7 @@ public final class MainActivity extends Activity implements CameraEngine.Listene
             CameraProfile profile=CameraProfile.parse(json);
             if(!profileSupported(selected,profile))throw new IllegalArgumentException("此镜头没有公布配置所需的流或厂商键");
             saveCameraProfile(selected,json);
-            if(usesBurstOutput(captureMode))chooseMode(SINGLE_DNG);else startCamera();
+            if(captureMode==N7||usesDefaultBurstOutput(captureMode))chooseMode(SINGLE_DNG);else startCamera();
         }catch(Exception error){new AlertDialog.Builder(this).setTitle("无法导入镜头配置")
                 .setMessage(error.getMessage()).setPositiveButton("关闭",null).show();}
     }
@@ -832,8 +849,8 @@ public final class MainActivity extends Activity implements CameraEngine.Listene
         ScrollView scroll=new ScrollView(this);scroll.addView(view);
         new AlertDialog.Builder(this).setTitle("厂商接口").setView(scroll).setPositiveButton("关闭",null).show();
     }
-    private static boolean usesBurstOutput(int mode) {
-        return mode==N7||mode==SUPER_RAW||mode==NIGHT;
+    private static boolean usesDefaultBurstOutput(int mode) {
+        return mode==SUPER_RAW||mode==NIGHT;
     }
     private void showNightNotice(String message){
         if(!resumed || isFinishing() || isDestroyed())return;
@@ -888,9 +905,9 @@ public final class MainActivity extends Activity implements CameraEngine.Listene
             n7State=mode==N7?N7State.ARMED:N7State.IDLE;
             if(mode==N7)prewarmN7();
         }
-        boolean changesBurstOutput=usesBurstOutput(captureMode)!=usesBurstOutput(mode) && lens!=null
-                && (sensorOutput!=CameraCatalog.Output.DEFAULT||!preferredOutput(lens).equals(CameraCatalog.Output.DEFAULT.id));
-        boolean reopenCamera=changesBurstOutput || targetLens!=selectedIndex;
+        CameraCatalog.Output nextOutput=engine!=null&&!engine.lenses.isEmpty()
+                ?outputFor(engine.lenses.get(targetLens),mode):null;
+        boolean reopenCamera=targetLens!=selectedIndex || (nextOutput!=null&&!sensorOutput.id.equals(nextOutput.id));
         selectedIndex=targetLens;
         if(reopenCamera){
             cameraReady=false;
@@ -901,6 +918,8 @@ public final class MainActivity extends Activity implements CameraEngine.Listene
         updateMode();
         if(reopenCamera&&resumed&&engine!=null)startCamera();
         if (enteringN7) showN7PlatformNotice();
+        if(enteringN7&&nextOutput==CameraCatalog.Output.DEFAULT&&reopenCamera)
+            Toast.makeText(this,"所选输出不支持 JSR N7，当前使用默认 RAW",Toast.LENGTH_SHORT).show();
     }
     private void showN7PlatformNotice() {
         SharedPreferences preferences = getSharedPreferences("preferences", MODE_PRIVATE);
