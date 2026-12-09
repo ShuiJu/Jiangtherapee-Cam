@@ -20,6 +20,25 @@ final class JsrSfBurst {
     static final int N7_FRAME_COUNT = 20;
     private static final long MAX_RAW_BYTES = 320L * 1024 * 1024;
 
+    static final class N7MeteredExposure {
+        final ExposureMetering mode;
+        final AutoExposure requested, actual;
+        final RawHighlightMeter.Stats stats;
+        final int frames, forcedBaseIso;
+        final float focusDistance;
+
+        N7MeteredExposure(ExposureMetering mode, AutoExposure requested, AutoExposure actual,
+                          RawHighlightMeter.Stats stats, int frames, int forcedBaseIso, float focusDistance) {
+            this.mode = mode;
+            this.requested = requested;
+            this.actual = actual;
+            this.stats = stats;
+            this.frames = frames;
+            this.forcedBaseIso = forcedBaseIso;
+            this.focusDistance = focusDistance;
+        }
+    }
+
     static final class Frame {
         final ByteBuffer pixels;
         final File stored;
@@ -95,6 +114,7 @@ final class JsrSfBurst {
     private final long discardThrough;
     private final File spool;
     long submittedAt, firstStartedAt;
+    N7MeteredExposure n7MeteredExposure;
     AutoExposure n7UntrimmedExposure;
     Double n7AutoEv;
     float n7PreviewExposureScale = 1f;

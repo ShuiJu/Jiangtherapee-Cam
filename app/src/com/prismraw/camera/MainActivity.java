@@ -11,6 +11,7 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.LayerDrawable;
 import android.hardware.camera2.CameraCharacteristics;
+import android.hardware.camera2.CaptureRequest;
 import android.net.Uri;
 import android.os.*;
 import android.provider.MediaStore;
@@ -32,6 +33,9 @@ public final class MainActivity extends Activity implements CameraEngine.Listene
     private CameraCatalog.Output sensorOutput=CameraCatalog.Output.DEFAULT;
     private TextView status,observed,resolution,parameterTitle,parameterValue,hint;private Button shutter,isoButton,timeButton,focusButton,wbButton,evButton,autoButton;
     private LinearLayout lensRow,parameterTray,controlDrawer;private Button drawerToggle;private float touchX,touchY;private SeekBar slider;private boolean resumed,manual,manualFocus,whiteLocked,updating;private String parameter="EV";
+    private Button meteringButton;
+    private ExposureMetering meteringMode;
+    private boolean forceBaseIso;
     private boolean singlePreviewTouch;
     private PointF previewClick;
     private int focusTapVersion;
@@ -102,6 +106,8 @@ public final class MainActivity extends Activity implements CameraEngine.Listene
 
     @Override public void onCreate(Bundle state){super.onCreate(state);
         SharedPreferences preferences = getSharedPreferences("preferences",0);
+        meteringMode=ExposureMetering.read(preferences.getString(ExposureMetering.PREFERENCE,null));
+        forceBaseIso=preferences.getBoolean(ExposureMetering.FORCE_BASE_ISO,false);
         int storedStyle = preferences.getInt("singleStyle", CaptureStyles.NONE);
         singleStyle = CaptureStyles.supported(storedStyle) ? storedStyle : CaptureStyles.NONE;
         filmStock = Math.max(0, Math.min(FilmStocks.NAMES.length - 1, preferences.getInt("captureStock",0)));
@@ -169,7 +175,7 @@ public final class MainActivity extends Activity implements CameraEngine.Listene
             if(point==null)focusPreview(grid.imageBounds.centerX(),grid.imageBounds.centerY());
             else focusPreview(point.x,point.y);
         });
-        preview.setContentDescription("取景，轻点对焦。上下滑动控制栏，左右滑动切换镜头。");
+        preview.setContentDescription("取景，轻点指定持续对焦区域。上下滑动控制栏，左右滑动切换镜头。");
         LinearLayout dock=Ui.column(this);
         finderStage.addView(dock,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
         LinearLayout strip=row();strip.setGravity(Gravity.CENTER);strip.setPadding(dp(12),dp(4),dp(12),dp(4));
@@ -185,6 +191,9 @@ public final class MainActivity extends Activity implements CameraEngine.Listene
         autoButton=button("自动",v->resetAutomatic());drawerHeader.addView(autoButton);
         drawerToggle=button("收起",v->setDrawer(false));drawerHeader.addView(drawerToggle);
         drawerHeader.setPadding(dp(12),0,0,0);controlDrawer.addView(drawerHeader);
+        meteringButton=button("",v->showMeteringOptions());
+        controlDrawer.addView(meteringButton,new LinearLayout.LayoutParams(-1,dp(42)));
+        refreshMeteringOptions();
         parameterTray=Ui.column(this);parameterTray.setVisibility(View.GONE);parameterTray.setPadding(dp(22),dp(8),dp(22),0);LinearLayout caption=row();parameterTitle=text("曝光补偿",12,MUTED);caption.addView(parameterTitle,new LinearLayout.LayoutParams(0,dp(28),1));parameterValue=text("0.0 EV",18,ACCENT);caption.addView(parameterValue);parameterTray.addView(caption);slider=new SeekBar(this);slider.setMax(1000);slider.setProgressTintList(android.content.res.ColorStateList.valueOf(ACCENT));slider.setThumbTintList(android.content.res.ColorStateList.valueOf(ACCENT));parameterTray.addView(slider,new LinearLayout.LayoutParams(-1,dp(48)));controlDrawer.addView(parameterTray);
         slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}public void onProgressChanged(SeekBar s,int p,boolean user){if(user&&!updating)changeParameter(p);}});
         LinearLayout controls=row();controls.setPadding(dp(8),0,dp(8),0);
@@ -263,6 +272,7 @@ public final class MainActivity extends Activity implements CameraEngine.Listene
             List<CameraCatalog.Output> outputs=sensorOutputs(lens);
             sensorOutput=outputs.stream().filter(o->o.id.equals(wanted)).findFirst().orElse(outputs.get(0));
             engine.deviceDegrees=deviceDegrees;
+            engine.setMeteringOptions(meteringMode,forceBaseIso);
             engine.open(lens,preview.getSurfaceTexture(),sensorOutput);
         }catch(Exception e){state("初始化失败："+e.getMessage(),false);}
     }
@@ -316,7 +326,7 @@ public final class MainActivity extends Activity implements CameraEngine.Listene
         return false;
     }
     private void buildLenses(){lensRow.removeAllViews();int index=0;for(CameraEngine.Lens l:engine.lenses){final int i=index++;Button b=button(l.label(),v->{if(!resumed)return;selectedIndex=i;startCamera();});b.setContentDescription("镜头 "+l.label()+"，相机 "+l.id);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(dp(68),dp(48));p.setMargins(0,0,dp(2),0);lensRow.addView(b,p);}}
-    @Override public void state(String message,boolean ready){if(isFinishing()||isDestroyed())return;cameraReady=ready&&resumed;if(!ready)cameraUnavailableMessage=message;status.setText(message);refreshCaptureControls();slider.setEnabled(cameraReady&&!(parameter.equals("EV")&&manual));boolean lensRecoverable=message.startsWith("该镜头")||message.startsWith("相机会话失败")||message.startsWith("打开失败")||message.startsWith("预览启动失败")||message.startsWith("相机暂不可用");
+    @Override public void state(String message,boolean ready){if(isFinishing()||isDestroyed())return;cameraReady=ready&&resumed;if(!ready)cameraUnavailableMessage=message;status.setText(message);refreshCaptureControls();refreshMeteringOptions();slider.setEnabled(parameterEnabled());boolean lensRecoverable=message.startsWith("该镜头")||message.startsWith("相机会话失败")||message.startsWith("打开失败")||message.startsWith("预览启动失败")||message.startsWith("相机暂不可用");
         for(int i=0;i<lensRow.getChildCount();i++)lensRow.getChildAt(i).setEnabled(cameraReady||lensRecoverable);}
     @Override public void opened(CameraEngine.Lens opened,Size size,Size rawSize){if(!resumed)return;lens=opened;
         if(captureMode==NIGHT&&!engine.nightAvailable){
@@ -397,13 +407,21 @@ public final class MainActivity extends Activity implements CameraEngine.Listene
         }
         final int version=++focusTapVersion;
         grid.showFocus(viewX,viewY,0xffedc7a0,0);
-        if(manualFocus&&lens.supportsTapFocus()){
-            manualFocus=false;
-            focusButton.setText("对焦");
-            if(parameter.equals("FOCUS"))selectParameter("FOCUS");
-        }
-        engine.focusAt(lens,sensorX,sensorY,rawSize.getWidth()/(float)rawSize.getHeight(),focused->{
-            if(version==focusTapVersion&&resumed)grid.showFocus(viewX,viewY,focused?0xff89d0a1:ACCENT,850);
+        int mode=lens.pointFocusMode();
+        boolean continuous=mode==CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+                || mode==CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO;
+        engine.focusAt(lens,sensorX,sensorY,rawSize.getWidth()/(float)rawSize.getHeight(),state->{
+            if(version!=focusTapVersion||!resumed)return;
+            if(manualFocus&&state!=CameraEngine.PointFocusState.UNAVAILABLE){
+                manualFocus=false;
+                focusButton.setText("对焦");
+                if(parameter.equals("FOCUS"))selectParameter("FOCUS");
+            }
+            int color=state==CameraEngine.PointFocusState.FOCUSED?0xff89d0a1:
+                    state==CameraEngine.PointFocusState.SEARCHING?0xffedc7a0:ACCENT;
+            boolean keep=state==CameraEngine.PointFocusState.SEARCHING
+                    || (continuous&&state!=CameraEngine.PointFocusState.UNAVAILABLE);
+            grid.showFocus(viewX,viewY,color,keep?0:850);
         });
     }
 
@@ -411,7 +429,65 @@ public final class MainActivity extends Activity implements CameraEngine.Listene
         focusTapVersion++;
         grid.clearFocusMark();
     }
-    @Override public void observed(int iso,long ns,float diopters){currentIso=iso;currentTime=ns;currentFocus=diopters;observed.setText("ISO "+iso+"    "+timeLabel(ns)+(manual?"    M":"    A"));}
+    @Override public void observed(int iso,long ns,float diopters){
+        currentIso=iso;currentTime=ns;currentFocus=diopters;
+        boolean searching=!manual&&meteringMode!=ExposureMetering.STANDARD;
+        observed.setText("ISO "+iso+"    "+timeLabel(ns)+(manual?"    M":searching?"    测光起点":"    A"));
+    }
+
+    private void refreshMeteringOptions(){
+        meteringButton.setText("测光："+meteringMode.label+(forceBaseIso?" · 原生 ISO":""));
+        meteringButton.setEnabled(cameraReady);
+        if(lens!=null)isoButton.setEnabled(lens.manual());
+    }
+
+    private boolean parameterEnabled(){
+        if(!cameraReady||lens==null)return false;
+        if(parameter.equals("ISO"))return !forceBaseIso&&lens.manual();
+        if(parameter.equals("TIME"))return lens.manual();
+        if(parameter.equals("FOCUS"))return lens.maxDiopters()>0;
+        Range<Integer> range=lens.characteristics.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE);
+        return !manual&&range!=null&&range.getUpper()>range.getLower();
+    }
+
+    private void showMeteringOptions(){
+        if(!cameraReady)return;
+        LinearLayout content=Ui.column(this);
+        content.setPadding(dp(20),dp(4),dp(20),dp(8));
+        RadioGroup choices=new RadioGroup(this);
+        choices.setOrientation(RadioGroup.VERTICAL);
+        ExposureMetering[] modes=ExposureMetering.values();
+        for(ExposureMetering mode:modes){
+            RadioButton option=new RadioButton(this);
+            option.setId(View.generateViewId());
+            option.setText(mode.label+"\n"+mode.description);
+            option.setMinHeight(dp(54));
+            choices.addView(option);
+            if(mode==meteringMode)choices.check(option.getId());
+        }
+        content.addView(choices);
+        CheckBox fixedIso=new CheckBox(this);
+        fixedIso.setText("强制使用原生 ISO");
+        fixedIso.setChecked(forceBaseIso);
+        content.addView(fixedIso);
+        int base=lens==null?0:lens.baseIso();
+        TextView detail=new TextView(this);
+        detail.setText((base>0?"当前镜头：最低模拟 ISO "+base:"当前镜头未提供可用的最低模拟 ISO")
+                +"。锁定后只用快门调节曝光。高光测光支持自动曝光的普通单帧 RAW 和 JSR N7；N7 先测光，再以同一组快门和 ISO 连拍。");
+        content.addView(detail);
+        new AlertDialog.Builder(this).setTitle("测光方式").setView(content)
+                .setNegativeButton("取消",null).setPositiveButton("应用",(d,w)->{
+                    if(!cameraReady)return;
+                    for(int i=0;i<choices.getChildCount();i++)if(choices.getChildAt(i).getId()==choices.getCheckedRadioButtonId())meteringMode=modes[i];
+                    forceBaseIso=fixedIso.isChecked();
+                    getSharedPreferences("preferences",0).edit().putString(ExposureMetering.PREFERENCE,meteringMode.name())
+                            .putBoolean(ExposureMetering.FORCE_BASE_ISO,forceBaseIso).apply();
+                    engine.setMeteringOptions(meteringMode,forceBaseIso);
+                    if(manual&&meteringMode!=ExposureMetering.STANDARD)resetAutomatic();
+                    refreshMeteringOptions();
+                    selectParameter(parameter);
+                }).show();
+    }
     private String timeLabel(long ns){double s=ns/1e9;return s>=1?String.format(Locale.US,"%.1f s",s):"1/"+Math.max(1,Math.round(1/s))+" s";}
     private void resetAutomatic(){if(engine==null||lens==null||!cameraReady)return;clearFocusMark();manual=false;manualFocus=false;whiteLocked=false;evIndex=0;engine.manualExposure(false,currentIso,currentTime);engine.setFocus(false,0);engine.lockAwb(false);engine.setEv(0);autoButton.setText("自动");focusButton.setText("对焦");refreshInstantWhiteBalance();selectParameter("EV");}
     private boolean instant5000KLocked(){
@@ -429,16 +505,16 @@ public final class MainActivity extends Activity implements CameraEngine.Listene
     private void toggleWhiteBalance(){if(engine==null||!cameraReady)return;if(CaptureStyles.instantPreset(activeSingleStyle())!=null){boolean on=getSharedPreferences("processing",0).getBoolean("instant5000K",true);getSharedPreferences("processing",0).edit().putBoolean("instant5000K",!on).apply();refreshInstantWhiteBalance();return;}whiteLocked=!whiteLocked;engine.lockAwb(whiteLocked);wbButton.setText(whiteLocked?"WB 锁定":"AWB");}
     private void toggleParameter(String name){if(!cameraReady||lens==null)return;setDrawer(true);boolean hide=parameterTray.getVisibility()==View.VISIBLE&&parameter.equals(name);selectParameter(name);parameterTray.setVisibility(hide?View.GONE:View.VISIBLE);if(hide)setDrawer(false);}
     private void selectParameter(String name){if(lens==null)return;parameter=name;updating=true;slider.setMax(1000);slider.setEnabled(cameraReady);for(Button b:new Button[]{evButton,isoButton,timeButton,focusButton})b.setTextColor(TEXT);
-        if(name.equals("EV")){evButton.setTextColor(ACCENT);parameterTitle.setText(manual?"手动曝光 · 点击自动恢复 EV":"曝光补偿");Range<Integer> range=lens.characteristics.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE);int low=range==null?0:range.getLower(),high=range==null?0:range.getUpper();slider.setMax(Math.max(1,high-low));slider.setProgress(evIndex-low);slider.setEnabled(cameraReady&&!manual&&high>low);parameterValue.setText(evLabel(evIndex));}
-        else if(name.equals("ISO")){isoButton.setTextColor(ACCENT);parameterTitle.setText("感光度 · 调节后切换手动曝光");Range<Integer> r=lens.characteristics.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);if(r!=null){int v=manual?requestedIso:currentIso;slider.setProgress(logPosition(v,r.getLower(),r.getUpper()));parameterValue.setText("ISO "+v);}}
+        if(name.equals("EV")){evButton.setTextColor(ACCENT);parameterTitle.setText(manual?"手动曝光 · 点击自动恢复 EV":meteringMode==ExposureMetering.STANDARD?"曝光补偿":"曝光补偿 · 仅影响测光起点");Range<Integer> range=lens.characteristics.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE);int low=range==null?0:range.getLower(),high=range==null?0:range.getUpper();slider.setMax(Math.max(1,high-low));slider.setProgress(evIndex-low);parameterValue.setText(evLabel(evIndex));}
+        else if(name.equals("ISO")){isoButton.setTextColor(ACCENT);parameterTitle.setText(forceBaseIso?"已锁定最低模拟 ISO":"感光度 · 调节后切换手动曝光");Range<Integer> r=lens.characteristics.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);if(r!=null){int v=forceBaseIso?lens.baseIso():manual?requestedIso:currentIso;slider.setProgress(logPosition(v,r.getLower(),r.getUpper()));parameterValue.setText(v>0?"ISO "+v:"不可用");}}
         else if(name.equals("TIME")){timeButton.setTextColor(ACCENT);parameterTitle.setText("手动快门 · 最慢 " + timeLabel(lens.maxShutter()));Range<Long> r=lens.characteristics.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE);if(r!=null){long max=lens.maxShutter();long v=Math.min(max,manual?requestedTime:currentTime);slider.setProgress(logPosition(v,r.getLower(),max));parameterValue.setText(timeLabel(v));}}
         else{focusButton.setTextColor(ACCENT);parameterTitle.setText("手动对焦 · 自动键恢复 AF");slider.setProgress((int)(currentFocus/Math.max(.001f,lens.maxDiopters())*1000));parameterValue.setText(manualFocus?String.format(Locale.US,"%.2f D",currentFocus):"自动 AF");}
-        slider.setContentDescription(parameterTitle.getText());updating=false;
+        slider.setEnabled(parameterEnabled());slider.setContentDescription(parameterTitle.getText());updating=false;
     }
     private int logPosition(double v,double low,double high){return high<=low?0:(int)Math.max(0,Math.min(1000,Math.log(Math.max(low,v)/low)/Math.log(high/low)*1000));}
     private double fromLog(int p,double low,double high){return low*Math.pow(high/low,p/1000.0);}
     private String evLabel(int index){Rational step=lens.characteristics.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP);return String.format(Locale.US,"%+.1f EV",index*(step==null?0:step.doubleValue()));}
-    private void changeParameter(int p){if(engine==null||lens==null||!cameraReady)return;
+    private void changeParameter(int p){if(engine==null||!parameterEnabled())return;
         if(parameter.equals("EV")){Range<Integer> r=lens.characteristics.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE);evIndex=p+(r==null?0:r.getLower());engine.setEv(evIndex);parameterValue.setText(evLabel(evIndex));}
         else if(parameter.equals("FOCUS")){clearFocusMark();manualFocus=true;float diopters=lens.maxDiopters()*p/1000f;engine.setFocus(true,diopters);focusButton.setText("MF");parameterValue.setText(diopters<.01?"∞":String.format(Locale.US,"%.2f D",diopters));}
         else{if(!manual){requestedIso=currentIso;requestedTime=Math.min(currentTime,lens.maxShutter());}manual=true;autoButton.setText("恢复自动");
