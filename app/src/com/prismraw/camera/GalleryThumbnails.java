@@ -70,6 +70,11 @@ final class GalleryThumbnails {
     }
 
     static Bitmap decode(Context context,android.net.Uri uri,boolean raw,boolean color,int edge,CancellationSignal signal)throws Exception{
+        try { return thumbnail(context,uri,raw,color,edge,signal); }
+        catch (OutOfMemoryError unavailable) { throw new IOException("预览内存不足",unavailable); }
+    }
+
+    private static Bitmap thumbnail(Context context,android.net.Uri uri,boolean raw,boolean color,int edge,CancellationSignal signal)throws Exception{
         if(color)return ColorDng.preview(context,uri,edge);
         try{
             Bitmap thumb=!raw?null:context.getContentResolver().loadThumbnail(uri,new Size(edge,edge),signal);
@@ -90,7 +95,8 @@ final class GalleryThumbnails {
                     new ParcelFileDescriptor.AutoCloseInputStream(ParcelFileDescriptor.dup(fd.getFileDescriptor()))){
                 Bitmap embedded=N7DngPreview.read(input.getChannel(),edge,signal);
                 if(embedded!=null)return embedded;
-            }catch(IOException ignored){/* Let the existing RAW decoder try other containers. */}
+            }catch(N7DngPreview.Unavailable omitted){throw omitted;}
+            catch(IOException ignored){/* Let the existing RAW decoder try other containers. */}
             long handle=NativeRaw.open(fd.getFd());
             try{
                 JSONObject meta=new JSONObject(NativeRaw.metadata(handle));

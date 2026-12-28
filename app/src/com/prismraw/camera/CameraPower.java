@@ -1,0 +1,266 @@
+package com.prismraw.camera;
+
+import android.graphics.Rect;
+import android.hardware.camera2.*;
+import android.os.HandlerThread;
+import android.util.Size;
+import java.util.concurrent.ExecutorService;
+import java.util.function.Consumer;
+
+/** Worker-owned state. The UI only reads the volatile session snapshot. */
+final class CameraPower {
+    static final class Opened {
+        final CameraCaptureSession session;
+        final CameraEngine.Lens lens;
+        final CameraCatalog.Stream stream;
+        final CameraCatalog.Output output;
+        final int generation, request, depth;
+        final boolean jpeg;
+        final Camera2PointAf af;
+
+        Opened(CameraEngine e) {
+            session=e.session;
+            lens=e.lens;
+            stream=e.activeStream;
+            output=e.output;
+            generation=e.generation;
+            request=e.currentOpen;
+            depth=e.reader==null ? 0 : e.reader.getMaxImages();
+            jpeg=e.jpegMode;
+            Camera2PointAf adapter=null;
+            if (session!=null && lens.javaAvailable()) {
+                try { adapter=new Camera2PointAf(lens.characteristics); }
+                catch (RuntimeException missing) { /* optional camera metadata */ }
+            }
+            af=adapter;
+        }
+    }
+
+    final CameraEngine e;
+    final PointAfController focus=new PointAfController();
+    volatile Opened opened;
+    volatile PowerPanel ui;
+    volatile CameraTopology.OpeningBackend backend;
+    volatile ExposureMetering.Options options;
+    volatile boolean clipping;
+    boolean shotClipping;
+    ExposureMetering.Options shotOptions;
+    ProcessingPolicy shotPolicy=ProcessingPolicy.BALANCED;
+    volatile RawOutputCatalog.Candidate desired;
+    CaptureBudget.Job burstJob;
+    CaptureBudget.Estimate burstEstimate;
+    int stride;
+    long capturedBytes;
+    PointAfController.Capture snapshot;
+    private PowerPanel.Target target;
+    private long lastFrame=-1;
+    private Runnable timeout;
+    private Runnable waiting;
+    RawTransaction shot;
+    ProcessingModel.Job single;
+    ExecutorService scanner;
+    final ReaderLeases leases=new ReaderLeases();
+
+    CameraPower(CameraEngine engine) { e=engine; }
+
+    static void opened(CameraEngine e) {
+        CameraPower p=e.power;
+        p.clear();
+        p.lastFrame=-1;
+        p.opened=new Opened(e);
+    }
+
+    boolean current(Opened o) {
+        return o!=null && o==opened && o.session==e.session && o.lens==e.lens &&
+                o.generation==e.generation && o.request==e.requestedOpen && e.ready;
+    }
+
+    static boolean tap(CameraEngine e, Consumer<Boolean> listener) {
+        if (!(listener instanceof PowerPanel.Target)) return false;
+        e.power.select((PowerPanel.Target)listener);
+        return true;
+    }
+
+    private void select(PowerPanel.Target next) {
+        Opened o=opened;
+        if (!current(o) || next.owner!=o || e.busy || e.focusHold!=null || e.shotAfterFocus!=null ||
+                e.n7CapturePending || e.repeating==null) return;
+        clear();
+        target=next;
+        try {
+            if (o.af==null || o.af.mode==PointAfController.Mode.OFF) throw new IllegalStateException();
+            Rect r=e.focusCrop;
+            if (r==null || r.isEmpty()) r=o.lens.characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
+            Size size=o.stream.preview;
+            if (r==null || size==null) throw new IllegalStateException();
+            PointAfController.Region region=PointAfController.Region.fromTap(r.left,r.top,r.right,r.bottom,
+                    next.x,next.y,(float)size.getWidth()/size.getHeight());
+            PointAfController.Selection selection=focus.select(o.session,o.generation,region,o.af.mode,lastFrame+1);
+            CaptureRequest trigger=o.af.triggerOnce(e.repeating,selection);
+            if (trigger!=null) o.session.capture(trigger,e.previewCallback,e.worker);
+            e.powerPreview();
+            notifyTarget();
+            arm(selection);
+        } catch (Exception unsupported) {
+            clear();
+            next.show(PointAfController.State.IDLE,false);
+            e.powerUpdate();
+        }
+    }
+
+    private void notifyTarget() {
+        if (target!=null && focus.selection()!=null) target.show(focus.state(),focus.selection().continuous());
+    }
+
+    private void arm(PointAfController.Selection original) {
+        if (timeout!=null) return;
+        timeout=()->{
+            timeout=null;
+            if (current(opened) && focus.timeout(original)) settled();
+        };
+        e.worker.postDelayed(timeout,1500);
+    }
+
+    static void observe(CameraEngine e, CaptureRequest request, CaptureResult result) {
+        CameraPower p=e.power;
+        Opened o=p.opened;
+        if (!p.current(o) || o.af==null) return;
+        p.lastFrame=Math.max(p.lastFrame,result.getFrameNumber());
+        PointAfController.State before=p.focus.state();
+        if (!o.af.observe(p.focus,o.session,o.generation,request,result) || before==p.focus.state()) return;
+        if (p.focus.state()==PointAfController.State.SEARCHING) {
+            p.notifyTarget();
+            p.arm(p.focus.selection());
+        } else p.settled();
+    }
+
+    private void settled() {
+        if (timeout!=null) e.worker.removeCallbacks(timeout);
+        timeout=null;
+        notifyTarget();
+        Runnable run=waiting;
+        if (run!=null && e.shotAfterFocus==run) e.shotAfterFocus=null;
+        else run=null;
+        waiting=null;
+        if (!focus.selection().continuous() && focus.state()==PointAfController.State.UNFOCUSED) {
+            clear();
+            e.powerUpdate();
+        }
+        if (run!=null && current(opened)) {
+            freeze();
+            run.run();
+        }
+    }
+
+    private void freeze() {
+        snapshot=focus.selection()==null ? null : focus.snapshot(opened.af.canSetDistance);
+    }
+
+    static void beginBurst(CameraEngine e) {
+        e.power.snapshot=null;
+        e.power.shotOptions=null;
+        e.power.burstJob=null;
+    }
+
+    static boolean beforeShot(CameraEngine e,Runnable run) {
+        CameraPower p=e.power;
+        if (e.busy || e.requestedOpen!=e.currentOpen) {
+            if (e.n7CapturePending) e.powerFailN7("相机忙或会话已更换");
+            return true;
+        }
+        // A timed-out scan may still own a slot after busy has been cleared.
+        if (p.leases.inUse(e.reader)) {
+            String why="正在释放上一张 RAW，请稍后再试";
+            if (e.n7CapturePending) e.powerFailN7(why);
+            e.powerStatus(why,e.ready);
+            return true;
+        }
+        // A preview readback for the same Nano shutter re-enters captureAfterFocus.
+        if (e.n7CapturePending && p.shotOptions!=null) return false;
+        p.shotOptions=p.options;
+        p.shotPolicy=e.n7CapturePending && e.n7Diagnostics!=null
+                ? e.n7Diagnostics.policy : Processing.policy(e.context);
+        p.shotClipping=p.clipping;
+        if (p.focus.selection()==null) { p.snapshot=null; return false; }
+        if (!p.current(p.opened)) {
+            if (e.n7CapturePending) e.powerFailN7("对焦会话已更换，请重试");
+            return true;
+        }
+        if (p.focus.state()==PointAfController.State.SEARCHING) {
+            p.waiting=e.shotAfterFocus=run;
+            p.arm(p.focus.selection());
+            return true;
+        }
+        p.freeze();
+        return false;
+    }
+
+    static void preview(CameraEngine e,CaptureRequest.Builder b) {
+        CameraPower p=e.power;
+        if (b==e.repeating && p.focus.selection()!=null && p.current(p.opened))
+            p.opened.af.preview(b,p.focus.selection());
+    }
+
+    static void still(CameraEngine e,CaptureRequest.Builder b) {
+        CameraPower p=e.power;
+        PointAfController.Capture locked=p.snapshot;
+        if (locked==null) return;
+        if (!p.current(p.opened) || locked.selection.owner!=e.session ||
+                locked.selection.generation!=e.generation || locked.selection!=p.focus.selection())
+            throw new IllegalStateException("对焦目标已失效，请重试");
+        p.opened.af.still(b,locked);
+    }
+
+    private void clear() {
+        if (timeout!=null) e.worker.removeCallbacks(timeout);
+        timeout=null;
+        // Manual focus/reset hands a queued shot back to runShotAfterFocus.
+        // closeWorker and fallbackNdkToJava explicitly discard that queue.
+        waiting=null;
+        PointAfController.Selection old=focus.selection();
+        if (old!=null && old.owner==e.session && e.repeating!=null) {
+            CaptureRequest.Builder b=e.repeating;
+            try {
+                if (!old.continuous() && current(opened)) {
+                    b.set(CaptureRequest.CONTROL_AF_TRIGGER,CaptureRequest.CONTROL_AF_TRIGGER_CANCEL);
+                    e.session.capture(b.build(),e.previewCallback,e.worker);
+                }
+            } catch (Exception ignored) { /* closing or disconnected */ }
+            finally {
+                b.setTag(null);
+                if (!old.continuous()) b.set(CaptureRequest.CONTROL_AF_TRIGGER,CaptureRequest.CONTROL_AF_TRIGGER_IDLE);
+            }
+        }
+        focus.clear();
+        target=null;
+        snapshot=null;
+    }
+
+    static void reset(CameraEngine e) { e.power.clear(); }
+
+    void resetTarget(PowerPanel.Target tapped) {
+        e.worker.post(()->{
+            if (current(tapped.owner) && !e.busy && waiting==null && !e.n7CapturePending &&
+                    (target==null || target==tapped)) {
+                clear();
+                e.powerUpdate();
+                e.main.post(tapped::clearIfCurrent);
+            }
+        });
+    }
+
+    static void retire(CameraEngine e) {
+        CameraPower p=e.power;
+        p.opened=null;
+        RawTransaction.cancel(e);
+        if (e.reader!=null) p.leases.retire(e.reader,e.reader::close);
+    }
+
+    static void shutdown(CameraEngine e,HandlerThread thread) {
+        CameraPower p=e.power;
+        p.leases.shutdown(()->{
+            if (p.scanner!=null) p.scanner.shutdown();
+            thread.quitSafely();
+        });
+    }
+}

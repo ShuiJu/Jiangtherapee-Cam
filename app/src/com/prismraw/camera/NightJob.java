@@ -22,10 +22,11 @@ import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.Locale;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.Semaphore;
 import java.util.function.Consumer;
 import java.util.ArrayList;
 import java.util.List;
@@ -33,6 +34,8 @@ import java.util.List;
 /** Produces a full-resolution N7 V5 linear DNG and JPEG from the selected RAW frames. */
 final class NightJob {
     private static final String TAG = "JCamNight";
+    // A decoder in JNI can outlive its job. Bound concurrent native reads across retries.
+    private static final Semaphore decodeSlots = new Semaphore(3);
     private static final String WEIGHTS = "Night20 BEST 601750 JDD";
     private static final String[] STAGES = {"setupAndRegistrationMs", "frameCheckMs", "featuresMs",
         "priorMs", "renderMs", "nativeMs", "peakRssKiB", "tiles", "graphCells", "haloCells",
@@ -46,7 +49,10 @@ final class NightJob {
     private final N7Job.Progress listener;
     private final File alignmentLog;
     private final N7CaptureDiagnostics diagnostics;
+    private final BoundedWait.Readers readers = new BoundedWait.Readers();
+    private JsrSfBurst deferredCapture;
     private Process matcher, packer;
+    private String streamToken;
     private static final boolean COMPACT=loadCompact();
     private static boolean loadCompact(){
         try {System.loadLibrary("JCamN7Raw");return true;}
@@ -70,8 +76,12 @@ final class NightJob {
     }
     private void startPacker(Context app,File job) {
         try{
-            if(!new File(job,"n7-stream").createNewFile())return;
-            packer=JsrSfProcessor.engine(app,job,"n7_dng.py",new File(job,"dng.log")).start();
+            if (!app.getSharedPreferences("preferences", Context.MODE_PRIVATE)
+                    .getBoolean("n7NightDngStreaming", false)) return;
+            String token = N7DngStream.begin(job);
+            if (token == null) return;
+            packer=DngFirst.engine(app,job,"n7_dng.py",new File(job,"dng.log")).start();
+            streamToken = token;
         }catch(Exception e){Log.w(TAG,"DNG streaming unavailable",e);new File(job,"n7-stream").delete();}
     }
     private boolean alignmentReady;
@@ -79,6 +89,7 @@ final class NightJob {
     private NightJob(N7Job.Progress listener, File job, N7CaptureDiagnostics diagnostics) {
         this.listener = listener;
         this.diagnostics = diagnostics;
+        diagnostics.folder(job);
         alignmentLog = new File(job, "alignment.log");
     }
 
@@ -113,6 +124,7 @@ final class NightJob {
         NightNet htp = null;
         try {
             JsrSfBurst batch = capture.select(selectedIndices);
+            if (batch.frames.length != NightMemoryPlan.FRAMES) throw new IOException("Night requires 20 RAWs");
             new File(job,"night.flag").createNewFile();
             NightNet.warm(context);
             long sites=(long)batch.frames[0].width*batch.frames[0].height;
@@ -126,17 +138,16 @@ final class NightJob {
                 // Classic can consume completed frames while later frames are decoding.
                 worker.matcher=JsrSfProcessor.engine(context.getApplicationContext(),job,"n7_align.py",
                                                       worker.alignmentLog).start();
-                inputs = decodeBurst(batch, job, archive, selectedIndices);
+                inputs = worker.decodeBurst(batch, job, archive, selectedIndices);
             } finally {
-                capture.close();
+                worker.releaseCapture(capture);
             }
             Decoded first=inputs[0];
-            int width=first.width, height=first.height, flip=first.flip;
+            int width=first.width, height=first.height;
             int[] phase=first.phase;
             diagnostics.stage("RAW 准备完成  " + width + "×" + height + "  CFA=" + Arrays.toString(phase)
-                + "  flip=" + flip + "  DIS ARM NEON 配准中");
+                + "  flip=" + first.flip + "  DIS ARM NEON 配准中");
             float[] noise = new float[batch.frames.length * 8];
-            boolean measureNoise = temporalNoiseEnabled(context);
             noiseProfile(batch, noise);
             if (archive != null) archive.initial(noise);
             double[] color=DngColor.cameraToSrgb(first.metadata,new EditRecipe());
@@ -144,13 +155,19 @@ final class NightJob {
             for(int i=1;i<inputs.length;i++)if(new File(job,i+".levels").isFile())++compact;
             diagnostics.stage("Night 紧凑辅助帧="+compact+" / "+(inputs.length-1));
             if(job.getUsableSpace()<sites*52)throw new IOException("Night DNG 及预览所需的剩余空间不足");
+            // Keep measureNoise and flip out of the compact loop. The two release
+            // callbacks need the NightJob receiver in v17 across load and measureEnabled.
+            boolean measureNoise = temporalNoiseEnabled(context);
             publishAlignment(batch, inputs, color, job, measureNoise);
             long inputMs = SystemClock.elapsedRealtime() - started;
+            // Keep the bitmap allocation and merge finally shape stable for the v17 release overlay.
+            NightNet.checkBitmap(context, width, height, compact);
+            int flip=first.flip;
             boolean rotate = flip == 5 || flip == 6;
             int jpegWidth = (rotate ? height : width);
             int jpegHeight = (rotate ? width : height);
             Log.i(TAG, "Input ready: " + batch.frames.length + " x " + width + "x" + height + " in " + inputMs + " ms");
-            bitmap = Bitmap.createBitmap(jpegWidth, jpegHeight, Bitmap.Config.ARGB_8888);
+            bitmap = DngFirst.bitmap(jpegWidth, jpegHeight, context);
             long acceleratorStart = SystemClock.elapsedRealtime();
             htp = NightNet.load(context,diagnostics);
             diagnostics.stage("后端 " + htp.backend() + "  跨帧估噪=" + measureNoise);
@@ -165,6 +182,7 @@ final class NightJob {
                 catch (IOException error) { diagnostics.stage("无法启用热力图  " + error); }
             }
             worker.finishPreparation();
+            worker.startPacker(context.getApplicationContext(), job);
             double[] values=htp.run(job,width,height,flip,phase,noise,color,batch.n7PreviewExposureScale,bitmap,progress);
             JSONObject temporalNoise=worker.measurements;
             diagnostics.stage("融合噪声系数="+Arrays.toString(noise));
@@ -177,8 +195,11 @@ final class NightJob {
                 new File(job, i+".levels").delete();
             }
             long previewStart = SystemClock.elapsedRealtime();
-            diagnostics.stage("编码 JPEG 及封装线性 RGB DNG");
-            writeDngPreview(job, bitmap, flip);
+            if (DngFirst.reserve(diagnostics,job,bitmap,width,height)) DngFirst.thumbnail(diagnostics,job,bitmap,flip);
+            else {
+                diagnostics.stage("编码 JPEG 及封装线性 RGB DNG");
+                writeDngPreview(job,bitmap,flip);
+            }
             long previewMs = SystemClock.elapsedRealtime() - previewStart;
             File encoded = new File(job, "encoded.jpg");
             File jpeg = new File(job, "result.jpg");
@@ -189,11 +210,13 @@ final class NightJob {
             File dng;
             try {
                 long encodeStart = SystemClock.elapsedRealtime();
-                encodeJpeg(bitmap, encoded, 95);
-                addExif(encoded, new File(job,"0.dng"), batch.results[0]);
-                bitmap.recycle();
+                if (!DngFirst.deferred(job)) {
+                    encodeJpeg(bitmap, encoded, 95);
+                    addExif(encoded, new File(job,"0.dng"), batch.results[0]);
+                }
+                if (bitmap!=null) bitmap.recycle();
                 bitmap = null;
-                try (FileInputStream in = new FileInputStream(encoded);
+                if (!DngFirst.deferred(job)) try (FileInputStream in = new FileInputStream(encoded);
                      BufferedOutputStream out = new BufferedOutputStream(new FileOutputStream(jpeg))) {
                     JpegProfile.replace(in, out, FilmEngine.asset(context, "srgb.icc"));
                 }
@@ -201,20 +224,21 @@ final class NightJob {
                 long waitStart = SystemClock.elapsedRealtime();
                 try { dng=worker.finishDng(job,pack); }
                 catch(IOException e){
-                    if(pack!=worker.packer || !new File(job,"result.dng").isFile())throw e;
+                    // Never race a timed-out packer against a second writer.
+                    if(pack!=worker.packer || pack.isAlive() || !new File(job,"result.dng").isFile())throw e;
                     diagnostics.stage("DNG 流式封装失败，使用完整光栅重新封装");
-                    new File(job,"n7-stream").delete();
-                    pack=JsrSfProcessor.engine(context.getApplicationContext(),job,"n7_dng.py",new File(job,"dng-retry.log")).start();
+                    Files.deleteIfExists(new File(job,"n7-stream").toPath());
+                    pack=DngFirst.engine(context.getApplicationContext(),job,"n7_dng.py",new File(job,"dng-retry.log")).start();
                     dng=worker.finishDng(job,pack);
                 }
                 dngWaitMs = packLaunchMs + SystemClock.elapsedRealtime() - waitStart;
             } finally {
-                stopProcess(pack);
+                BoundedWait.stop(pack);
             }
             long publishStart = SystemClock.elapsedRealtime();
             String name = diagnostics.photoName(jpegWidth, jpegHeight).replace("N7V5","Night");
-            diagnostics.stage("发布 " + name + ".jpg / .dng");
-            RawStore.Saved saved = RawStore.publishFiles(context, new File[]{jpeg, dng}, new String[]{name+".jpg", name+".dng"},
+            diagnostics.publishing("发布 " + name + (DngFirst.deferred(job)?".dng":".jpg / .dng"));
+            RawStore.Saved saved = DngFirst.publish(context, new File[]{jpeg, dng}, new String[]{name+".jpg", name+".dng"},
                 new JSONObject().put("capture", WEIGHTS));
             JSONObject metrics = new JSONObject().put("name", name).put("frames", batch.frames.length)
                 .put("capturedFrames", capture.frames.length)
@@ -230,6 +254,7 @@ final class NightJob {
                 .put("registration", "DIS ARM NEON").put("noisePrior", "ISO calibration")
                 .put("temporalNoise", temporalNoise).put("motionDeghost", false);
             for (int i = 0; i < STAGES.length; i++) metrics.put(STAGES[i], values[i]);
+            diagnostics.appendRaster(metrics, values);
             Log.i(TAG, metrics.toString());
             diagnostics.stage(metrics.toString(2));
             if (archive != null) archive.processed(metrics);
@@ -239,16 +264,31 @@ final class NightJob {
         } catch (OutOfMemoryError error) {
             throw new IOException("内存不足，无法完成 Night 全分辨率输出", error);
         } finally {
-            if (htp != null) htp.close();
-            if (bitmap != null) bitmap.recycle();
-            stopProcess(worker.packer);
-            worker.stopAlignment();
             try {
-                if (archive != null) archive.collect(job, worker.shotProfile, worker.measurements);
-            } catch (Exception | OutOfMemoryError ex) {
-                Log.w(TAG,"Nano20 sidecar collection failed",ex);
-            } finally { JsrSfProcessor.deleteJob(job); }
+                BoundedWait.stop(worker.matcher);
+                BoundedWait.stop(worker.packer);
+                if (bitmap != null) bitmap.recycle();
+                if (htp != null) htp.closeBounded();
+            } catch (Exception | OutOfMemoryError error) {
+                Log.w(TAG,"Night cleanup",error);
+            } finally { worker.retire(job, archive); }
         }
+    }
+
+    private void releaseCapture(JsrSfBurst capture) {
+        if (readers.seal()) capture.close();
+        else deferredCapture = capture;
+    }
+
+    private void retire(File job, NanoArchive archive) {
+        readers.retire(() -> {
+            try {
+                if (deferredCapture != null) deferredCapture.close();
+                if (archive != null) archive.collect(job, shotProfile, measurements);
+            } catch (Exception | OutOfMemoryError ex) {
+                Log.w(TAG,"Night sidecar collection failed",ex);
+            } finally { DngRecovery.retire(job); }
+        });
     }
 
     static void addExif(File encoded, File raw, CaptureResult capture) {
@@ -304,6 +344,7 @@ final class NightJob {
     private Process startDng(Context context, File job, JsrSfBurst batch, int captureCount, int width, int height, double[] nativeMetrics)
             throws Exception {
         JSONObject spec = new JSONObject().put("width", width).put("height", height).put("night",true)
+            .put("streamToken", streamToken)
             .put("orientation", batch.orientation).put("frames", captureCount)
             .put("iso", batch.results[0].get(CaptureResult.SENSOR_SENSITIVITY))
             .put("exposureNs", batch.results[0].get(CaptureResult.SENSOR_EXPOSURE_TIME))
@@ -315,11 +356,12 @@ final class NightJob {
         Files.write(tmp.toPath(), spec.toString().getBytes(StandardCharsets.UTF_8));
         android.system.Os.rename(tmp.getPath(),new File(job,"n7-dng.json").getPath());
         if(packer!=null)return packer;
-        return JsrSfProcessor.engine(context, job, "n7_dng.py", new File(job, "dng.log")).start();
+        return DngFirst.engine(context, job, "n7_dng.py", new File(job, "dng.log")).start();
     }
 
     private File finishDng(File job, Process pack) throws IOException, InterruptedException {
-        int status = pack.waitFor();
+        // engine() redirects merged output to dng.log. The enclosing JPEG finally owns stop().
+        int status = DngRecovery.waitFor(diagnostics,job,pack,packer);
         File log = new File(job, "dng.log");
         if (log.length() > 0 && log.length() < 64 * 1024) {
             for (String line : Files.readAllLines(log.toPath(), StandardCharsets.UTF_8)) Log.i(TAG, line);
@@ -349,7 +391,9 @@ final class NightJob {
 
     void awaitAlignment() throws IOException, InterruptedException {
         if (alignmentReady) return;
-        int status = matcher.waitFor();
+        Process child = matcher;
+        matcher = null;
+        int status = BoundedWait.alignment(child);
         if (alignmentLog.length() > 0 && alignmentLog.length() < 64 * 1024) {
             List<String> lines = Files.readAllLines(alignmentLog.toPath(), StandardCharsets.UTF_8);
             for (String line : lines) Log.i(TAG, line);
@@ -357,21 +401,6 @@ final class NightJob {
         }
         if (status != 0) throw new IOException("Classic NEON 配准失败，退出码 " + status);
         alignmentReady = true;
-    }
-
-    private void stopAlignment() {
-        stopProcess(matcher);
-    }
-
-    private static void stopProcess(Process process) {
-        if (process == null || !process.isAlive()) return;
-        process.destroyForcibly();
-        boolean interrupted = false;
-        while (process.isAlive()) {
-            try { process.waitFor(); }
-            catch (InterruptedException stopping) { interrupted = true; }
-        }
-        if (interrupted) Thread.currentThread().interrupt();
     }
 
     private static void noiseProfile(JsrSfBurst batch, float[] values) {
@@ -506,22 +535,36 @@ final class NightJob {
         }
     }
 
-    private static Decoded[] decodeBurst(JsrSfBurst batch, File job, NanoArchive archive, int[] selectedIndices) throws Exception {
-        ExecutorService workers=Executors.newFixedThreadPool(3);
-        List<Future<Decoded>> tasks=new ArrayList<>(batch.frames.length);
+    private Decoded[] decodeBurst(JsrSfBurst batch, File job, NanoArchive archive, int[] selectedIndices) throws Exception {
+        BoundedWait.Deadline deadline = new BoundedWait.Deadline(BoundedWait.Stage.DECODE);
+        ExecutorService workers=Executors.newFixedThreadPool(3, r -> BoundedWait.daemon("night-decode", r));
+        ExecutorCompletionService<Integer> completed=new ExecutorCompletionService<>(workers);
+        List<Future<Integer>> tasks=new ArrayList<>(batch.frames.length);
         try {
+            Decoded[] inputs=new Decoded[batch.frames.length];
+            boolean[] ready=new boolean[inputs.length];
             for(int i=0;i<batch.frames.length;i++) {
                 final int index=i;
-                tasks.add(workers.submit(() -> decodeFrame(batch, index, job, archive, selectedIndices[index])));
+                tasks.add(completed.submit(() -> readers.use(() -> {
+                    decodeSlots.acquire();
+                    try {
+                        inputs[index]=decodeFrame(batch, index, job, archive, selectedIndices[index]);
+                        return index;
+                    } finally { decodeSlots.release(); }
+                })));
             }
-            Decoded[] inputs=new Decoded[tasks.size()];
             Integer iso=batch.results[0].get(CaptureResult.SENSOR_SENSITIVITY);
-            for(int i=0;i<inputs.length;i++) {
-                Decoded d=inputs[i]=tasks.get(i).get();
-                Decoded ref=inputs[0];
-                if(d.width!=ref.width || d.height!=ref.height || d.flip!=ref.flip ||
-                   !Arrays.equals(d.phase,ref.phase)) throw new IOException("连拍 RAW 的尺寸、方向或 CFA 发生变化");
-                decodedReady(job,i,inputs.length,d.width,d.height,iso==null?100:iso,d.phase,d.classic);
+            // Any completed frame advances idle time. Only publish a validated, ordered prefix.
+            int next=0;
+            while(next<inputs.length) {
+                ready[deadline.take(completed)]=true;
+                while(next<inputs.length && ready[next]) {
+                    Decoded d=inputs[next], ref=inputs[0];
+                    if(d.width!=ref.width || d.height!=ref.height || d.flip!=ref.flip ||
+                       !Arrays.equals(d.phase,ref.phase)) throw new IOException("连拍 RAW 的尺寸、方向或 CFA 发生变化");
+                    decodedReady(job,next,inputs.length,d.width,d.height,iso==null?100:iso,d.phase,d.classic);
+                    next++;
+                }
             }
             return inputs;
         } catch(ExecutionException failed) {
@@ -530,21 +573,13 @@ final class NightJob {
             if(error instanceof OutOfMemoryError) throw (OutOfMemoryError)error;
             throw failed;
         } finally {
-            workers.shutdownNow();
-            // Finish native readers before the job owner removes their files.
-            boolean interrupted=false;
-            for(;;) {
-                try {
-                    if(workers.awaitTermination(1,TimeUnit.SECONDS)) break;
-                } catch(InterruptedException stopping) {
-                    interrupted=true;
-                }
-            }
-            if(interrupted) Thread.currentThread().interrupt();
+            readers.seal();
+            for(Future<?> task:tasks) task.cancel(true);
+            BoundedWait.cancel(workers);
         }
     }
 
-    private static Decoded decodeFrame(JsrSfBurst batch, int index, File job, NanoArchive archive, int original) throws Exception {
+    private Decoded decodeFrame(JsrSfBurst batch, int index, File job, NanoArchive archive, int original) throws Exception {
         File scratch = new File(job, index + ".dng");
         File input = null;
         try {
@@ -553,11 +588,13 @@ final class NightJob {
                 catch(IOException | SecurityException error) { Log.w(TAG,"Recreate working DNG",error); }
             }
             if(input == null) {
+                readers.checkOpen();
                 input = scratch;
                 try(BufferedOutputStream stream=new BufferedOutputStream(new FileOutputStream(input),256*1024)) {
                     RawStore.writeBurstFrame(batch,index,stream);
                 }
             }
+            readers.checkOpen();
             if(index>0 && COMPACT){
                 String raw=compactRaw(input.getPath(),new File(job,Integer.toString(index)).getPath());
                 if(raw!=null){
@@ -566,10 +603,12 @@ final class NightJob {
                     return new Decoded(meta,new int[]{p.getInt(0),p.getInt(1),p.getInt(2),p.getInt(3)},meta.getJSONArray("classic"));
                 }
                 Files.deleteIfExists(new File(job,index+".levels").toPath());
+                readers.checkOpen();
             }
             try (ParcelFileDescriptor fd = ParcelFileDescriptor.open(input, ParcelFileDescriptor.MODE_READ_ONLY)) {
                 long handle = NativeRaw.open(fd.getFd());
                 try {
+                    readers.checkOpen();
                     JSONObject meta = new JSONObject(NativeRaw.metadata(handle));
                     int[] phase = NativeRaw.n7Mosaic(handle, new File(job, index+".f32").getPath(),
                         new File(job, index+".u8").getPath(), new File(job, index+".u16").getPath());

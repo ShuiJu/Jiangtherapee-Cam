@@ -11,6 +11,7 @@ from pathlib import Path
 import shutil
 import sys
 import tempfile
+import time
 
 import cv2
 import numpy as np
@@ -70,6 +71,7 @@ import inspection
 import mobile
 import sensor
 import texture
+from icc_mobile import RasterColor
 
 _legacy = os.environ.get("JTL_SAFE") == "1"
 if _legacy:
@@ -151,11 +153,68 @@ def _pack_dng_strip(strip, out_buf):
         out_buf[...] = np.packbits(bits.reshape(len(strip), -1), axis=1).reshape(-1)
 
 
+def _capture_value(tag, value):
+    from fractions import Fraction
+    from PIL.TiffImagePlugin import IFDRational
+
+    if tag in (271, 272, 306, 36867, 42036):
+        if isinstance(value, str) and value.isascii() and 0 < len(value) < 160:
+            return value
+        return None
+    # tifffile returns (numerator, denominator), Pillow uses IFDRational.
+    # Some writers also encode whole values as integers or one-item arrays.
+    try:
+        if isinstance(value, (tuple, list)):
+            if len(value) == 1:
+                value = value[0]
+            elif len(value) == 2 and tag != 34855 and value[1] > 0:
+                value = Fraction(*value)
+            else:
+                return None
+        if isinstance(value, (str, bytes, bool)):
+            return None
+        number = Fraction(value)
+        if tag == 34855:
+            # 65535 signals an extended ISO value, not a measured ISO.
+            if number.denominator == 1 and 0 < number < 65535:
+                return int(number)
+        elif 0 < number.numerator <= 0xffffffff and 0 < number.denominator <= 0xffffffff:
+            return IFDRational(number.numerator, number.denominator)
+    except (TypeError, ValueError, OverflowError, ZeroDivisionError):
+        pass
+    return None
+
+
+def _copy_capture(out, root, sub):
+    # Camera2 DNGs put capture tags directly in IFD0. N7/Night and most
+    # JPEGs use the Exif IFD. Never substitute photo.iso (grain defaults to 400).
+    for tag in (271, 272, 306):
+        value = _capture_value(tag, root(tag))
+        if value is not None:
+            out[tag] = value
+    data = {}
+    for tag, name in ((33434, 'ExposureTime'), (33437, 'FNumber'), (37386, 'FocalLength'),
+                      (34855, 'ISOSpeedRatings'), (36867, 'DateTimeOriginal'), (42036, 'LensModel')):
+        candidates = [sub.get(tag), sub.get(name)]
+        if tag == 34855:
+            candidates.append(sub.get('PhotographicSensitivity'))
+        candidates.append(root(tag))
+        if tag == 34855:
+            candidates.extend((sub.get(34867), sub.get('ISOSpeed'), root(34867)))
+        for candidate in candidates:
+            if candidate is not None:
+                value = _capture_value(tag, candidate)
+                if value is not None:
+                    data[tag] = value
+                    break
+    if data:
+        out[34665] = data
+
+
 def jpeg_metadata(photo):
     # Output pixels already have display orientation. Do not copy a RAW
     # thumbnail, maker notes, location, or the original orientation.
     try:
-        from PIL.TiffImagePlugin import IFDRational
         out = Image.Exif()
         out[274] = 1
         out[305] = 'JCam 11.3 JTL 1.3.2'
@@ -163,32 +222,15 @@ def jpeg_metadata(photo):
         expanded = getattr(engine.raw_core.Reader, 'expanded', None)
         if expanded and expanded[0] == original:
             original = expanded[1]
-        data = {}
-        if original.suffix.lower() == '.dng':
+        if original.suffix.lower() in ('.dng', '.tif', '.tiff'):
             with tifffile.TiffFile(original) as doc:
                 tags = doc.pages[0].tags
-                for k in (271, 272, 306):
-                    v = tags.valueof(k)
-                    if isinstance(v, str) and v.isascii() and len(v) < 160:
-                        out[k] = v
                 raw = tags.valueof(34665, {})
-                for k, name in ((33434,'ExposureTime'), (33437,'FNumber'), (37386,'FocalLength'),
-                                (34855,'ISOSpeedRatings'), (36867,'DateTimeOriginal'), (42036,'LensModel')):
-                    v = raw.get(name, tags.valueof(k)) if isinstance(raw, dict) else tags.valueof(k)
-                    if k in (33434,33437,37386) and isinstance(v, tuple) and len(v)==2 and v[1]>0:
-                        data[k] = IFDRational(*v)
-                    elif k == 34855 and isinstance(v, int) and 0 < v <= 65535:
-                        data[k] = v
-                    elif k in (36867,42036) and isinstance(v,str) and v.isascii() and len(v)<160:
-                        data[k] = v
-        elif original.suffix.lower() in ('.jpg','.jpeg'):
+                _copy_capture(out, tags.valueof, raw if isinstance(raw, dict) else {})
+        elif original.suffix.lower() in ('.jpg', '.jpeg'):
             with Image.open(original) as src:
-                meta=src.getexif()
-                for k in (271,272,306):
-                    if k in meta: out[k]=meta[k]
-                raw=meta.get_ifd(34665)
-                data={k:raw[k] for k in (33434,33437,37386,34855,36867,42036) if k in raw}
-        if data: out[34665] = data
+                meta = src.getexif()
+                _copy_capture(out, meta.get, meta.get_ifd(34665))
         result=out.tobytes()
         return result if len(result)<64000 else b''
     except Exception:
@@ -208,6 +250,12 @@ def _export_fast(eng_inst, photo, grade, controls, directory, progress, cancelle
         # tiles before publishing, with compute disabled for this session.
         return _export_once(*args)
 
+def _profile(color, jpeg=False):
+    if color:
+        return color.profile(color.jpeg if jpeg else color.transfer)
+    return (engine.ASSETS / "srgb.icc").read_bytes()
+
+
 def _export_once(eng_inst, photo, grade, controls, directory, progress, cancelled, fmt):
     if engine.signature(photo.path) != photo.stamp:
         raise ValueError("原文件已改变，请重新打开后再导出。")
@@ -216,6 +264,7 @@ def _export_once(eng_inst, photo, grade, controls, directory, progress, cancelle
     raw = photo.path.suffix.lower().lstrip(".") in engine.RAW
     front = 45 if raw else 0
     finish = 92 if grade.grain else 95
+    start = time.perf_counter()
     speed = engine.FullSpeed()
     pool=None
     if (not _legacy and os.environ.get("JTL_APK") and speed.opencl and grade.strength
@@ -223,7 +272,14 @@ def _export_once(eng_inst, photo, grade, controls, directory, progress, cancelle
         pool=ThreadPoolExecutor(max_workers=1,thread_name_prefix='jtl-open')
         ready=pool.submit(eng_inst.accelerator,speed)
     try:
-        if photo.camera is None:
+        reused = not _legacy and getattr(photo, "export_master", None) is not None
+        if reused:
+            # The source signature was checked above. Keep the associated
+            # full-size clipping mask, and release the mapping after rendering.
+            image, photo.export_master = photo.export_master, None
+            already = True
+            front = 0
+        elif photo.camera is None:
             record = {}
             image, already = engine.pixels(
                 photo.path, False, cancelled,
@@ -242,13 +298,15 @@ def _export_once(eng_inst, photo, grade, controls, directory, progress, cancelle
                 image = sensor.to_working(camera,matrix,None,cancelled)
             already = True
             front = 0
+        start = engine.timing("full_decode", start, reused=reused)
     finally:
         if pool:
             pool.shutdown(wait=True)
             ready.result()
+            engine.timing("backend_wait", start)
     height, width = image.shape[:2]
     speed.sessions.clear()
-    profile = (engine.ASSETS / "srgb.icc").read_bytes()
+    color = RasterColor.read(photo.path)
     tile_size = 384 if _legacy else (512 if max(height, width) >= 512 else 384)
 
     def alloc_u16_backing(scratch_dir):
@@ -295,7 +353,7 @@ def _export_once(eng_inst, photo, grade, controls, directory, progress, cancelle
                     if cancelled():
                         raise InterruptedError("已取消")
                     bottom = top + len(strip)
-                    _u16_strip_to_u8(strip, u8[top:bottom])
+                    _u16_strip_to_u8(color.output(strip, jpeg=True) if color else strip, u8[top:bottom])
                     top = bottom
                     progress(finish + round((95 - finish) * top / height), 100)
             finally:
@@ -305,7 +363,7 @@ def _export_once(eng_inst, photo, grade, controls, directory, progress, cancelle
                 raise InterruptedError("已取消")
             progress(96, 100)
             Image.frombuffer("RGB", (width, height), u8, "raw", "RGB", 0, 1).save(
-                target, "JPEG", quality=100, subsampling=0, icc_profile=profile, exif=jpeg_metadata(photo)
+                target, "JPEG", quality=100, subsampling=0, icc_profile=_profile(color, True), exif=jpeg_metadata(photo)
             )
             del u8
         if engine.signature(photo.path) != photo.stamp:
@@ -334,7 +392,7 @@ def _export_once(eng_inst, photo, grade, controls, directory, progress, cancelle
                             if cancelled():
                                 raise InterruptedError("已取消")
                             buf = np.empty(len(strip) * row_bytes, dtype=np.uint8)
-                            _pack_dng_strip(strip, buf)
+                            _pack_dng_strip(color.dng(strip) if color else strip, buf)
                             stream.write(memoryview(buf))
                             top += len(strip)
                             progress(finish + round((98 - finish) * top / height), 100)
@@ -344,7 +402,7 @@ def _export_once(eng_inst, photo, grade, controls, directory, progress, cancelle
                                 raise InterruptedError("已取消")
                             strip = dest[top:top + 64]
                             buf = np.empty(len(strip) * row_bytes, dtype=np.uint8)
-                            _pack_dng_strip(strip, buf)
+                            _pack_dng_strip(color.dng(strip) if color else strip, buf)
                             stream.write(memoryview(buf))
                             progress(finish + round((98 - finish) * min(height, top + len(strip)) / height), 100)
             finally:
@@ -359,28 +417,34 @@ def _export_once(eng_inst, photo, grade, controls, directory, progress, cancelle
         return ("dng", target, width, height)
 
     # fmt == "tiff": write uncompressed 16-bit TIFF directly without encoding a companion JPEG.
+    profile = _profile(color)
     with tempfile.TemporaryDirectory(prefix=".jtl-", dir=directory) as scratch:
         temp = Path(scratch) / "render.tif"
+        start = time.perf_counter()
         dest = tifffile.memmap(
             temp, shape=(height, width, 3), dtype="uint16", photometric="rgb", software="JCam 11.3 JTL 1.3.2",
             metadata=None, extratags=[(34675, 7, len(profile), profile, False)],
         )
+        engine.timing("tiff_map", start)
         try:
             eng_inst.tiles(
                 photo, grade, controls, image, already, dest,
                 lambda done, total: progress(front + round((finish - front) * done / total), 100),
                 cancelled, tile=tile_size, speed=speed,
             )
+            start = time.perf_counter()
             del image
-            if grade.grain:
+            if grade.grain or (color and color.transfer != "SRGB"):
                 top = 0
                 for strip in output_strips():
                     if cancelled():
                         raise InterruptedError("已取消")
-                    dest[top:top + len(strip)] = strip
+                    dest[top:top + len(strip)] = color.output(strip) if color else strip
                     top += len(strip)
                     progress(finish + round((98 - finish) * top / height), 100)
+            start = engine.timing("tiff_finish", start)
             dest.flush()
+            engine.timing("tiff_flush", start)
         finally:
             dest._mmap.close()
             del dest
@@ -430,10 +494,20 @@ def _worker_fast(in_path):
             # The optional CFA preview cannot reject an otherwise decodable original.
     if raw and cached is None and quick is None:
         stage("RAW 解码", "正在解码 RAW…")
+    start = time.perf_counter()
     photo = cached or quick or engine.load(in_path)
+    engine.timing("preview_decode", start)
+    color = RasterColor.read(in_path)
+    preview_profile = color.profile("SRGB") if color and color.wide else None
+
+    def preview(name, pixels):
+        return mobile.image(name, pixels, preview_profile)
+
     mobile.send(
         "source",
-        file=mobile.image("source", engine.display(photo.proxy[photo.crop])),
+        file=preview("source", engine.display(photo.proxy[photo.crop])),
+        colorNotice=color.plan["notice"] if color else "",
+        wide=bool(color and color.wide),
         method=photo.method,
         iso=photo.iso,
         quick=quick is not None,
@@ -483,7 +557,9 @@ def _worker_fast(in_path):
             values = cmd.get("grade", {}).copy()
             if meter.pending(values):
                 stage("自动曝光", "正在匹配原图亮度…", serial)
+            start = time.perf_counter()
             exposure.resolve(model, photo, values, serial, mobile.send, cancel)
+            start = engine.timing("meter", start)
             if "curves" in values:
                 values["curves"] = tuple(tuple(map(int, q)) for q in values["curves"])
             grade = darkroom.Grade(**values)
@@ -499,6 +575,7 @@ def _worker_fast(in_path):
                 renders.pop(mode, None)
             else:
                 scan = cached_scan[1]
+            start = engine.timing("analysis", start)
 
             if cancel():
                 raise InterruptedError()
@@ -523,7 +600,8 @@ def _worker_fast(in_path):
                     row = min(table.shape[0] - 1, int(anchor[1] * table.shape[0]))
                     col = min(table.shape[1] - 1, int(anchor[0] * table.shape[1]))
                     detail = {"text": f"语义 {row + 1} · 图像 {col + 1} · 权重 {table[row, col]:.4f}"}
-                mobile.send("layer", id=serial, file=mobile.image("layer-" + str(serial % 2), arr), **detail)
+                write = preview if kind in ("base", "auto", "clean", "loss") or arr is scan[3] else mobile.image
+                mobile.send("layer", id=serial, file=write("layer-" + str(serial % 2), arr), **detail)
                 continue
 
             if action == "export":
@@ -544,6 +622,7 @@ def _worker_fast(in_path):
                     mobile.send("exported", id=serial, profile=mode, jpeg=res[1].name)
                 elif fmt == "pair":
                     jpeg = Path.cwd() / "render.jpg"
+                    start = time.perf_counter()
                     rgb = tifffile.memmap(res[1], mode="r")
                     try:
                         with Image.new("RGB", (rgb.shape[1], rgb.shape[0])) as image:
@@ -552,10 +631,12 @@ def _worker_fast(in_path):
                                     raise InterruptedError("已取消")
                                 strip = rgb[top:top + 128]
                                 codes = np.empty(strip.shape, dtype="uint8")
-                                _u16_strip_to_u8(strip, codes)
+                                _u16_strip_to_u8(color.output(strip, jpeg=True, paired=True) if color else strip, codes)
                                 image.paste(Image.fromarray(codes), (0, top))
+                            start = engine.timing("jpeg_convert", start)
                             image.save(jpeg, "JPEG", quality=100, subsampling=0,
-                                       icc_profile=(engine.ASSETS / "srgb.icc").read_bytes(), exif=jpeg_metadata(photo))
+                                       icc_profile=_profile(color, True), exif=jpeg_metadata(photo))
+                            engine.timing("jpeg_encode", start)
                     finally:
                         rgb._mmap.close()
                     if cancel():
@@ -578,13 +659,13 @@ def _worker_fast(in_path):
                     small = cv2.resize(view, base_size, interpolation=method)
                     scan = (grade, small, scan[2], scan[3], dict(scan[4], clean=clean_small))
                     scans[mode] = (m_key, scan)
-                    view_file = mobile.image("view-" + mode, view)
+                    view_file = preview("view-" + mode, view)
                     renders[mode] = (m_key, edge, clean_codes, clean_small, g_key, view_file, base_file, photo_id)
             else:
                 if cancel():
                     raise InterruptedError()
-                mobile.send("analysis", id=serial, file=mobile.image("proxy-" + mode, scan[1]),
-                            source=mobile.image("pre-" + mode, scan[3]))
+                mobile.send("analysis", id=serial, file=preview("proxy-" + mode, scan[1]),
+                            source=preview("pre-" + mode, scan[3]))
                 _, _, controls, source_img, fields = scan
                 inp = engine.preview_input(photo, edge, cancel)
                 height, width = inp.shape[:2]
@@ -603,15 +684,16 @@ def _worker_fast(in_path):
                 small = cv2.resize(view, base_size, interpolation=method)
                 scan = (grade, small, controls, source_img, dict(fields, clean=clean_small))
                 scans[mode] = (m_key, scan)
-                view_file = mobile.image("view-" + mode, view)
+                view_file = preview("view-" + mode, view)
                 base_key = (photo_id, edge)
                 base_file = base_files.get(base_key)
                 if base_file is None:
                     tag = "exact" if quick is None else "quick"
-                    base_file = mobile.image(f"input-{tag}-{edge}", engine.display(inp))
+                    base_file = preview(f"input-{tag}-{edge}", engine.display(inp))
                     base_files[base_key] = base_file
                 renders[mode] = (m_key, edge, codes, clean_small, g_key, view_file, base_file, photo_id)
 
+            engine.timing("preview_render", start)
             mobile.send(
                 "view",
                 id=serial,

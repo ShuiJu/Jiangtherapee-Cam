@@ -165,8 +165,42 @@ final class DngGuard {
             try(android.os.ParcelFileDescriptor p=context.getContentResolver().openFileDescriptor(source,"r")){
                 if(p!=null) copyTags(out,new android.media.ExifInterface(p.getFileDescriptor()));
             }catch(Exception e){android.util.Log.w("JCam","Source EXIF unavailable",e);}
+            DngCapture capture = null;
+            if (out.getAttribute("ExposureTime") == null || out.getAttribute("ISOSpeedRatings") == null) {
+                try (java.io.InputStream in = context.getContentResolver().openInputStream(source)) {
+                    if (in != null) {
+                        DngCapture root = DngCapture.read(in);
+                        for (String tag : root.attributes.keySet()) {
+                            if (out.getAttribute(tag) != null) continue;
+                            out.setAttribute(tag, root.attributes.get(tag));
+                            if ("ExposureTime".equals(tag)) capture = root;
+                        }
+                    }
+                } catch (Exception e) { android.util.Log.w("JCam", "DNG IFD0 unavailable", e); }
+            }
             out.saveAttributes();
+            if (capture != null) preserveExposure(jpeg, capture);
         }catch(Exception e){android.util.Log.w("JCam","JPEG EXIF unavailable",e);}
+    }
+    // Framework setAttribute converts decimal seconds to a rational with only
+    // four decimal places. Restore the sensor fraction in its saved APP1 slot.
+    private static void preserveExposure(java.io.File jpeg, DngCapture capture) throws IOException {
+        android.media.ExifInterface saved = new android.media.ExifInterface(jpeg);
+        long[] slot = saved.getAttributeRange("ExposureTime");
+        if (slot == null || slot[1] != 8) return;
+        try (java.io.RandomAccessFile file = new java.io.RandomAccessFile(jpeg, "rw")) {
+            if (file.readInt() != 0xffd8ffe1) return;
+            int end = 4 + file.readUnsignedShort();
+            if (slot[0] < 20 || slot[0] > end - 8 || end > file.length()
+                    || file.readInt() != 0x45786966 || file.readShort() != 0) return;
+            int tiff = file.readInt();
+            ByteBuffer value = ByteBuffer.allocate(8);
+            if (tiff == 0x49492a00) value.order(ByteOrder.LITTLE_ENDIAN);
+            else if (tiff != 0x4d4d002a) return;
+            value.putInt((int) capture.numerator).putInt((int) capture.denominator);
+            file.seek(slot[0]);
+            file.write(value.array());
+        }
     }
     static void copyTags(android.media.ExifInterface out, android.media.ExifInterface ref){
         for(String tag:new String[]{"Make","Model","DateTime","DateTimeOriginal","SubSecTimeOriginal",

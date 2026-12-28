@@ -2,6 +2,7 @@ import io
 import os
 import shutil
 import tempfile
+import time
 from pathlib import Path
 from dataclasses import dataclass
 
@@ -14,6 +15,7 @@ from PIL import Image, ImageCms, ImageOps
 import darkroom
 from full_speed import FullSpeed
 import linear_dng
+from icc_mobile import RasterColor, linearize
 import sensor
 import texture, pipeline, evidence_grid, edge_sampling, json, hashlib
 from dataclasses import field
@@ -24,6 +26,15 @@ RAW = set('dng arw nef nrw cr2 cr3 raf rw2 orf pef srw iiq 3fr erf'.split())
 RASTER = set('jpg jpeg png tif tiff webp'.split())
 LUMA = np.array([.2126, .7152, .0722], np.float32)
 cv2.setNumThreads(min(4,os.cpu_count() or 1))
+
+def timing(stage, start, **details):
+    """Send coarse monotonic intervals only from the Android worker."""
+    end = time.perf_counter()
+    if os.environ.get("JTL_LIB"):
+        import mobile
+        mobile.send("timing", stage=stage, ms=round((end-start)*1000), **details)
+    return end
+
 
 def encode(rgb):
     return np.where(rgb <= .0031308, 12.92*rgb, 1.055*np.maximum(rgb,0)**(1/2.4)-.055)
@@ -83,7 +94,12 @@ def pixels(path,quick,cancelled=lambda:False,progress=None,info=None,quick_edge=
             if not bayer:arr=raw.process(quick and max(raw.sizes.height,raw.sizes.width)//2>=quick_edge)
             if info is not None:info.setdefault('edge',max(raw.sizes.height,raw.sizes.width));info['method']='BayerNet' if bayer else 'LibRaw'
         return arr,True
+    color=RasterColor.read(path)
+    if kind=='rgba':
+        if info is not None:info['edge']=max(color.plan['width'],color.plan['height'])
+        return color.android(path,cancelled)
     if kind not in RASTER:raise ValueError('请选择 JPEG、WebP、PNG、TIFF 或相机 RAW 文件。')
+    transfer=color.plan['decoded'] if color else False
     if kind in ('tif','tiff'):
         with tifffile.TiffFile(path) as doc:
             page=doc.pages[0]
@@ -99,30 +115,41 @@ def pixels(path,quick,cancelled=lambda:False,progress=None,info=None,quick_edge=
         if kind=='png':
             with path.open('rb') as stream:signature_bytes=stream.read(26)
             if len(signature_bytes)==26 and signature_bytes[24]==16:
-                arr=cv2.imdecode(np.fromfile(path,dtype='uint8'),cv2.IMREAD_UNCHANGED)
-                if arr is None:raise ValueError('无法解码这张 PNG。')
+                arr=cv2.imread(str(path),cv2.IMREAD_UNCHANGED)
+                if arr is None or arr.dtype!=np.uint16:raise ValueError('无法解码这张 16 位 PNG。')
                 if arr.ndim==2:arr=np.repeat(arr[:,:,None],3,axis=2)
-                rgb=profile16(np.ascontiguousarray(arr[:,:,:3][:,:,::-1]),opened.info.get('icc_profile'))
+                rgb=arr[:,:,:3][:,:,::-1]
+                if not color and opened.info.get('icc_profile'):
+                    rgb=profile16(np.ascontiguousarray(rgb),opened.info['icc_profile'])
                 if arr.shape[2]==4:
-                    alpha=arr[:,:,3:4].astype('f')/65535;rgb=np.rint(rgb*alpha+65535*(1-alpha)).astype('uint16')
-                return orientation(rgb,opened.getexif().get(274,1)),False
+                    for y in range(0,len(arr),64):
+                        if cancelled():raise InterruptedError('已取消')
+                        alpha=arr[y:y+64,:,3:4].astype('f')/65535
+                        rgb[y:y+64]=np.rint(rgb[y:y+64]*alpha+65535*(1-alpha))
+                if quick and color and max(arr.shape[:2])>1600:
+                    # Resize contiguous BGR(A) before reversing channels. OpenCV
+                    # would otherwise materialize another full-size RGB buffer.
+                    rgb=fit_edge(arr,1600)[:,:,:3][:,:,::-1]
+                return orientation(rgb,opened.getexif().get(274,1)),transfer
         if quick and kind in ('jpg','jpeg'):opened.draft('RGB',(max(1024,quick_edge),)*2)
         prepared=ImageOps.exif_transpose(opened)
         if quick:prepared.thumbnail((max(1280,quick_edge),)*2,Image.Resampling.LANCZOS)
         profile=prepared.info.get('icc_profile')
         if 'A' in prepared.getbands() or 'transparency' in prepared.info:
             rgba=prepared.convert('RGBA'); background=Image.new('RGB',rgba.size,'white');background.paste(rgba,mask=rgba.getchannel('A'));prepared=background
-        if profile:
+        if profile and not color:
             if os.environ.get('JTL_LIB'):
                 from icc_mobile import to_srgb
                 prepared=to_srgb(prepared,profile)
             else:
                 prepared=ImageCms.profileToProfile(prepared,ImageCms.ImageCmsProfile(io.BytesIO(profile)),ImageCms.createProfile('sRGB'),outputMode='RGB')
-        return np.asarray(prepared.convert('RGB')),False
+        return np.asarray(prepared.convert('RGB')),transfer
 
 def linear(arr,already):
-    if already and arr.dtype==np.float32:return arr
+    if already is True and arr.dtype==np.float32:return arr
     rgb=arr.astype(np.float32)/np.iinfo(arr.dtype).max
+    if isinstance(already,str):
+        return decode(rgb) if already=='SRGB' else linearize(rgb,already)
     return rgb if already else decode(rgb)
 
 @dataclass
@@ -142,6 +169,7 @@ class Photo:
     identity:object=field(default_factory=object,repr=False)
     basic_cache:tuple=field(default=None,repr=False)
     monochrome:bool=False
+    export_master:np.ndarray=field(default=None,repr=False)
 
     @property
     def scene_referred(self):
@@ -153,6 +181,8 @@ class Photo:
 
 def load(path,cancelled=lambda:False):
     path=Path(path);stamp=signature(path);info={};raw=path.suffix.lower().lstrip('.') in RAW
+    if os.environ.get("JTL_NX737J")=="1" and os.environ.get("JTL_SAFE")!="1":
+        info["retain_linear"]=True
     arr,already=pixels(path,True,cancelled,info=info,quick_edge=1600 if raw else 640,speed=FullSpeed() if raw else None)
     height,width=arr.shape[:2];tw,th=(512,384) if width>=height else (384,512)
     scale=min(tw/width,th/height);sw,sh=max(1,round(width*scale)),max(1,round(height*scale))
@@ -163,7 +193,11 @@ def load(path,cancelled=lambda:False):
     image=cv2.copyMakeBorder(small,top,th-sh-top,left,tw-sw-left,cv2.BORDER_REPLICATE)
     if signature(path)!=stamp:raise ValueError('照片在读取时已改变，请重新打开。')
     master=arr if info.get('method') in ('BayerNet','Linear RGB') else None
-    return Photo(path,stamp,image,(slice(top,top+sh),slice(left,left+sw)),texture.source_iso(path),info.get('edge',max(height,width))/max(sw,sh),info.get('method','RGB'),camera=info.get('camera'),preview_master=master,clipping=info.get('clipping'),developed=info.get('developed',False),monochrome=info.get('monochrome',False))
+    return Photo(path,stamp,image,(slice(top,top+sh),slice(left,left+sw)),texture.source_iso(path),
+                 info.get('edge',max(height,width))/max(sw,sh),info.get('method','RGB'),
+                 camera=info.get('camera'),preview_master=master,export_master=info.get('export_master'),
+                 clipping=info.get('clipping'),developed=info.get('developed',False),
+                 monochrome=info.get('monochrome',False))
 
 def codes16(linear_rgb):
     return np.rint(np.clip(encode(linear_rgb),0,1)*65535).astype(np.uint16)
@@ -458,6 +492,7 @@ class Engine:
             pixels=np.memmap(spool,dtype='f',mode='w+',shape=image.shape)
             base=pipeline.Scene(pixels,pipeline.shoulder_width(basic,photo.scene_referred))
             try:
+                start=time.perf_counter()
                 if grade.chroma or grade.strength:
                     self.accelerator(speed)
                 def prepare():
@@ -473,15 +508,18 @@ class Engine:
                 except texture.ChromaRetry:
                     self.disable_compute(speed,speed.failure)
                     prepare()
+                start=timing("scene",start)
                 if grade.strength:
                     if controls is None:
                         controls=self.export_controls(photo,grade)
                     self._candidate(photo,controls,base,dest,lambda n,d:progress(20*d+73*n,100*d),
                                     cancelled,tile,options,speed,scratch)
+                    start=timing("candidate",start)
                 evidence=photo.clipping
                 if evidence is not None and evidence.shape!=(h,w):
                     evidence=evidence_grid.preview_evidence(evidence,(w,h))
                 self._compose(photo,grade,base,dest,dest,evidence,cancelled)
+                timing("compose",start)
                 progress(1,1)
             finally:
                 pixels._mmap.close()
@@ -510,6 +548,7 @@ class Engine:
             self._render_tiles(photo,controls,frame,dest,progress,cancelled,tile,options,None,grid)
 
     def _render_tiles(self,photo,controls,frame,dest,progress,cancelled,tile,options,speed,grid,gpu=None):
+        start=time.perf_counter()
         image = frame.rgb
         fine,prior,grid1,grid2=controls
         height,width=image.shape[:2];ph,pw=photo.proxy.shape[:2];ys,xs=photo.crop
@@ -604,6 +643,7 @@ class Engine:
                 render(prepare_tile(top,left))
                 count+=1
                 progress(count,total)
+            timing("tiles",start,tile=tile,workers=workers,count=total)
             return
         with ThreadPoolExecutor(max_workers=workers,thread_name_prefix='jtl-render') as pool:
             pending=[]
@@ -614,12 +654,17 @@ class Engine:
                     finish(pending.pop(0))
             for task in pending:
                 finish(task)
+        timing("tiles",start,tile=tile,workers=workers,count=total)
 
 
 def cpu_workers(total,tile):
-    if os.environ.get("JTL_SAFE")=="1" or total<6 or tile>384:
+    if os.environ.get("JTL_SAFE")=="1" or total<6:
         return 1
     cores=os.cpu_count() or 1
+    if tile>384:
+        # Keep the established halo and ONNX tensor shapes. Only the tested
+        # 8-core device runs two 512px CPU tiles against the shared session.
+        return 2 if tile==512 and cores>=8 and os.environ.get("JTL_NX737J")=="1" else 1
     return 3 if cores>=16 else 2 if cores>=8 else 1
 
 

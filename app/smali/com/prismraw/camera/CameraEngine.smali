@@ -16,6 +16,8 @@
 
 
 # static fields
+.field final power:Lcom/prismraw/camera/CameraPower;
+
 .field private static final AVAILABILITY_TIMEOUT_MS:J = 0x2710L
 
 .field private static final LOGICAL_ONLY_CAMERAS:Ljava/lang/String; = "logical_only_cameras"
@@ -34,7 +36,7 @@
 
 
 # instance fields
-.field private activeStream:Lcom/prismraw/camera/CameraCatalog$Stream;
+.field activeStream:Lcom/prismraw/camera/CameraCatalog$Stream;
 
 .field private activeTexture:Landroid/graphics/SurfaceTexture;
 
@@ -52,51 +54,51 @@
 
 .field private burstOutput:Z
 
-.field private final burstWriter:Ljava/util/concurrent/ExecutorService;
+.field final burstWriter:Ljava/util/concurrent/ExecutorService;
 
-.field private volatile burstWriting:Z
+.field volatile burstWriting:Z
 
-.field private busy:Z
+.field volatile busy:Z
 
 .field private final cameraPreferences:Landroid/content/SharedPreferences;
 
-.field private captureSequence:J
+.field captureSequence:J
 
-.field private captureStyle:Lcom/prismraw/camera/CaptureStyles$Shot;
+.field captureStyle:Lcom/prismraw/camera/CaptureStyles$Shot;
 
-.field private final captureTimeout:Ljava/lang/Runnable;
+.field final captureTimeout:Ljava/lang/Runnable;
 
-.field private final context:Landroid/content/Context;
+.field final context:Landroid/content/Context;
 
-.field private currentOpen:I
+.field currentOpen:I
 
 .field private device:Landroid/hardware/camera2/CameraDevice;
 
 .field volatile deviceDegrees:I
 
-.field private discardedYuv:Landroid/media/ImageReader;
+.field discardedYuv:Landroid/media/ImageReader;
 
 .field private ev:I
 
-.field private exposure:J
+.field exposure:J
 
 .field private fixedWhite:Lcom/prismraw/camera/InstantWhiteBalance;
 
-.field private focusCrop:Landroid/graphics/Rect;
+.field focusCrop:Landroid/graphics/Rect;
 
-.field private focusHold:Lcom/prismraw/camera/CameraEngine$FocusHold;
+.field focusHold:Lcom/prismraw/camera/CameraEngine$FocusHold;
 
 .field private final focusSettleTimeout:Ljava/lang/Runnable;
 
 .field private final focusTimeout:Ljava/lang/Runnable;
 
-.field private generation:I
+.field generation:I
 
 .field volatile instant5000K:Z
 
 .field private instantStyle:Z
 
-.field private iso:I
+.field iso:I
 
 .field volatile jpegMode:Z
 
@@ -108,9 +110,9 @@
 
 .field private lastUi:J
 
-.field private latestCaptureTimestamp:J
+.field latestCaptureTimestamp:J
 
-.field private lens:Lcom/prismraw/camera/CameraEngine$Lens;
+.field lens:Lcom/prismraw/camera/CameraEngine$Lens;
 
 .field lensDiagnostics:Ljava/lang/String;
 
@@ -140,19 +142,19 @@
 
 .field private lowGainReader:Landroid/media/ImageReader;
 
-.field private final main:Landroid/os/Handler;
+.field final main:Landroid/os/Handler;
 
 .field private final manager:Landroid/hardware/camera2/CameraManager;
 
-.field private manual:Z
+.field manual:Z
 
 .field private metered:Z
 
 .field private minBurstFrameDuration:J
 
-.field private n7CapturePending:Z
+.field volatile n7CapturePending:Z
 
-.field private n7Diagnostics:Lcom/prismraw/camera/N7CaptureDiagnostics;
+.field n7Diagnostics:Lcom/prismraw/camera/N7CaptureDiagnostics;
 
 .field private n7MeterTimeout:Ljava/lang/Runnable;
 
@@ -192,9 +194,9 @@
 
 .field private openTimeout:Ljava/lang/Runnable;
 
-.field private output:Lcom/prismraw/camera/CameraCatalog$Output;
+.field output:Lcom/prismraw/camera/CameraCatalog$Output;
 
-.field private pendingImage:Landroid/media/Image;
+.field pendingImage:Landroid/media/Image;
 
 .field private pendingJsrSfArtifact:Z
 
@@ -208,11 +210,11 @@
 
 .field private pendingNdkResult:Lcom/prismraw/camera/NdkCaptureSession$Frame;
 
-.field private pendingResult:Landroid/hardware/camera2/CaptureResult;
+.field pendingResult:Landroid/hardware/camera2/CaptureResult;
 
 .field private physicalRouteBeforeDirect:Lcom/prismraw/camera/CameraEngine$Lens;
 
-.field private final previewCallback:Landroid/hardware/camera2/CameraCaptureSession$CaptureCallback;
+.field final previewCallback:Landroid/hardware/camera2/CameraCaptureSession$CaptureCallback;
 
 .field private final previewMeter:Ljava/util/concurrent/ExecutorService;
 
@@ -230,9 +232,9 @@
 
 .field private rawViewfinder:Lcom/prismraw/camera/RawViewfinder;
 
-.field private reader:Landroid/media/ImageReader;
+.field reader:Landroid/media/ImageReader;
 
-.field private ready:Z
+.field ready:Z
 
 .field private final refusedPhysicalStreams:Ljava/util/Set;
     .annotation system Ldalvik/annotation/Signature;
@@ -252,17 +254,17 @@
 
 .field private remosaicWriter:Landroid/media/ImageWriter;
 
-.field private repeating:Landroid/hardware/camera2/CaptureRequest$Builder;
+.field repeating:Landroid/hardware/camera2/CaptureRequest$Builder;
 
 .field private repeatingUsedInstant5000K:Z
 
-.field private volatile requestedOpen:I
+.field volatile requestedOpen:I
 
 .field private retryAvailability:Landroid/hardware/camera2/CameraManager$AvailabilityCallback;
 
 .field final safeModeLensEnumeration:Z
 
-.field private session:Landroid/hardware/camera2/CameraCaptureSession;
+.field session:Landroid/hardware/camera2/CameraCaptureSession;
 
 .field private sessionStreams:Ljava/util/List;
     .annotation system Ldalvik/annotation/Signature;
@@ -276,7 +278,7 @@
 
 .field private sfBurst:Lcom/prismraw/camera/JsrSfBurst;
 
-.field private shotAfterFocus:Ljava/lang/Runnable;
+.field shotAfterFocus:Ljava/lang/Runnable;
 
 .field private tapFocus:Lcom/prismraw/camera/CameraEngine$TapFocus;
 
@@ -290,7 +292,7 @@
 
 .field private vivoHdrMetering:Lcom/prismraw/camera/CameraEngine$VivoHdrMetering;
 
-.field private final worker:Landroid/os/Handler;
+.field final worker:Landroid/os/Handler;
 
 
 # direct methods
@@ -320,6 +322,10 @@
 
     .line 217
     invoke-direct {p0}, Ljava/lang/Object;-><init>()V
+
+    new-instance v0, Lcom/prismraw/camera/CameraPower;
+    invoke-direct {v0, p0}, Lcom/prismraw/camera/CameraPower;-><init>(Lcom/prismraw/camera/CameraEngine;)V
+    iput-object v0, p0, Lcom/prismraw/camera/CameraEngine;->power:Lcom/prismraw/camera/CameraPower;
 
     .line 149
     new-instance v0, Ljava/util/ArrayList;
@@ -2001,6 +2007,8 @@
     .line 1008
     :cond_13
     :goto_6
+    invoke-static {p0, p1}, Lcom/prismraw/camera/CameraPower;->preview(Lcom/prismraw/camera/CameraEngine;Landroid/hardware/camera2/CaptureRequest$Builder;)V
+
     return-void
 .end method
 
@@ -2502,6 +2510,12 @@
 
     .line 1323
     :cond_0
+    invoke-static {p0, p1}, Lcom/prismraw/camera/CameraPower;->beforeShot(Lcom/prismraw/camera/CameraEngine;Ljava/lang/Runnable;)Z
+    move-result v0
+    if-eqz v0, :legacy_wait
+    return-void
+    :legacy_wait
+
     iget-object v0, p0, Lcom/prismraw/camera/CameraEngine;->tapFocus:Lcom/prismraw/camera/CameraEngine$TapFocus;
 
     if-eqz v0, :cond_1
@@ -2749,6 +2763,12 @@
 
     .line 1883
     :cond_a
+    invoke-static/range {p0 .. p5}, Lcom/prismraw/camera/RawTransaction;->nano(Lcom/prismraw/camera/CameraEngine;JZZI)Z
+    move-result v3
+    if-eqz v3, :ordinary_burst
+    return-void
+    :ordinary_burst
+
     if-eqz v0, :cond_b
 
     iget-boolean v0, p0, Lcom/prismraw/camera/CameraEngine;->manual:Z
@@ -3197,6 +3217,8 @@
     :cond_8
     :goto_1
     iget-object v0, p0, Lcom/prismraw/camera/CameraEngine;->session:Landroid/hardware/camera2/CameraCaptureSession;
+
+    invoke-static {p0, p1}, Lcom/prismraw/camera/CameraPower;->still(Lcom/prismraw/camera/CameraEngine;Landroid/hardware/camera2/CaptureRequest$Builder;)V
 
     invoke-virtual {p1}, Landroid/hardware/camera2/CaptureRequest$Builder;->build()Landroid/hardware/camera2/CaptureRequest;
 
@@ -4287,6 +4309,8 @@
 
 .method private clearFocus()V
     .locals 2
+    invoke-static {p0}, Lcom/prismraw/camera/CameraPower;->reset(Lcom/prismraw/camera/CameraEngine;)V
+
 
     .line 1226
     iget-object v0, p0, Lcom/prismraw/camera/CameraEngine;->worker:Landroid/os/Handler;
@@ -4316,6 +4340,7 @@
 
 .method private clearPending()V
     .locals 2
+    invoke-static {p0}, Lcom/prismraw/camera/Processing;->cleared(Lcom/prismraw/camera/CameraEngine;)V
 
     .line 2468
     iget-object v0, p0, Lcom/prismraw/camera/CameraEngine;->pendingImage:Landroid/media/Image;
@@ -4349,6 +4374,8 @@
     iput-object v0, p0, Lcom/prismraw/camera/CameraEngine;->remosaicInputResult:Landroid/hardware/camera2/TotalCaptureResult;
 
     iput-object v0, p0, Lcom/prismraw/camera/CameraEngine;->remosaicTimestamp:Ljava/lang/Long;
+
+    invoke-static {p0}, Lcom/prismraw/camera/RawTransaction;->cancel(Lcom/prismraw/camera/CameraEngine;)V
 
     const/4 v1, 0x0
 
@@ -6672,6 +6699,14 @@
 
     .line 2412
     :cond_1
+    invoke-static {p1}, Lcom/prismraw/camera/DngFirst;->notice(Lcom/prismraw/camera/RawStore$Saved;)Ljava/lang/String;
+    move-result-object v0
+    if-eqz v0, :render_single_jpeg
+    iget-object v1, p0, Lcom/prismraw/camera/CameraEngine;->listener:Lcom/prismraw/camera/CameraEngine$Listener;
+    invoke-interface {v1, v0}, Lcom/prismraw/camera/CameraEngine$Listener;->singleJpegFinished(Ljava/lang/String;)V
+    return-void
+
+    :render_single_jpeg
     iget-object v4, p0, Lcom/prismraw/camera/CameraEngine;->context:Landroid/content/Context;
 
     invoke-virtual {p2}, Lcom/prismraw/camera/CaptureStyles$Shot;->jpegRecipe()Lcom/prismraw/camera/EditRecipe;
@@ -7228,6 +7263,7 @@
 
 .method private failCapture(Ljava/lang/String;)V
     .locals 3
+    invoke-static {p0, p1}, Lcom/prismraw/camera/Processing;->failed(Lcom/prismraw/camera/CameraEngine;Ljava/lang/String;)V
 
     .line 2425
     invoke-direct {p0}, Lcom/prismraw/camera/CameraEngine;->discardJsrSfBurst()V
@@ -7519,6 +7555,8 @@
     :cond_0
     const/4 v0, 0x0
 
+    invoke-static {p0}, Lcom/prismraw/camera/RawTransaction;->cancel(Lcom/prismraw/camera/CameraEngine;)V
+
     iput-object v0, p0, Lcom/prismraw/camera/CameraEngine;->sfBurst:Lcom/prismraw/camera/JsrSfBurst;
 
     .line 2052
@@ -7560,6 +7598,7 @@
 
     .line 2059
     iget-object v1, p0, Lcom/prismraw/camera/CameraEngine;->n7Diagnostics:Lcom/prismraw/camera/N7CaptureDiagnostics;
+    invoke-virtual {v1}, Lcom/prismraw/camera/N7CaptureDiagnostics;->queued()V
 
     .line 2060
     iput-object v0, p0, Lcom/prismraw/camera/CameraEngine;->n7Diagnostics:Lcom/prismraw/camera/N7CaptureDiagnostics;
@@ -10692,6 +10731,10 @@
     move-result-object v2
 
     iput-object v2, p0, Lcom/prismraw/camera/CameraEngine;->sessionStreams:Ljava/util/List;
+    invoke-static {p0, v2}, Lcom/prismraw/camera/PowerInventory;->streams(Lcom/prismraw/camera/CameraEngine;Ljava/util/List;)Ljava/util/List;
+    move-result-object v2
+    iput-object v2, p0, Lcom/prismraw/camera/CameraEngine;->sessionStreams:Ljava/util/List;
+
 
     .line 286
     iget-object v2, p0, Lcom/prismraw/camera/CameraEngine;->sessionStreams:Ljava/util/List;
@@ -10725,6 +10768,10 @@
     invoke-direct {p0, v2, v0}, Lcom/prismraw/camera/CameraEngine;->status(Ljava/lang/String;Z)V
 
     .line 291
+    invoke-static {p0}, Lcom/prismraw/camera/PowerInventory;->forceJava(Lcom/prismraw/camera/CameraEngine;)Z
+    move-result v0
+    if-nez v0, :cond_1
+
     iget-boolean v0, p1, Lcom/prismraw/camera/CameraEngine$Lens;->requiresJavaBackend:Z
 
     if-nez v0, :cond_1
@@ -11313,6 +11360,8 @@
     .line 931
     :cond_b
     iput-boolean v3, p0, Lcom/prismraw/camera/CameraEngine;->ready:Z
+    invoke-static {p0}, Lcom/prismraw/camera/CameraPower;->opened(Lcom/prismraw/camera/CameraEngine;)V
+
 
     .line 932
     iget-object v4, p0, Lcom/prismraw/camera/CameraEngine;->lens:Lcom/prismraw/camera/CameraEngine$Lens;
@@ -12076,18 +12125,11 @@
 
     .line 2507
     :cond_2
-    iget-object v0, p0, Lcom/prismraw/camera/CameraEngine;->reader:Landroid/media/ImageReader;
-
-    if-eqz v0, :cond_3
-
-    iget-object v0, p0, Lcom/prismraw/camera/CameraEngine;->reader:Landroid/media/ImageReader;
-
-    invoke-virtual {v0}, Landroid/media/ImageReader;->close()V
+    invoke-static {p0}, Lcom/prismraw/camera/CameraPower;->retire(Lcom/prismraw/camera/CameraEngine;)V
 
     iput-object v1, p0, Lcom/prismraw/camera/CameraEngine;->reader:Landroid/media/ImageReader;
 
     .line 2508
-    :cond_3
     iget-object v0, p0, Lcom/prismraw/camera/CameraEngine;->lowGainReader:Landroid/media/ImageReader;
 
     if-eqz v0, :cond_4
@@ -12127,6 +12169,10 @@
     if-eqz v1, :cond_2
 
     if-eq v0, p2, :cond_2
+    iget-object v1, p0, Lcom/prismraw/camera/CameraEngine;->n7Diagnostics:Lcom/prismraw/camera/N7CaptureDiagnostics;
+    iget-object v2, p1, Lcom/prismraw/camera/JsrSfBurst;->frames:[Lcom/prismraw/camera/JsrSfBurst$Frame;
+    array-length v2, v2
+    invoke-virtual {v1, v0, v2}, Lcom/prismraw/camera/N7CaptureDiagnostics;->received(II)V
 
     .line 2042
     const/4 v1, 0x1
@@ -13097,6 +13143,15 @@
     .line 1941
     const/4 v2, 0x0
 
+    invoke-static {v1, v11}, Lcom/prismraw/camera/RawTransaction;->applyBurst(Lcom/prismraw/camera/CameraEngine;Landroid/hardware/camera2/CaptureRequest$Builder;)J
+    move-result-wide v9
+    const-wide/16 v3, 0x0
+    cmp-long v3, v9, v3
+    if-eqz v3, :normal_exposure
+    move-object v13, v2
+    goto/16 :goto_3
+    :normal_exposure
+
     if-eqz v15, :cond_4
 
     iget-boolean v3, v1, Lcom/prismraw/camera/CameraEngine;->manual:Z
@@ -13390,6 +13445,8 @@
 
     .line 1964
     :cond_7
+    invoke-static {v1, v11}, Lcom/prismraw/camera/CameraPower;->still(Lcom/prismraw/camera/CameraEngine;Landroid/hardware/camera2/CaptureRequest$Builder;)V
+
     new-instance v14, Ljava/util/ArrayList;
 
     invoke-direct {v14, v0}, Ljava/util/ArrayList;-><init>(I)V
@@ -13447,9 +13504,12 @@
     move-result v5
 
     .line 1969
+    invoke-static {v1, v0}, Lcom/prismraw/camera/PowerInventory;->beforeSpool(Lcom/prismraw/camera/CameraEngine;I)V
+
     invoke-static {v2, v3, v4, v5, v0}, Lcom/prismraw/camera/JsrSfBurst;->prepareSpool(Ljava/io/File;IIII)Ljava/io/File;
 
     move-result-object v2
+    invoke-static {v1, v2}, Lcom/prismraw/camera/Processing;->spool(Lcom/prismraw/camera/CameraEngine;Ljava/io/File;)V
 
     move-object/from16 v18, v2
 
@@ -14262,6 +14322,8 @@
 
     :goto_0
     invoke-virtual {v0, v1}, Landroid/hardware/camera2/CaptureRequest$Builder;->setTag(Ljava/lang/Object;)V
+    invoke-static {p0, v0}, Lcom/prismraw/camera/CameraPower;->preview(Lcom/prismraw/camera/CameraEngine;Landroid/hardware/camera2/CaptureRequest$Builder;)V
+
 
     .line 1076
     iget-object v0, p0, Lcom/prismraw/camera/CameraEngine;->session:Landroid/hardware/camera2/CameraCaptureSession;
@@ -14982,6 +15044,13 @@
 
     .line 2344
     move-object/from16 v9, p0
+    invoke-static {v9}, Lcom/prismraw/camera/RawTransaction;->saved(Lcom/prismraw/camera/CameraEngine;)Lcom/prismraw/camera/RawStore$Saved;
+    move-result-object v0
+    if-eqz v0, :ordinary_image
+    const/16 v16, 0x0
+    goto/16 :cond_9
+    :ordinary_image
+
 
     iget-object v0, v9, Lcom/prismraw/camera/CameraEngine;->pendingImage:Landroid/media/Image;
 
@@ -15064,6 +15133,12 @@
 
     .line 2349
     :cond_3
+    invoke-static {v9}, Lcom/prismraw/camera/RawTransaction;->pair(Lcom/prismraw/camera/CameraEngine;)Z
+    move-result v1
+    if-eqz v1, :ordinary_pair
+    return-void
+    :ordinary_pair
+
     iget-object v1, v9, Lcom/prismraw/camera/CameraEngine;->remosaicInputResult:Landroid/hardware/camera2/TotalCaptureResult;
 
     if-eqz v1, :cond_4
@@ -15183,6 +15258,11 @@
 
     .line 2360
     :cond_9
+    invoke-static {v9}, Lcom/prismraw/camera/Processing;->writing(Lcom/prismraw/camera/CameraEngine;)Z
+    move-result v0
+    if-nez v0, :write_admitted
+    return-void
+    :write_admitted
     iget-object v0, v9, Lcom/prismraw/camera/CameraEngine;->worker:Landroid/os/Handler;
 
     iget-object v1, v9, Lcom/prismraw/camera/CameraEngine;->captureTimeout:Ljava/lang/Runnable;
@@ -15254,6 +15334,10 @@
     goto :goto_2
 
     :cond_b
+    invoke-static {v9}, Lcom/prismraw/camera/RawTransaction;->saved(Lcom/prismraw/camera/CameraEngine;)Lcom/prismraw/camera/RawStore$Saved;
+    move-result-object v0
+    if-nez v0, :goto_2
+
     iget-object v10, v9, Lcom/prismraw/camera/CameraEngine;->context:Landroid/content/Context;
 
     iget-object v11, v9, Lcom/prismraw/camera/CameraEngine;->pendingImage:Landroid/media/Image;
@@ -15703,6 +15787,8 @@
 
     iget-object v7, v4, Lcom/prismraw/camera/RawStore$Saved;->metadata:Lorg/json/JSONObject;
 
+    invoke-static {v9, v7}, Lcom/prismraw/camera/RawTransaction;->metadata(Lcom/prismraw/camera/CameraEngine;Lorg/json/JSONObject;)V
+
     invoke-static {v0, v3, v7}, Lcom/prismraw/camera/RawStore;->audit(Landroid/content/Context;Ljava/lang/String;Lorg/json/JSONObject;)V
 
     .line 2388
@@ -15777,6 +15863,11 @@
     :goto_c
     iget-object v10, v9, Lcom/prismraw/camera/CameraEngine;->main:Landroid/os/Handler;
 
+    if-eqz v0, :skip_dng_single
+    if-nez v6, :skip_dng_single
+    invoke-static {v9, v4}, Lcom/prismraw/camera/DngFirst;->single(Lcom/prismraw/camera/CameraEngine;Lcom/prismraw/camera/RawStore$Saved;)V
+
+    :skip_dng_single
     new-instance v11, Lcom/prismraw/camera/CameraEngine$$ExternalSyntheticLambda48;
 
     move-object v1, v11
@@ -15790,6 +15881,7 @@
     invoke-virtual {v10, v11}, Landroid/os/Handler;->post(Ljava/lang/Runnable;)Z
 
     .line 2395
+    invoke-static {v9}, Lcom/prismraw/camera/Processing;->saved(Lcom/prismraw/camera/CameraEngine;)V
     invoke-direct/range {p0 .. p0}, Lcom/prismraw/camera/CameraEngine;->clearPending()V
 
     if-eqz v0, :cond_19
@@ -16273,6 +16365,11 @@
     invoke-direct {p0, v0, v1}, Lcom/prismraw/camera/CameraEngine;->status(Ljava/lang/String;Z)V
 
     .line 1426
+    invoke-static {p0}, Lcom/prismraw/camera/Processing;->writing(Lcom/prismraw/camera/CameraEngine;)Z
+    move-result v0
+    if-nez v0, :write_admitted
+    return-void
+    :write_admitted
     :try_start_0
     iget-object v5, p0, Lcom/prismraw/camera/CameraEngine;->captureStyle:Lcom/prismraw/camera/CaptureStyles$Shot;
 
@@ -16473,6 +16570,8 @@
     :goto_3
     iget-object v0, p0, Lcom/prismraw/camera/CameraEngine;->main:Landroid/os/Handler;
 
+    invoke-static {p0, v4}, Lcom/prismraw/camera/DngFirst;->single(Lcom/prismraw/camera/CameraEngine;Lcom/prismraw/camera/RawStore$Saved;)V
+
     new-instance v1, Lcom/prismraw/camera/CameraEngine$$ExternalSyntheticLambda53;
 
     move-object v2, v1
@@ -16484,6 +16583,7 @@
     invoke-virtual {v0, v1}, Landroid/os/Handler;->post(Ljava/lang/Runnable;)Z
 
     .line 1441
+    invoke-static {p0}, Lcom/prismraw/camera/Processing;->saved(Lcom/prismraw/camera/CameraEngine;)V
     invoke-direct {p0}, Lcom/prismraw/camera/CameraEngine;->clearPending()V
 
     .line 1442
@@ -16773,6 +16873,12 @@
 
     .line 1389
     :cond_0
+    invoke-static {p0, p1}, Lcom/prismraw/camera/RawTransaction;->single(Lcom/prismraw/camera/CameraEngine;Lcom/prismraw/camera/CaptureStyles$Shot;)Z
+    move-result v0
+    if-eqz v0, :ordinary_single
+    return-void
+    :ordinary_single
+
     iget-object v0, p0, Lcom/prismraw/camera/CameraEngine;->ndkSession:Lcom/prismraw/camera/NdkCaptureSession;
 
     if-eqz v0, :cond_1
@@ -16904,12 +17010,16 @@
     move-result-object v0
 
     iput-object v0, p0, Lcom/prismraw/camera/CameraEngine;->n7Diagnostics:Lcom/prismraw/camera/N7CaptureDiagnostics;
+    invoke-virtual {v0, p0}, Lcom/prismraw/camera/N7CaptureDiagnostics;->track(Lcom/prismraw/camera/CameraEngine;)V
 
     .line 1837
     iget-object v0, p0, Lcom/prismraw/camera/CameraEngine;->shotAfterFocus:Ljava/lang/Runnable;
 
+    if-nez v0, :previous_shot
+    iget-boolean v0, p0, Lcom/prismraw/camera/CameraEngine;->busy:Z
     if-eqz v0, :cond_2
 
+    :previous_shot
     .line 1838
     const-string p1, "\u76f8\u673a\u6b63\u5728\u51c6\u5907\u4e0a\u4e00\u5f20\uff0c\u8bf7\u91cd\u8bd5"
 
@@ -16920,6 +17030,8 @@
 
     .line 1841
     :cond_2
+    invoke-static {p0}, Lcom/prismraw/camera/CameraPower;->beginBurst(Lcom/prismraw/camera/CameraEngine;)V
+
     new-instance v6, Lcom/prismraw/camera/CameraEngine$$ExternalSyntheticLambda66;
 
     move-object v0, v6
@@ -17447,6 +17559,8 @@
     :try_start_6
     iget-object v1, p0, Lcom/prismraw/camera/CameraEngine;->sfBurst:Lcom/prismraw/camera/JsrSfBurst;
 
+    invoke-static {p0, p2}, Lcom/prismraw/camera/PowerInventory;->frame(Lcom/prismraw/camera/CameraEngine;Landroid/media/Image;)V
+
     invoke-virtual {v1, p2}, Lcom/prismraw/camera/JsrSfBurst;->image(Landroid/media/Image;)V
     :try_end_6
     .catchall {:try_start_6 .. :try_end_6} :catchall_0
@@ -17896,7 +18010,7 @@
 
     iget-object v0, p0, Lcom/prismraw/camera/CameraEngine;->thread:Landroid/os/HandlerThread;
 
-    invoke-virtual {v0}, Landroid/os/HandlerThread;->quitSafely()Z
+    invoke-static {p0, v0}, Lcom/prismraw/camera/CameraPower;->shutdown(Lcom/prismraw/camera/CameraEngine;Landroid/os/HandlerThread;)V
 
     return-void
 .end method
@@ -18804,6 +18918,12 @@
 
     .line 1171
     :cond_1
+    invoke-static {v7, v0}, Lcom/prismraw/camera/CameraPower;->tap(Lcom/prismraw/camera/CameraEngine;Ljava/util/function/Consumer;)Z
+    move-result v1
+    if-eqz v1, :legacy_focus
+    return-void
+    :legacy_focus
+
     iget-object v1, v7, Lcom/prismraw/camera/CameraEngine;->focusCrop:Landroid/graphics/Rect;
 
     .line 1172
@@ -20849,6 +20969,8 @@
     new-instance v6, Lcom/prismraw/camera/CameraEngine$$ExternalSyntheticLambda29;
 
     invoke-direct {v6, v1}, Lcom/prismraw/camera/CameraEngine$$ExternalSyntheticLambda29;-><init>(Lcom/prismraw/camera/CameraEngine;)V
+    invoke-virtual {v8, v6}, Lcom/prismraw/camera/N7CaptureDiagnostics;->monitor(Lcom/prismraw/camera/N7Job$Progress;)Lcom/prismraw/camera/N7Job$Progress;
+    move-result-object v6
 
     new-instance v7, Lcom/prismraw/camera/CameraEngine$$ExternalSyntheticLambda30;
 
@@ -20882,7 +21004,8 @@
 
     .line 2174
     :try_start_3
-    const-string v0, "JSR \u00b7 \u5408\u6210 DNG \u548c JPEG \u5df2\u4fdd\u5b58"
+    invoke-static {v0}, Lcom/prismraw/camera/DngFirst;->message(Lcom/prismraw/camera/RawStore$Saved;)Ljava/lang/String;
+    move-result-object v0
     :try_end_3
     .catch Ljava/lang/Exception; {:try_start_3 .. :try_end_3} :catch_0
     .catch Ljava/lang/OutOfMemoryError; {:try_start_3 .. :try_end_3} :catch_0
@@ -21247,6 +21370,21 @@
 
     .line 2202
     :goto_c
+    const/4 v5, 0x0
+    if-nez v2, :burst_outcome
+    invoke-static {v8}, Lcom/prismraw/camera/DngFirst;->outcome(Lcom/prismraw/camera/N7CaptureDiagnostics;)Lcom/prismraw/camera/DngFirstStore$Entry;
+    move-result-object v5
+    if-eqz v5, :burst_outcome
+    invoke-virtual {v5}, Lcom/prismraw/camera/DngFirstStore$Entry;->outcome()Ljava/lang/String;
+    move-result-object v3
+    invoke-virtual {v5}, Lcom/prismraw/camera/DngFirstStore$Entry;->published()Z
+    move-result v4
+    if-eqz v4, :burst_outcome
+    iget-object v4, v5, Lcom/prismraw/camera/DngFirstStore$Entry;->uri:Ljava/lang/String;
+    invoke-static {v4}, Landroid/net/Uri;->parse(Ljava/lang/String;)Landroid/net/Uri;
+    move-result-object v2
+
+    :burst_outcome
     invoke-static {v9, v3, v15, v2}, Lcom/prismraw/camera/NanoArchive;->done(Lcom/prismraw/camera/JsrSfBurst;Ljava/lang/String;Ljava/lang/Throwable;Ljava/lang/Object;)Ljava/lang/String;
 
     move-result-object v3
@@ -21259,6 +21397,7 @@
 
     move-result-object v0
 
+    if-nez v5, :cond_c
     if-nez v2, :cond_c
 
     const-string v4, "\uff0c\u672a\u751f\u6210\u5408\u6210\u56fe"
@@ -21279,7 +21418,7 @@
 
     move-object v12, v15
 
-    invoke-virtual {v8, v0, v12}, Lcom/prismraw/camera/N7CaptureDiagnostics;->finish(Ljava/lang/String;Ljava/lang/Throwable;)V
+    invoke-virtual {v8, v0, v12, v2}, Lcom/prismraw/camera/N7CaptureDiagnostics;->finish(Ljava/lang/String;Ljava/lang/Throwable;Landroid/net/Uri;)V
 
     .line 2203
     nop
@@ -21463,5 +21602,83 @@
     invoke-virtual {v0, v1}, Landroid/os/Handler;->post(Ljava/lang/Runnable;)Z
 
     .line 1352
+    return-void
+.end method
+
+# Package bridges preserve private direct-call dispatch in the original engine.
+
+.method final powerPreview()V
+    .locals 0
+    invoke-direct/range {p0 .. p0}, Lcom/prismraw/camera/CameraEngine;->submitPreview()V
+    return-void
+.end method
+
+.method final powerUpdate()V
+    .locals 0
+    invoke-direct/range {p0 .. p0}, Lcom/prismraw/camera/CameraEngine;->update()V
+    return-void
+.end method
+
+.method final powerFail(Ljava/lang/String;)V
+    .locals 0
+    invoke-direct/range {p0 .. p1}, Lcom/prismraw/camera/CameraEngine;->failCapture(Ljava/lang/String;)V
+    return-void
+.end method
+
+.method final powerStatus(Ljava/lang/String;Z)V
+    .locals 0
+    invoke-direct/range {p0 .. p2}, Lcom/prismraw/camera/CameraEngine;->status(Ljava/lang/String;Z)V
+    return-void
+.end method
+
+.method final powerExposure(I)Lcom/prismraw/camera/AutoExposure;
+    .locals 1
+    invoke-direct/range {p0 .. p1}, Lcom/prismraw/camera/CameraEngine;->nanoAutoExposure(I)Lcom/prismraw/camera/AutoExposure;
+    move-result-object v0
+    return-object v0
+.end method
+
+.method final powerRequest(I)Landroid/hardware/camera2/CaptureRequest$Builder;
+    .locals 1
+    invoke-direct/range {p0 .. p1}, Lcom/prismraw/camera/CameraEngine;->createRequest(I)Landroid/hardware/camera2/CaptureRequest$Builder;
+    move-result-object v0
+    return-object v0
+.end method
+
+.method final powerApply(Landroid/hardware/camera2/CaptureRequest$Builder;)V
+    .locals 0
+    invoke-direct/range {p0 .. p1}, Lcom/prismraw/camera/CameraEngine;->apply(Landroid/hardware/camera2/CaptureRequest$Builder;)V
+    return-void
+.end method
+
+.method final powerPhysical(Landroid/hardware/camera2/TotalCaptureResult;)Landroid/hardware/camera2/CaptureResult;
+    .locals 1
+    invoke-direct/range {p0 .. p1}, Lcom/prismraw/camera/CameraEngine;->physicalResult(Landroid/hardware/camera2/TotalCaptureResult;)Landroid/hardware/camera2/CaptureResult;
+    move-result-object v0
+    return-object v0
+.end method
+
+.method final powerWrite()V
+    .locals 0
+    invoke-direct/range {p0 .. p0}, Lcom/prismraw/camera/CameraEngine;->tryWrite()V
+    return-void
+.end method
+
+.method final powerOrientation()I
+    .locals 1
+    invoke-direct/range {p0 .. p0}, Lcom/prismraw/camera/CameraEngine;->rawOrientation()I
+    move-result v0
+    return v0
+.end method
+
+.method final powerBurst(JZZID)V
+    .locals 0
+    invoke-direct/range {p0 .. p7}, Lcom/prismraw/camera/CameraEngine;->submitJsrSfBurst(JZZID)V
+    return-void
+.end method
+
+.method final powerFailN7(Ljava/lang/String;)V
+    .locals 0
+    invoke-direct {p0, p1}, Lcom/prismraw/camera/CameraEngine;->failN7Capture(Ljava/lang/String;)V
     return-void
 .end method

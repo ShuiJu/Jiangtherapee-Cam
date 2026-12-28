@@ -1,0 +1,126 @@
+"""Bootstrap a local JCam runtime payload or build a development APK from it."""
+import argparse
+import copy
+import io
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+from zipfile import BadZipFile, ZipFile
+
+from build_113 import APKTOOL_SHA, ROOT, assemble, check
+from fetch_dependencies import digest
+from validate_dev import check_native, find_android, find_jdk
+
+
+BASE = ROOT / ".cache/runtime-base"
+KERNEL = "assets/n7v5/kernels.cl"
+N7 = "libJCamN7.so"
+
+
+def strip_archive(source, target, slots, nested):
+    """Keep compression and ordering, but no old code, signatures or alignment padding."""
+    with ZipFile(source) as src, ZipFile(target, "w") as dst:
+        names = src.namelist()
+        check(len(names) == len(set(names)), "Duplicate ZIP entries")
+        check(slots | nested.keys() <= set(names), "Incompatible runtime layout")
+        for info in src.infolist():
+            name = info.filename
+            if name.startswith("META-INF/") and name.upper().endswith((".SF", ".RSA", ".DSA", ".EC", ".MF")):
+                continue
+            item = copy.copy(info)
+            item.extra = b""
+            if name in slots:
+                dst.writestr(item, b"")
+            elif name in nested:
+                buffer = io.BytesIO()
+                strip_archive(io.BytesIO(src.read(info)), buffer, set(nested[name]), {})
+                dst.writestr(item, buffer.getvalue())
+            else:
+                with src.open(info) as reader, dst.open(item, "w") as writer:
+                    shutil.copyfileobj(reader, writer, 1024 * 1024)
+
+
+def bootstrap(args, spec):
+    import hashlib
+
+    seed = digest(args.apk)
+    if args.sha256:
+        check(seed == args.sha256.lower(), "Input APK SHA-256 mismatch")
+    print("Seed SHA-256", seed)
+    # Use the layout and source mappings, never historical release entry digests.
+    expected = set(spec["entries"])
+    slots = {"classes.dex", "AndroidManifest.xml", "resources.arsc", *spec["assetSources"]}
+    slots.update(n for n in expected if n.startswith("res/"))
+    with ZipFile(args.apk) as src:
+        kernel = hashlib.sha256(src.read(KERNEL)).hexdigest()
+    args.base.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=args.base) as work:
+        payload = Path(work) / "payload.zip"
+        strip_archive(args.apk, payload, slots, spec["runtimeSources"])
+        with ZipFile(payload) as src:
+            diff = expected ^ set(src.namelist())
+            check(not diff, f"Incompatible JCam APK layout: {sorted(diff)[:4]}")
+        receipt = Path(work) / "base.json"
+        record = dict(format=1, seedSha256=seed, kernelSha256=kernel, payloadSha256=digest(payload))
+        receipt.write_text(json.dumps(record, indent=2) + "\n", encoding="utf8")
+        payload.replace(args.base / payload.name)
+        receipt.replace(args.base / receipt.name)
+        print("Runtime base", args.base, record["payloadSha256"])
+
+
+def build(args, spec):
+    args.runtime_apk = args.base / "payload.zip"
+    receipt = args.base / "base.json"
+    check(receipt.is_file() and args.runtime_apk.is_file(), "Run build_dev.py bootstrap first")
+    record = json.loads(receipt.read_text("utf8"))
+    check(record["format"] == 1 and digest(args.runtime_apk) == record["payloadSha256"],
+          "Invalid runtime base, bootstrap again from a trusted APK")
+    print("Runtime base", args.runtime_apk, record["payloadSha256"])
+    if args.native_dir:
+        check((args.native_dir / N7).is_file(), "Supply the paired N7 override and n7-pair.json")
+        check_native(args.native_dir)
+    else:
+        check(digest(ROOT / spec["assetSources"][KERNEL]) == record["kernelSha256"],
+              "Seed N7 kernel differs from source. Supply a paired --native-dir")
+    check(digest(args.apktool) == APKTOOL_SHA, "Expected Apktool 2.11.1")
+    check(args.keystore.is_file(), f"Missing local signing key: {args.keystore}")
+    check(args.out.resolve() not in {p.resolve() for p in (args.runtime_apk, receipt, args.keystore)},
+          "Choose a separate output file")
+    args.jdk = find_jdk(args.jdk)
+    args.android_jar = find_android(args.android_jar)
+    if not args.tools:
+        args.tools = args.android_jar.parents[2] / "build-tools/36.0.0"
+    args.check_release = False
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=args.out.parent.resolve()) as tmp:
+        assemble(args, Path(tmp))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+    seed = sub.add_parser("bootstrap", help="strip a trusted, compatible JCam APK into a reusable cache")
+    seed.add_argument("apk", type=Path)
+    seed.add_argument("--sha256", help="expected digest of the supplied APK")
+    dev = sub.add_parser("build", help="compile, align, sign and verify a dev APK")
+    for cmd in (seed, dev):
+        cmd.add_argument("--base", type=Path, default=BASE)
+    for key in ("android-jar", "tools", "jdk", "native-dir"):
+        dev.add_argument("--" + key, type=Path)
+    dev.add_argument("--apktool", type=Path, default=ROOT / ".cache/tools/apktool_2.11.1.jar")
+    dev.add_argument("--deps", type=Path, default=ROOT / ".cache/java")
+    dev.add_argument("--keystore", type=Path, default=ROOT / ".cache/signing/jcam-dev.p12")
+    dev.add_argument("--out", type=Path, default=ROOT / "build/JCam-dev.apk")
+    args = parser.parse_args()
+    spec = json.loads((ROOT / "source-manifest.json").read_text("utf8"))
+    (bootstrap if args.command == "bootstrap" else build)(args, spec)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (BadZipFile, OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
+        sys.exit(f"Development build failed: {exc}")

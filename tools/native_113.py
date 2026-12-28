@@ -103,7 +103,7 @@ if 'cms' in args.targets:
 if 'night' in args.targets:
  out=BUILD/'libJCamNight.so'
  run(cc,'--driver-mode=g++','--target=aarch64-linux-android29','-std=c++17','-O3','-march=armv8.2-a+fp16',
-     '-fPIC','-fvisibility=hidden','-shared','-static-libstdc++','-fopenmp','-static-openmp',
+     '-fPIC','-fvisibility=hidden','-shared','-static-libstdc++',
      '-Wl,-z,max-page-size=16384','-Wl,--no-undefined','-Wl,--exclude-libs,ALL',
      '-I',ROOT/'native','native/night.cpp','-ljnigraphics','-o',out)
  print(out,sha(out))

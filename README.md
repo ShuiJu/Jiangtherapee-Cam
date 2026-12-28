@@ -15,6 +15,7 @@ Android 10 及以上，ARM64，版本码 83。已装 11.3 的用户可通过版�
 - [Java 客户端和 N7](app/src/com/prismraw/camera/) · [相机与界面 Smali](app/smali/com/prismraw/camera/) · [Android 资源](app/res/)
 - [原生处理与推理](native/) · [OpenCL 内核](app/assets/n7v5/kernels.cl) · [JSR-SF](mobile-jsr-sf/) · [JTL](mobile-jtl/jtl/) · [M9](m9/)
 - [发行包清单](source-manifest.json) · [组件声明](third_party/README.md) · [测试](tests/)
+- [开发版构建](docs/BUILD_DEV.md) · 用兼容的 JCam 安装包一次性提取本地运行时，后续编译无需旧版 APK。
 
 [Night 网络与导出](tools/export_night.py) · [Nano 网络](tools/reference/network.py) · [Nano 导出](tools/export_n7v5.py) · [输入输出规格](docs/model-io.json)
 

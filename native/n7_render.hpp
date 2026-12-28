@@ -102,7 +102,8 @@ public:
     }
 
     void gains(unsigned y, unsigned first, unsigned count, std::vector<std::array<float, 3>>& output) const {
-        output.assign(count, {0.f, 0.f, 0.f});
+        if (output.size() != count) output.resize(count);
+        std::fill(output.begin(), output.end(), std::array<float, 3>{});
         for (unsigned p = 0; p < maps.size(); ++p) {
             const auto& map = maps[p];
             const double pos = std::clamp((((y+.5)/height)-map.origin)/map.spacing, 0., double(map.rows-1));

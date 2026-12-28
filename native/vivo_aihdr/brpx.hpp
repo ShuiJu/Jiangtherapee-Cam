@@ -27,6 +27,7 @@ class Brpx {
     int (*set_argument)(Handle,UInt,size_t,const void*) = library.symbol<decltype(set_argument)>("clSetKernelArg");
     int (*enqueue)(Handle,Handle,UInt,const size_t*,const size_t*,const size_t*,UInt,const Handle*,Handle*) = library.symbol<decltype(enqueue)>("clEnqueueNDRangeKernel");
     int (*flush_queue)(Handle) = library.symbol<decltype(flush_queue)>("clFlush");
+    int (*finish_queue)(Handle) = library.symbol<decltype(finish_queue)>("clFinish");
     int (*wait_events)(UInt,const Handle*) = library.symbol<decltype(wait_events)>("clWaitForEvents");
     int (*release_event)(Handle) = library.symbol<decltype(release_event)>("clReleaseEvent");
     int (*copy_in)(Handle,Handle,UInt,size_t,size_t,const void*,UInt,const Handle*,Handle*) =
@@ -64,10 +65,14 @@ public:
         checked(platforms(1, &platform, nullptr), "platform");
         checked(devices(platform, 4, 1, &device, nullptr), "GPU");
         int code = 0;
-        context = create_context(nullptr, 1, &device, nullptr, nullptr, &code);
+        Buffer pendingContext(create_context(nullptr, 1, &device, nullptr, nullptr, &code), release_context);
         checked(code, "context");
-        queue = create_queue(context, device, 0, &code);
+        require(bool(pendingContext), "Null OpenCL context");
+        Buffer pendingQueue(create_queue(pendingContext.get(), device, 0, &code), release_queue);
         checked(code, "queue");
+        require(bool(pendingQueue), "Null OpenCL queue");
+        context = pendingContext.release();
+        queue = pendingQueue.release();
     }
 
     ~Brpx() {
@@ -102,6 +107,14 @@ public:
         return bytes;
     }
 
+    // CL_DEVICE_GLOBAL_MEM_SIZE is capacity, not free memory. Independently bound
+    // all live Nano RAW chunks and intersect with the Android job budget after DIS.
+    uint64_t rawAggregateBudget() const {
+        uint64_t bytes = 0;
+        checked(device_info(device, 0x101f, sizeof(bytes), &bytes, nullptr), "device global memory");
+        return std::min<uint64_t>(bytes / 4, 1ull << 30);
+    }
+
     void build(const std::string& path, std::initializer_list<const char*> names,
                const std::string& options = "-cl-std=CL1.2") {
         std::ifstream file(path);
@@ -109,9 +122,12 @@ public:
         std::string source((std::istreambuf_iterator<char>(file)), {});
         const char* pointer = source.c_str();
         int status = 0;
-        auto program = create_program(context, 1, &pointer, nullptr, &status);
+        Buffer pending(create_program(context, 1, &pointer, nullptr, &status), release_program);
         checked(status, "program");
+        require(bool(pending), "Null OpenCL program");
+        auto program = pending.get();
         programs.push_back(program);
+        pending.release();
         status = build_program(program, 1, &device, options.c_str(), nullptr, nullptr);
         if (status) {
             size_t bytes = 0;
@@ -121,17 +137,19 @@ public:
             checked(status, log);
         }
         for (auto name : names) {
-            auto kernel = create_kernel(program, name, &status);
+            Buffer kernel(create_kernel(program, name, &status), release_kernel);
             checked(status, name);
-            kernels.emplace(name, kernel);
+            require(bool(kernel), "Null OpenCL kernel");
+            if (kernels.emplace(name, kernel.get()).second) kernel.release();
         }
     }
 
     Buffer buffer(size_t bytes, const void* source = nullptr) {
         int status = 0;
-        auto memory = create_buffer(context, source ? 33 : 1, bytes, const_cast<void*>(source), &status);
-        checked(status, "buffer allocation");
-        return Buffer(memory, release_buffer);
+        Buffer memory(create_buffer(context, source ? 33 : 1, bytes, const_cast<void*>(source), &status), release_buffer);
+        if (status) checked(status, "OPENCL_ALLOCATION (" + std::to_string(bytes) + " bytes)");
+        require(bool(memory), "OPENCL_ALLOCATION: null buffer");
+        return memory;
     }
 
     void write(const Buffer& memory, const void* source, size_t bytes, size_t offset = 0) {
@@ -148,12 +166,17 @@ public:
     }
 
     void flush() { checked(flush_queue(queue), "flush"); }
+    void finish() { checked(finish_queue(queue), "finish previous job"); }
 
     Buffer hostBuffer(size_t bytes) {
         int status = 0;
         constexpr Flags readWrite = 1, allocHostPtr = 16;
-        auto memory = create_buffer(context, readWrite | allocHostPtr, bytes, nullptr, &status);
-        return status ? buffer(bytes) : Buffer(memory, release_buffer);
+        Buffer memory(create_buffer(context, readWrite | allocHostPtr, bytes, nullptr, &status), release_buffer);
+        if (status || !memory) {
+            memory.reset();
+            return buffer(bytes);
+        }
+        return memory;
     }
 
     void* writeMap(const Buffer& memory, size_t bytes) {

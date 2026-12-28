@@ -16,74 +16,86 @@ import java.lang.ref.WeakReference;
 // One process-wide sequence. The marker only changes UI latency, never authorizes a cache hit.
 final class FirstRun {
     static final String TAG="JCamSetup";
-    private static volatile boolean started, finished, nanoReady, nightReady, cached, cpu;
-    private static volatile int step;
+    private static final FirstRunState state=new FirstRunState(System::nanoTime);
+    private static volatile boolean finished, cached;
     private static volatile long since, end;
     private static volatile String error;
+    private static volatile ProcessingModel.Job task;
+    private static volatile String failure;
     private static WeakReference<Panel> current=new WeakReference<>(null);
 
-    static synchronized void start(Context context) {
-        if(started)return;
+    private static synchronized void start(Context context,boolean retry) {
         Context app=context.getApplicationContext();
+        if(!state.begin(retry))return;
         since=SystemClock.elapsedRealtime();
-        started=true;
-        new Thread(()->prepare(app),"jcam-setup").start();
+        finished=false;
+        error=null;
+        failure=null;
+        task=Processing.begin(app,ProcessingModel.Kind.SETUP,ProcessingModel.Stage.QUEUE);
+        BoundedWait.daemon("jcam-setup",()->prepare(app)).start();
     }
     static void frame() {
-        if(started&&!nanoReady&&!finished&&step==0){
-            step=1;
-            Log.i(TAG,"1/3 Nano "+elapsed());
-        }
+        state.frame();
+        if (task!=null && state.step()==1) task.stage(ProcessingModel.Stage.FRAME);
+    }
+    static boolean retryable(String id) {
+        return finished && error!=null && task!=null && task.id.equals(id);
+    }
+    static synchronized void retry(Context app,String id) {
+        if (retryable(id)) start(app,true);
     }
     private static long elapsed(){return SystemClock.elapsedRealtime()-since;}
-    static void prepare(Context app) {
+
+    private static void prepare(Context app) {
+        ProcessingModel.Job owner=task;
+        owner.allow(Thread.currentThread()::interrupt);
+        File seen=null;
         try {
-            File dir=app.getCodeCacheDir();
-            File seen=new File(dir,"setup-113-601750-"+Build.FINGERPRINT.hashCode());
+            seen=new File(app.getCodeCacheDir(),"setup-113-601750-"+Build.FINGERPRINT.hashCode());
             cached=seen.isFile();
-            Log.i(TAG,"0/3 start cached="+cached);
-            try {
-                String backend=N7Htp.prepareLaunch(app);
-                nanoReady=true;
-                cpu=backend.contains("CPU");
-                Log.i(TAG,"2/3 Nano and FrameCheck "+backend+" "+elapsed());
-            } catch(Exception|LinkageError|OutOfMemoryError failure){
-                error="Nano";
-                Log.e(TAG,"Nano setup",failure);
-            }
-            step=2;
-            try {
-                boolean qnn=NightNet.isQnn();
-                if(qnn){
-                    NightNet.warm(app);
-                    qnn=NightNet.awaitWarm();
-                    if(!qnn)cpu=true;
+        }catch(RuntimeException ignored){cached=false;}
+        Log.i(TAG,"0/3 start cached="+cached);
+        try {
+            state.prepare(new FirstRunState.Setup(){
+                public String nano()throws Exception{
+                    owner.stage(ProcessingModel.Stage.NANO);
+                    String backend=N7Htp.prepareLaunch(app);
+                    Log.i(TAG,"Nano and FrameCheck "+backend+" "+elapsed());
+                    return backend;
                 }
-                if(!qnn){
-                    cpu=true;
-                    try(NightNet check=new NightNet(app,false)){}
+                public boolean supportsHtp(){return NightNet.isQnn();}
+                public boolean warm(BoundedWait.Deadline deadline,boolean retry)throws Exception{
+                    owner.stage(ProcessingModel.Stage.NIGHT);
+                    NightNet.warm(app,retry);
+                    return NightNet.awaitWarm(deadline);
                 }
-                nightReady=true;
-                Log.i(TAG,"3/3 Night "+(qnn?"HTP":"CPU")+" "+elapsed());
-            }catch(Exception|LinkageError|OutOfMemoryError failure){
-                error=error==null?"Night":"Nano 和 Night";
-                Log.e(TAG,"Night setup",failure);
-            }
-            if(nanoReady&&nightReady&&!seen.exists())try{seen.createNewFile();}
+                public void cpu(BoundedWait.Deadline deadline)throws Exception{
+                    owner.stage(ProcessingModel.Stage.CPU);
+                    NightNet.prepare(app,false,deadline).closeBounded();
+                }
+                public void failed(FirstRunState.Backend backend,Throwable failure){
+                    FirstRun.failure=Processing.reason(failure,"准备失败");
+                    Log.w(TAG,backend+" setup",failure);
+                }
+            });
+            if(state.nanoReady()&&state.nightReady()&&seen!=null&&!cached)try{seen.createNewFile();}
             catch(Exception e){Log.w(TAG,"setup marker",e);}
-        }catch(Exception|LinkageError|OutOfMemoryError e){
-            error="多帧模式";
-            Log.e(TAG,"setup",e);
         }finally{
-            step=3;
+            if(!state.nanoReady())error=state.nightReady()?"Nano":"Nano 和 Night";
+            else if(!state.nightReady())error="Night";
             end=SystemClock.elapsedRealtime();
+            owner.finish(error==null ? ProcessingModel.State.DONE :
+                    owner.stopping() ? ProcessingModel.State.CANCELLED : ProcessingModel.State.FAILED,
+                    error==null ? "" : Processing.clean(error)+"准备未完成"+(failure==null ? "" : " · "+failure));
             finished=true;
-            Log.i(TAG,"finished ms="+elapsed()+" nano="+nanoReady+" night="+nightReady+" cpu="+cpu);
+            Log.i(TAG,"finished ms="+elapsed()+" nano="+state.nanoReady()+" night="+state.nightReady()+" cpu="+state.cpu());
         }
     }
-    static boolean waiting(int mode) {
-        return !finished&&((mode==10&&!nanoReady)||(mode==11&&!nightReady));
+    static boolean cpuInUse(int mode) {
+        return mode==11 ? state.state(FirstRunState.Backend.NIGHT_CPU)==FirstRunState.State.READY
+                : mode==10 && state.nanoCpu();
     }
+    static boolean waiting(int mode) {return state.waiting(mode);}
     static boolean hold(Activity activity,int mode){
         if(!waiting(mode))return false;
         attach(activity);
@@ -92,7 +104,7 @@ final class FirstRun {
         return true;
     }
     static void attach(Activity activity){
-        start(activity);
+        start(activity,false);
         Panel old=current.get();
         if(old!=null&&old.getContext()==activity)return;
         if(old!=null)old.remove();
@@ -108,7 +120,7 @@ final class FirstRun {
             current.clear();
         }
     }
-    private static long displayTime(){return error!=null||cpu?4500:950;}
+    private static long displayTime(){return error!=null||state.cpu()?4500:950;}
     static final class Panel extends LinearLayout implements Runnable {
         final TextView title,detail;
         final ProgressBar bar;
@@ -116,6 +128,14 @@ final class FirstRun {
         boolean force;
         Panel(Context a){
             super(a);
+            setOnClickListener(v->{
+                if(finished&&error!=null){
+                    force=true;
+                    start(a,true);
+                    handler.removeCallbacks(this);
+                    run();
+                }
+            });
             setOrientation(VERTICAL);
             setPadding(dp(18),dp(13),dp(18),dp(13));
             GradientDrawable bg=new GradientDrawable();
@@ -144,7 +164,7 @@ final class FirstRun {
                 remove();return;
             }
             if(getParent()==null){
-                if(done&&error==null&&!force&&cached)return;
+                if(done&&state.quiet(cached,force))return;
                 if(!force&&!done&&elapsed()<(cached?2400:160)){handler.postDelayed(this,100);return;}
                 FrameLayout root=a.findViewById(android.R.id.content);
                 if(root==null){handler.postDelayed(this,100);return;}
@@ -157,16 +177,18 @@ final class FirstRun {
             handler.postDelayed(this,180);
         }
         void render(boolean done){
-            int n=done?3:Math.min(step,2);
+            int n=done?3:Math.min(state.step(),2);
+            boolean cpu=state.cpu();
+            setClickable(done&&error!=null);
+            bar.setVisibility(done&&error!=null?GONE:VISIBLE);
             bar.setProgress(n,true);
             if(done){
                 title.setText(error!=null?error+" 准备失败":cpu?"已就绪 · 部分使用 CPU":"Nano 和 Night 已就绪");
-                detail.setText(error!=null?"仍可使用单帧，拍摄时会重试":cpu?"多帧合成可能较慢":"现在可以拍摄");
-                if(error!=null)bar.setVisibility(GONE);
+                detail.setText(error!=null?"仍可使用单帧，点按重试":cpu?"多帧合成可能较慢":"现在可以拍摄");
             }else{
                 String stage=n==0?"Nano 重建":n==1?"Nano 帧检查":"Night 夜景";
                 title.setText((cached?"正在加载 ":"正在准备 ")+stage+"   "+(n+1)+" / 3");
-                detail.setText((nanoReady?"可使用单帧和 Nano":"可使用单帧")+"   ·   已用 "+elapsed()/1000+" 秒");
+                detail.setText((state.nanoReady()?"可使用单帧和 Nano":"可使用单帧")+"   ·   已用 "+elapsed()/1000+" 秒");
             }
         }
     }

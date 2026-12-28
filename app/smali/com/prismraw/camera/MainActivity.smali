@@ -16,6 +16,8 @@
 
 
 # static fields
+.field power:Lcom/prismraw/camera/PowerPanel;
+
 .field private static final ACCENT:I = -0x1e929d
 
 .field private static final BG:I = -0xeeeeef
@@ -60,13 +62,13 @@
 
 .field private cameraLaunchRecovery:Lcom/prismraw/camera/CameraSafeMode;
 
-.field private cameraReady:Z
+.field cameraReady:Z
 
 .field private cameraStartRequested:Z
 
-.field private cameraUnavailableMessage:Ljava/lang/String;
+.field cameraUnavailableMessage:Ljava/lang/String;
 
-.field private captureMode:I
+.field captureMode:I
 
 .field private controlDrawer:Landroid/widget/LinearLayout;
 
@@ -82,7 +84,7 @@
 
 .field private drawerToggle:Landroid/widget/Button;
 
-.field private engine:Lcom/prismraw/camera/CameraEngine;
+.field engine:Lcom/prismraw/camera/CameraEngine;
 
 .field private evButton:Landroid/widget/Button;
 
@@ -90,15 +92,15 @@
 
 .field private filmStock:I
 
-.field private finder:Landroid/widget/FrameLayout;
+.field finder:Landroid/widget/FrameLayout;
 
 .field private finderStage:Landroid/widget/FrameLayout;
 
 .field private focusButton:Landroid/widget/Button;
 
-.field private focusTapVersion:I
+.field focusTapVersion:I
 
-.field private grid:Lcom/prismraw/camera/MainActivity$GridViewfinder;
+.field grid:Lcom/prismraw/camera/MainActivity$GridViewfinder;
 
 .field private gridKey:Landroid/view/View;
 
@@ -110,17 +112,17 @@
 
 .field private final instantPerf:Lcom/prismraw/camera/InstantPerformance;
 
-.field private isoButton:Landroid/widget/Button;
+.field isoButton:Landroid/widget/Button;
 
 .field private lastPreviewAudit:J
 
-.field private lens:Lcom/prismraw/camera/CameraEngine$Lens;
+.field lens:Lcom/prismraw/camera/CameraEngine$Lens;
 
 .field private lensRow:Landroid/widget/LinearLayout;
 
-.field private manual:Z
+.field manual:Z
 
-.field private manualFocus:Z
+.field manualFocus:Z
 
 .field private n7AcknowledgedFallback:Lcom/prismraw/camera/N7Htp$Fallback;
 
@@ -152,7 +154,7 @@
 
 .field private observed:Landroid/widget/TextView;
 
-.field private parameter:Ljava/lang/String;
+.field parameter:Ljava/lang/String;
 
 .field private parameterTitle:Landroid/widget/TextView;
 
@@ -186,11 +188,11 @@
 
 .field private resolution:Landroid/widget/TextView;
 
-.field private resumed:Z
+.field resumed:Z
 
-.field private selectedIndex:I
+.field selectedIndex:I
 
-.field private sensorOutput:Lcom/prismraw/camera/CameraCatalog$Output;
+.field sensorOutput:Lcom/prismraw/camera/CameraCatalog$Output;
 
 .field private shutter:Landroid/widget/Button;
 
@@ -198,7 +200,7 @@
 
 .field private singleStyle:I
 
-.field private slider:Landroid/widget/SeekBar;
+.field slider:Landroid/widget/SeekBar;
 
 .field private status:Landroid/widget/TextView;
 
@@ -2659,6 +2661,8 @@
     invoke-virtual {v2, v1, v3}, Landroid/widget/LinearLayout;->addView(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V
 
     .line 231
+    invoke-static/range {p0 .. p0}, Lcom/prismraw/camera/PowerPanel;->install(Lcom/prismraw/camera/MainActivity;)V
+
     return-void
 .end method
 
@@ -2744,6 +2748,12 @@
 
 .method private changeParameter(I)V
     .locals 10
+    invoke-static {p0}, Lcom/prismraw/camera/PowerPanel;->isoLocked(Lcom/prismraw/camera/MainActivity;)Z
+    move-result v0
+    if-eqz v0, :parameter_allowed
+    return-void
+    :parameter_allowed
+
 
     .line 550
     iget-object v0, p0, Lcom/prismraw/camera/MainActivity;->engine:Lcom/prismraw/camera/CameraEngine;
@@ -2839,6 +2849,8 @@
     invoke-direct {p0}, Lcom/prismraw/camera/MainActivity;->clearFocusMark()V
 
     iput-boolean v1, p0, Lcom/prismraw/camera/MainActivity;->manualFocus:Z
+    invoke-static {p0}, Lcom/prismraw/camera/PowerPanel;->manual(Lcom/prismraw/camera/MainActivity;)V
+
 
     iget-object v0, p0, Lcom/prismraw/camera/MainActivity;->lens:Lcom/prismraw/camera/CameraEngine$Lens;
 
@@ -3112,34 +3124,9 @@
     move-result-object v0
 
     .line 979
-    if-nez v0, :cond_1
-
-    iget v0, p0, Lcom/prismraw/camera/MainActivity;->captureMode:I
-
-    invoke-static {v0}, Lcom/prismraw/camera/MainActivity;->usesBurstOutput(I)Z
-
-    move-result v0
-
-    if-eqz v0, :cond_0
-
-    invoke-direct {p0}, Lcom/prismraw/camera/MainActivity;->n7SessionProblem()Ljava/lang/String;
-
+    invoke-static {p0, p1, v0}, Lcom/prismraw/camera/PowerPanel;->modeProblem(Lcom/prismraw/camera/MainActivity;ILjava/lang/String;)Ljava/lang/String;
     move-result-object v0
 
-    goto :goto_0
-
-    .line 980
-    :cond_0
-    iget-object v0, p0, Lcom/prismraw/camera/MainActivity;->lens:Lcom/prismraw/camera/CameraEngine$Lens;
-
-    invoke-static {v0}, Lcom/prismraw/camera/CameraCatalog;->n7DefaultBurstProblem(Lcom/prismraw/camera/CameraEngine$Lens;)Ljava/lang/String;
-
-    move-result-object v0
-
-    :goto_0
-    nop
-
-    .line 981
     :cond_1
     if-eqz v0, :cond_2
 
@@ -3284,17 +3271,20 @@
     iput-boolean v2, p0, Lcom/prismraw/camera/MainActivity;->n7PlatformNoticePending:Z
 
     .line 1006
-    iget v2, p0, Lcom/prismraw/camera/MainActivity;->captureMode:I
-
-    invoke-static {v2}, Lcom/prismraw/camera/MainActivity;->usesBurstOutput(I)Z
-
-    move-result v2
-
     invoke-static {p1}, Lcom/prismraw/camera/MainActivity;->usesBurstOutput(I)Z
 
     move-result v3
 
+    invoke-static {p0, p1}, Lcom/prismraw/camera/PowerPanel;->reopen(Lcom/prismraw/camera/MainActivity;I)Z
+    move-result v2
+    if-nez v2, :reopen_output
+    iget v2, p0, Lcom/prismraw/camera/MainActivity;->captureMode:I
+    invoke-static {v2}, Lcom/prismraw/camera/MainActivity;->usesBurstOutput(I)Z
+    move-result v2
+
     if-eq v2, v3, :cond_c
+    :reopen_output
+
 
     iget-object v2, p0, Lcom/prismraw/camera/MainActivity;->lens:Lcom/prismraw/camera/CameraEngine$Lens;
 
@@ -3478,6 +3468,8 @@
     invoke-virtual {v0}, Lcom/prismraw/camera/MainActivity$GridViewfinder;->clearFocusMark()V
 
     .line 522
+    invoke-static {p0}, Lcom/prismraw/camera/PowerPanel;->clear(Lcom/prismraw/camera/MainActivity;)V
+
     return-void
 .end method
 
@@ -3781,6 +3773,12 @@
     add-int/lit8 v10, v1, 0x1
 
     iput v10, v0, Lcom/prismraw/camera/MainActivity;->focusTapVersion:I
+    invoke-static {v0, v7, v8, v12, v13}, Lcom/prismraw/camera/PowerPanel;->tap(Lcom/prismraw/camera/MainActivity;FFFF)Z
+    move-result v1
+    if-eqz v1, :legacy_tap
+    return-void
+    :legacy_tap
+
 
     .line 508
     iget-object v1, v0, Lcom/prismraw/camera/MainActivity;->grid:Lcom/prismraw/camera/MainActivity$GridViewfinder;
@@ -4402,7 +4400,8 @@
     :cond_1
     iget-object v0, p0, Lcom/prismraw/camera/MainActivity;->engine:Lcom/prismraw/camera/CameraEngine;
 
-    iget-object v0, v0, Lcom/prismraw/camera/CameraEngine;->n7StreamProblem:Ljava/lang/String;
+    invoke-static {p0}, Lcom/prismraw/camera/PowerPanel;->problem(Lcom/prismraw/camera/MainActivity;)Ljava/lang/String;
+    move-result-object v0
 
     :goto_0
     return-object v0
@@ -6123,6 +6122,8 @@
 
     iput-boolean v2, p0, Lcom/prismraw/camera/MainActivity;->updating:Z
 
+    invoke-static {p0}, Lcom/prismraw/camera/PowerPanel;->refresh(Lcom/prismraw/camera/MainActivity;)V
+
     .line 546
     return-void
 .end method
@@ -7562,6 +7563,12 @@
 
 .method private showSensorOutputs()V
     .locals 7
+    invoke-static {p0}, Lcom/prismraw/camera/PowerPanel;->outputs(Lcom/prismraw/camera/MainActivity;)Z
+    move-result v0
+    if-eqz v0, :original_menu
+    return-void
+    :original_menu
+
 
     .line 875
     iget-object v0, p0, Lcom/prismraw/camera/MainActivity;->engine:Lcom/prismraw/camera/CameraEngine;
@@ -7932,7 +7939,8 @@
 .method private shutterPressed(Landroid/view/View;)V
     .locals 6
 
-    iget v0, p0, Lcom/prismraw/camera/MainActivity;->captureMode:I
+    invoke-virtual {p0}, Lcom/prismraw/camera/MainActivity;->powerShotMode()I
+    move-result v0
 
     invoke-static {p0, v0}, Lcom/prismraw/camera/FirstRun;->hold(Landroid/app/Activity;I)Z
 
@@ -7944,6 +7952,12 @@
 
     .line 751
     :cond_0
+    invoke-static {p0}, Lcom/prismraw/camera/PowerPanel;->hold(Lcom/prismraw/camera/MainActivity;)Z
+    move-result v0
+    if-eqz v0, :shutter_allowed
+    return-void
+    :shutter_allowed
+
     iget v0, p0, Lcom/prismraw/camera/MainActivity;->captureMode:I
 
     const/4 v1, 0x7
@@ -7988,9 +8002,9 @@
     .line 758
     iget-object v0, p0, Lcom/prismraw/camera/MainActivity;->n7State:Lcom/prismraw/camera/MainActivity$N7State;
 
-    sget-object v1, Lcom/prismraw/camera/MainActivity$N7State;->PROCESSING:Lcom/prismraw/camera/MainActivity$N7State;
+    sget-object v1, Lcom/prismraw/camera/MainActivity$N7State;->ARMED:Lcom/prismraw/camera/MainActivity$N7State;
 
-    if-ne v0, v1, :cond_4
+    if-eq v0, v1, :cond_4
 
     .line 759
     iget-boolean v0, p0, Lcom/prismraw/camera/MainActivity;->cameraReady:Z
@@ -8310,12 +8324,7 @@
     iput-object v2, p0, Lcom/prismraw/camera/MainActivity;->engine:Lcom/prismraw/camera/CameraEngine;
 
     .line 254
-    iget-object v2, p0, Lcom/prismraw/camera/MainActivity;->engine:Lcom/prismraw/camera/CameraEngine;
-
-    iget-object v2, v2, Lcom/prismraw/camera/CameraEngine;->lenses:Ljava/util/ArrayList;
-
-    invoke-static {v2}, Lcom/prismraw/camera/CameraCatalog;->initialCamera(Ljava/util/List;)I
-
+    invoke-static {p0}, Lcom/prismraw/camera/PowerPanel;->connect(Lcom/prismraw/camera/MainActivity;)I
     move-result v2
 
     iput v2, p0, Lcom/prismraw/camera/MainActivity;->selectedIndex:I
@@ -8444,6 +8453,11 @@
     check-cast v1, Lcom/prismraw/camera/CameraEngine$Lens;
 
     iput-object v1, p0, Lcom/prismraw/camera/MainActivity;->lens:Lcom/prismraw/camera/CameraEngine$Lens;
+    invoke-static {p0}, Lcom/prismraw/camera/PowerPanel;->plan(Lcom/prismraw/camera/MainActivity;)I
+    move-result v1
+    if-ltz v1, :goto_3
+    if-gtz v1, :output_ready
+
 
     .line 271
     iget v1, p0, Lcom/prismraw/camera/MainActivity;->captureMode:I
@@ -8505,6 +8519,8 @@
     check-cast v1, Lcom/prismraw/camera/CameraCatalog$Output;
 
     iput-object v1, p0, Lcom/prismraw/camera/MainActivity;->sensorOutput:Lcom/prismraw/camera/CameraCatalog$Output;
+    :output_ready
+
 
     .line 274
     iget-object v1, p0, Lcom/prismraw/camera/MainActivity;->engine:Lcom/prismraw/camera/CameraEngine;
@@ -12002,6 +12018,8 @@
     iput-boolean p2, p0, Lcom/prismraw/camera/MainActivity;->manual:Z
 
     iput-boolean p2, p0, Lcom/prismraw/camera/MainActivity;->manualFocus:Z
+    invoke-static {p0}, Lcom/prismraw/camera/PowerPanel;->configured(Lcom/prismraw/camera/MainActivity;)V
+
 
     iput-boolean p2, p0, Lcom/prismraw/camera/MainActivity;->whiteLocked:Z
 
@@ -12413,6 +12431,8 @@
     .line 437
     :cond_d
     :goto_6
+    invoke-static {p0}, Lcom/prismraw/camera/PowerPanel;->refresh(Lcom/prismraw/camera/MainActivity;)V
+
     invoke-direct {p0}, Lcom/prismraw/camera/MainActivity;->refreshCaptureControls()V
 
     .line 438
@@ -12933,10 +12953,48 @@
 
     .line 400
     :cond_a
+    invoke-static {p0}, Lcom/prismraw/camera/PowerPanel;->refresh(Lcom/prismraw/camera/MainActivity;)V
     return-void
 
     .line 394
     :cond_b
     :goto_7
+    invoke-static {p0}, Lcom/prismraw/camera/PowerPanel;->refresh(Lcom/prismraw/camera/MainActivity;)V
     return-void
+.end method
+
+# Package bridges preserve private direct-call dispatch in the original engine.
+
+.method final powerStart()V
+    .locals 0
+    invoke-direct/range {p0 .. p0}, Lcom/prismraw/camera/MainActivity;->startCamera()V
+    return-void
+.end method
+
+.method final powerShotMode()I
+    .locals 3
+    iget v0, p0, Lcom/prismraw/camera/MainActivity;->captureMode:I
+    invoke-static {v0}, Lcom/prismraw/camera/MainActivity;->usesN7(I)Z
+    move-result v1
+    if-eqz v1, :actual
+    iget-object v1, p0, Lcom/prismraw/camera/MainActivity;->n7State:Lcom/prismraw/camera/MainActivity$N7State;
+    sget-object v2, Lcom/prismraw/camera/MainActivity$N7State;->ARMED:Lcom/prismraw/camera/MainActivity$N7State;
+    if-eq v1, v2, :actual
+    const/4 v0, 0x0
+    :actual
+    return v0
+.end method
+
+.method final powerFrames(I)I
+    .locals 1
+    invoke-static {p1}, Lcom/prismraw/camera/MainActivity;->nanoCount(I)I
+    move-result v0
+    return v0
+.end method
+
+.method final powerPreferred(Lcom/prismraw/camera/CameraEngine$Lens;)Ljava/lang/String;
+    .locals 1
+    invoke-direct/range {p0 .. p1}, Lcom/prismraw/camera/MainActivity;->preferredOutput(Lcom/prismraw/camera/CameraEngine$Lens;)Ljava/lang/String;
+    move-result-object v0
+    return-object v0
 .end method

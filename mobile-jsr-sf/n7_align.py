@@ -1,7 +1,8 @@
-"""Prepare the N7 render and run only the DIS matcher."""
+"""Prepare the N7 render, match with DIS and score the registered burst."""
 
 import ctypes
 import json
+import math
 import os
 from pathlib import Path
 import struct
@@ -193,7 +194,179 @@ class Burst:
         return self.final
 
 
-"""Inserted into n7_align.py in the signed runtime. Existing Burst and post-alignment processing stay intact."""
+def _cells(raw, phase, x, y, side):
+    """Average complete Bayer quads around even boundaries, in linear guide units."""
+    offsets = np.arange(-side, side, 2)
+    xx = x[:, None, None] + offsets
+    yy = y[:, None, None] + offsets[:, None]
+    cells = np.zeros((len(x), side, side), dtype=np.float32)
+    for k in range(4):
+        cells += phase[k, raw[yy + k // 2, xx + k % 2]]
+    return cells / (4 * 15359.)
+
+
+def frame_quality(raw, phase, field, status, index):
+    """Sample at most 1024 DIS nodes. Retain only four warped means per node."""
+    if status != 0 or not np.isfinite(field).all():
+        raise ValueError('invalid DIS field at frame ' + str(index))
+    h, w = raw.shape
+    def axis(size):
+        n = size // 16
+        return np.linspace(0, n - 1, min(n, 32)).round().astype(np.intp)
+    ix, iy = np.meshgrid(axis(w), axis(h))
+    ix, iy = ix.ravel(), iy.ravel()
+    x, y = 8 + 16 * ix, 8 + 16 * iy
+    cells = _cells(raw, phase, x.clip(10, w-10), y.clip(10, h-10), 10)
+    level = float(cells.mean(dtype=np.float64))
+    # Correlate adjacent parallel gradients to suppress independent pixel noise.
+    dx, dy = np.diff(cells, axis=2), np.diff(cells, axis=1)
+    energy = ((dx[:, 1:] * dx[:, :-1]).mean(dtype=np.float64)
+              + (dy[:, :, 1:] * dy[:, :, :-1]).mean(dtype=np.float64))
+    power = (dx*dx).mean(dtype=np.float64) + (dy*dy).mean(dtype=np.float64)
+    sharpness = float(energy) / max(.02, level)**2 if energy > .08 * power else 0.
+    u, v = field[iy, ix].astype(np.float64).T
+    median, p95 = np.percentile(np.hypot(u, v), [50, 95])
+    maximum = np.hypot(field[..., 0], field[..., 1], dtype=np.float64).max()
+    # The grid centers are 7.5 + 16*i. Round translations to whole Bayer quads.
+    sx, sy = x + 2 * np.rint(u / 2), y + 2 * np.rint(v / 2)
+    valid = (sx >= 4) & (sx <= w-4) & (sy >= 4) & (sy <= h-4)
+    warped = np.zeros((len(x), 4), dtype=np.float32)
+    patch = _cells(raw, phase, sx[valid].astype(np.intp), sy[valid].astype(np.intp), 4)
+    warped[valid] = patch.reshape(len(patch), 2, 2, 2, 2).mean(axis=(2, 4)).reshape(-1, 4)
+    return SimpleNamespace(valid=valid, warped=warped, sharpness=sharpness,
+                           ev=float(np.log2(max(1/1024, level))), overlap=float(valid.mean()),
+                           median=float(median), p95=float(p95), maximum=float(maximum))
+
+
+def _agreement(a, b):
+    shared = a.valid & b.valid
+    if not shared.any():
+        return 0., 1., 0.
+    # Match at the dimmer exposure. No gain is applied to the captured data.
+    ev = min(a.ev, b.ev)
+    diff = np.abs(a.warped[shared] * 2**(ev-a.ev) - b.warped[shared] * 2**(ev-b.ev))
+    return float(shared.mean()), float(np.median(diff)), float((diff <= .08).mean())
+
+
+def registration_quality(frames, short_side, night):
+    """Choose a photometric reference in frame-zero coordinates, then gate Nano."""
+    center = float(np.median([f.ev for f in frames]))
+    reasons, scores = [], []
+    for f in frames:
+        issues = []
+        if f.overlap < .70:
+            issues.append('overlap')
+        if f.p95 > .18 * short_side or f.maximum > .50 * short_side:
+            issues.append('motion')
+        if abs(f.ev-center) > .65 or abs(f.ev-frames[0].ev) > .65:
+            issues.append('exposure')
+        reasons.append(issues)
+        scores.append(f.sharpness / (1 + (4*f.median + f.p95)/short_side + abs(f.ev-center)))
+    eligible = [i for i, issues in enumerate(reasons) if not issues]
+    # Do not let a blurred anchor veto a majority of mutually consistent sharp frames.
+    comparison = frames[0]
+    if len(eligible) >= 3 and 0 in eligible:
+        stack = np.stack([np.where(f.valid[:, None], f.warped * 2**(center-f.ev), np.nan)
+                          for f in (frames[i] for i in eligible)])
+        # Frame zero has a zero field, hence every sampled site has support.
+        comparison = SimpleNamespace(valid=frames[0].valid, ev=center, warped=np.nanmedian(stack, axis=0))
+    candidates = []
+    for i in eligible:
+        _, residual, inliers = _agreement(frames[i], comparison)
+        if residual > .06 or inliers < .65:
+            reasons[i].append('anchorMismatch' if comparison is frames[0] else 'consensusMismatch')
+        else:
+            candidates.append(i)
+    # A tie, including a featureless burst, favors the earlier input.
+    ref = max(candidates, key=lambda i: scores[i], default=0)
+    best = frames[ref]
+    quality, accepted = [], np.zeros(len(frames), dtype='u1')
+    for i, (f, issues) in enumerate(zip(frames, reasons)):
+        overlap, residual, inliers = _agreement(f, best)
+        if overlap < .55 or residual > .06 or inliers < .65:
+            issues.append('referenceMismatch')
+        if best.sharpness >= .0005 and f.sharpness < .20 * best.sharpness:
+            issues.append('blur')
+        weight = int(not issues)
+        # Both native readers require byte zero set. Night requires every byte set.
+        accepted[i] = int(night or i == 0 or weight)
+        decision = 'diagnostic' if night else 'geometryAnchor' if i == 0 else 'accepted' if weight else 'skipped'
+        quality.append(dict(overlap=round(f.overlap, 6), commonOverlap=round(overlap, 6),
+                            medianResidual=round(residual, 6), inlierFraction=round(inliers, 6),
+                            motionMedianPx=round(f.median, 4), motionP95Px=round(f.p95, 4),
+                            motionMaxPx=round(f.maximum, 4), sharpness=round(f.sharpness, 8),
+                            exposureEv=round(f.ev-center, 5), score=round(scores[i], 8),
+                            qualityWeight=weight, decision=decision, reasons=issues or ['pass']))
+    return accepted, dict(qualityMode='nightDiagnostic' if night else 'nanoBinary',
+                          geometryReferenceIndex=0, referenceIndex=ref, frameQuality=quality)
+
+
+def _motion_noise(iso, noise):
+    """Burst-level tolerance for guide residuals. Native uses final per-phase fits."""
+    estimates = []
+    for phase in (noise or {}).get('phases', []):
+        a, b = phase.get('shot', 0), phase.get('readVariance', 0)
+        if a > 0 and b > 0 and math.isfinite(a+b):
+            estimates.append(.18*a + b)
+    if len(estimates) >= 2:
+        return 'NEIF', math.sqrt(float(np.median(estimates)))
+    if type(iso) is not int or iso <= 0:
+        return 'unavailable', None
+    full = 43900 * 50 / iso
+    read = 20 * .25**max(0., min(1., math.log2(iso/50)/5))
+    return 'ISO', math.sqrt(.18/full + (read/full)**2)
+
+
+def motion_weights(job, details, spec, noise):
+    """Add proposals in selected-frame order. Leave the Classic flags and ranking intact."""
+    rows = details['frameQuality']
+    w, h = spec['width'], spec['height']
+    side = min(w, h)
+    best = rows[details['referenceIndex']]['sharpness']
+    source, sigma = _motion_noise(spec.get('iso'), noise)
+    threshold = min(.04, max(.01, sigma or 0.))
+
+    def ramp(value, low, high):
+        return min(1., max(0., (value-low)/(high-low)))
+
+    weights = []
+    for i, row in enumerate(rows):
+        if not i or not row['qualityWeight']:
+            prior = float(i == 0)
+        else:
+            geometry = max(ramp(1-row['overlap'], .04, .30),
+                           ramp(1-row['commonOverlap'], .08, .45),
+                           ramp(row['motionMedianPx']/side, .02, .12),
+                           ramp(row['motionP95Px']/side, .04, .18),
+                           ramp(row['motionMaxPx']/side, .08, .50))
+            mismatch = max(ramp(row['medianResidual'], threshold, .06),
+                           ramp(1-row['inlierFraction'], .02, .35))
+            blur = 1-ramp(row['sharpness']/best, .20, .80) if best >= .0005 else 0.
+            ev = max(abs(row['exposureEv']), abs(row['exposureEv']-rows[0]['exposureEv']))
+            prior = ((1-.20*geometry) * (1-.30*mismatch) * (1-.65*blur)
+                     * (1-.50*ramp(ev, .10, .65)))
+        weights.append(round(max(.25, prior), 6) if prior else 0.)
+        row['motionPrior'] = weights[-1]
+    aux = [v for v in weights[1:] if v]
+    night = details['qualityMode'] == 'nightDiagnostic'
+    summary = dict(version=1, mode='nightDiagnostic' if night else 'nanoDiagnostic',
+                   noise=source, sigma18=round(sigma, 7) if sigma is not None else None,
+                   eligibleAux=len(aux), minPrior=min(aux, default=None),
+                   meanPrior=round(sum(aux)/len(aux), 6) if aux else None)
+    details['motionWeighting'] = summary
+    if night or not (job/'n7-motion-v1.on').is_file():
+        return
+    if sigma is None or not rows[0]['qualityWeight'] or not aux:
+        summary['mode'] = ('noNoise' if sigma is None else
+                           'uncertainAnchor' if not rows[0]['qualityWeight'] else 'noAux')
+        return
+    # Private single-use job. Commit independently of the legacy alignment file.
+    tmp = job/'n7-motion.tmp'
+    tmp.write_bytes(struct.pack('<4sIII', b'N7W1', w, h, len(weights)) + np.asarray(weights, dtype='<f4').tobytes())
+    tmp.replace(job/'n7-motion.bin')
+    summary['mode'] = 'nanoPublished'
+
+
 def dis_grids(burst):
     w,h=burst.spec['width'],burst.spec['height']
     nt=min(6,os.cpu_count() or 4)
@@ -214,6 +387,8 @@ def dis_grids(burst):
     curve=np.rint(1024+np.minimum(u**(1/2.1),16*u)*15359).clip(0,16383).astype('<u2')
     last=None
     ms=[]
+    frames=[]
+    quality_ms=0.
     for i in range(burst.count):
         meta=burst.metadata(i)
         t=monotonic()
@@ -234,13 +409,18 @@ def dis_grids(burst):
         raw=np.memmap(burst.job/f'{i}.u16',mode='r',dtype='<u2',shape=(h,w))
         status=frame(cache.ctypes.data,length,w,h,nt,raw.ctypes.data,phase.ctypes.data,
                      curve.ctypes.data,positions[i].ctypes.data if i else None)
+        scored=monotonic()
+        frames.append(frame_quality(raw, phase, positions[i], status, i))
         del raw
-        if status!=0 or not np.isfinite(positions[i]).all():
-            raise ValueError('invalid DIS field at frame '+str(i))
-        ms.append(round((monotonic()-t)*1000,2))
-    return np.ones(burst.count,dtype='u1'),positions,dict(
+        quality_ms+=1000*(monotonic()-scored)
+        ms.append(round((scored-t)*1000,2))
+    scored=monotonic()
+    accepted, quality = registration_quality(frames, min(w, h), (burst.job / 'night.flag').exists())
+    quality_ms+=1000*(monotonic()-scored)
+    return accepted,positions,dict(
         backend='DIS ARM NEON',threads=nt,scratchBytes=length,
-        levels=[4,3,2],refMs=ms[0],auxMs=ms[1:],computeMs=round(sum(ms),2))
+        levels=[4,3,2],refMs=ms[0],auxMs=ms[1:],computeMs=round(sum(ms),2),
+        qualityMs=round(quality_ms,2), **quality)
 
 
 
@@ -248,6 +428,7 @@ def main(job):
     try:
         (job / "n7-classic.bin").unlink(missing_ok=True)
         (job / "n7-dis.tmp").unlink(missing_ok=True)
+        (job / "n7-motion.bin").unlink(missing_ok=True)
         burst = Burst(job)
         start = monotonic()
         spec = burst.spec
@@ -256,7 +437,7 @@ def main(job):
             burst.finish()
             write_alignment(job, np.ones(1, dtype=np.uint8),
                             np.zeros((1, (h + 15) // 16, (w + 15) // 16, 2), dtype="<f4"))
-            print('N7_REFERENCE {"accepted":[1],"referenceOnly":true}', flush=True)
+            print('N7_REFERENCE {"accepted":[1],"referenceOnly":true,"referenceIndex":0,"geometryReferenceIndex":0}', flush=True)
             return
         if burst.count < 2:
             raise ValueError("empty RAW burst")
@@ -269,16 +450,22 @@ def main(job):
         details.update(accepted=accepted.tolist(), registrationMs=round(1000*(end-start),2),
                        finishMs=round(1000*(t2-t),2), writeMs=round(1000*(end-t2),2),
                        planesStartedBeforeFinal=burst.before_final, frameWaitMs=round(1000*burst.wait,2))
-        print("N7_DIS_NEON", json.dumps(details), flush=True)
     except Exception as exc:
         print("N7_DIS_ERROR", type(exc).__name__, str(exc), flush=True)
         raise
+    noise = None
     if spec.get("measureNoise"):
         try:
             noise = measure_noise(job, w, h, accepted, positions)
             (job / "n7-neif.json").write_text(json.dumps(noise, allow_nan=False), encoding="utf-8")
         except (OSError, ValueError, ImportError, MemoryError, np.linalg.LinAlgError) as error:
+            noise = None
             print("N7_NEIF unavailable:", error, flush=True)
+    try:
+        motion_weights(job, details, spec, noise)
+    except (OSError, ValueError, ArithmeticError, MemoryError, struct.error) as error:
+        details['motionWeighting'] = dict(version=1, mode='unavailable', reason=type(error).__name__)
+    print("N7_DIS_NEON", json.dumps(details, allow_nan=False, separators=(',', ':')), flush=True)
 
 
 if __name__ == "__main__":

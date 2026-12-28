@@ -1730,6 +1730,12 @@
 
     .line 28
     :cond_2
+    invoke-static {v1, v2}, Lcom/prismraw/camera/DevelopQueue;->restoreProfile(Landroid/app/Activity;Landroid/os/Bundle;)Ljava/lang/String;
+
+    move-result-object v0
+
+    iput-object v0, v1, Lcom/prismraw/camera/ColorActivity;->profile:Ljava/lang/String;
+
     if-nez v2, :cond_5
 
     :try_start_0
@@ -2692,6 +2698,14 @@
 
     .line 76
     :cond_0
+    const-string v1, "recovered"
+
+    invoke-virtual {p1, v1}, Lorg/json/JSONObject;->optBoolean(Ljava/lang/String;)Z
+
+    move-result v1
+
+    if-nez v1, :cond_1
+
     invoke-static {p0, p1}, Lcom/prismraw/camera/JtlExposure;->receive(Lcom/prismraw/camera/ColorActivity;Lorg/json/JSONObject;)Z
 
     move-result v1
@@ -2714,6 +2728,8 @@
     const/4 v4, 0x1
 
     if-eqz v1, :cond_2
+
+    invoke-static {p0, p1, p2}, Lcom/prismraw/camera/JtlRaster;->source(Lcom/prismraw/camera/ColorActivity;Lorg/json/JSONObject;Landroid/graphics/Bitmap;)V
 
     iput-boolean v4, p0, Lcom/prismraw/camera/ColorActivity;->opened:Z
 
@@ -3266,6 +3282,20 @@
     if-eqz p3, :cond_17
 
     :cond_13
+    # An older export can report its URI without resetting this editor's controls.
+    const-string p3, "recovered"
+
+    invoke-virtual {p1, p3}, Lorg/json/JSONObject;->optBoolean(Ljava/lang/String;)Z
+
+    move-result p3
+
+    if-eqz p3, :owned_result
+
+    const/4 p3, 0x0
+
+    goto :cond_14
+
+    :owned_result
     iget-boolean p3, p0, Lcom/prismraw/camera/ColorActivity;->exporting:Z
 
     iput-boolean v3, p0, Lcom/prismraw/camera/ColorActivity;->exporting:Z

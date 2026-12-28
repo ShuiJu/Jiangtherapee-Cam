@@ -124,6 +124,9 @@
     .line 1020
     :cond_2
     iget-object v3, v7, Lcom/prismraw/camera/CameraEngine$5;->this$0:Lcom/prismraw/camera/CameraEngine;
+    invoke-static {v3, v0, v2}, Lcom/prismraw/camera/CameraPower;->observe(Lcom/prismraw/camera/CameraEngine;Landroid/hardware/camera2/CaptureRequest;Landroid/hardware/camera2/CaptureResult;)V
+
+    iget-object v3, v7, Lcom/prismraw/camera/CameraEngine$5;->this$0:Lcom/prismraw/camera/CameraEngine;
 
     invoke-static {v3}, Lcom/prismraw/camera/CameraEngine;->access$4100(Lcom/prismraw/camera/CameraEngine;)Lcom/prismraw/camera/RawViewfinder;
 

@@ -23,6 +23,8 @@
 
 .field busy:Z
 
+.field commands:Lcom/prismraw/camera/JtlSession;
+
 .field volatile closed:Z
 
 .field inFlight:Ljava/lang/String;
@@ -214,7 +216,7 @@
 
     invoke-direct {v5}, Ljava/lang/StringBuilder;-><init>()V
 
-    const-string v6, "jtl-1.3.2-v113\n"
+    const-string v6, "jtl-1.3.2-v113-exif1\n"
 
     invoke-virtual {v5, v6}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
 
@@ -1162,6 +1164,7 @@
     iget-boolean v2, p0, Lcom/prismraw/camera/JtlWorker;->closed:Z
     :try_end_0
     .catch Ljava/lang/Exception; {:try_start_0 .. :try_end_0} :catch_3
+    .catch Ljava/lang/OutOfMemoryError; {:try_start_0 .. :try_end_0} :catch_3
     .catchall {:try_start_0 .. :try_end_0} :catchall_9
 
     if-eqz v2, :cond_3
@@ -1254,6 +1257,7 @@
     move-result-object v2
     :try_end_5
     .catch Ljava/lang/Exception; {:try_start_5 .. :try_end_5} :catch_3
+    .catch Ljava/lang/OutOfMemoryError; {:try_start_5 .. :try_end_5} :catch_3
     .catchall {:try_start_5 .. :try_end_5} :catchall_9
 
     .line 115
@@ -1371,6 +1375,7 @@
     move-result-object v4
     :try_end_8
     .catch Ljava/lang/Exception; {:try_start_8 .. :try_end_8} :catch_3
+    .catch Ljava/lang/OutOfMemoryError; {:try_start_8 .. :try_end_8} :catch_3
     .catchall {:try_start_8 .. :try_end_8} :catchall_9
 
     .line 120
@@ -1440,6 +1445,7 @@
     invoke-virtual {v4}, Ljava/io/InputStream;->close()V
     :try_end_c
     .catch Ljava/lang/Exception; {:try_start_c .. :try_end_c} :catch_3
+    .catch Ljava/lang/OutOfMemoryError; {:try_start_c .. :try_end_c} :catch_3
     .catchall {:try_start_c .. :try_end_c} :catchall_9
 
     .line 151
@@ -1530,7 +1536,9 @@
 
     .line 135
     :cond_b
-    invoke-static {v9}, Lcom/prismraw/camera/JtlRaster;->prepare(Ljava/io/File;)Ljava/io/File;
+    iget-object v4, p0, Lcom/prismraw/camera/JtlWorker;->app:Landroid/content/Context;
+
+    invoke-static {v9, v4}, Lcom/prismraw/camera/JtlRaster;->prepare(Ljava/io/File;Landroid/content/Context;)Ljava/io/File;
 
     move-result-object v9
 
@@ -1811,9 +1819,12 @@
 
     invoke-virtual {v5, v1}, Ljava/lang/ProcessBuilder;->redirectError(Ljava/io/File;)Ljava/lang/ProcessBuilder;
 
-    invoke-static {p0, v5}, Lcom/prismraw/camera/JtlSession;->run(Lcom/prismraw/camera/JtlWorker;Ljava/lang/ProcessBuilder;)V
+    iget-object v1, p0, Lcom/prismraw/camera/JtlWorker;->source:Landroid/net/Uri;
+
+    invoke-static {p0, v5, v1}, Lcom/prismraw/camera/JtlSession;->run(Lcom/prismraw/camera/JtlWorker;Ljava/lang/ProcessBuilder;Landroid/net/Uri;)V
     :try_end_13
     .catch Ljava/lang/Exception; {:try_start_13 .. :try_end_13} :catch_3
+    .catch Ljava/lang/OutOfMemoryError; {:try_start_13 .. :try_end_13} :catch_3
     .catchall {:try_start_13 .. :try_end_13} :catchall_9
 
     monitor-enter p0
@@ -1926,6 +1937,7 @@
     throw v1
     :try_end_1a
     .catch Ljava/lang/Exception; {:try_start_1a .. :try_end_1a} :catch_3
+    .catch Ljava/lang/OutOfMemoryError; {:try_start_1a .. :try_end_1a} :catch_3
     .catchall {:try_start_1a .. :try_end_1a} :catchall_9
 
     .line 151
@@ -1943,15 +1955,24 @@
 
     if-nez v2, :cond_10
 
+    iget-object v2, p0, Lcom/prismraw/camera/JtlWorker;->app:Landroid/content/Context;
+    iget-object v3, p0, Lcom/prismraw/camera/JtlWorker;->source:Landroid/net/Uri;
+    const/4 v4, 0x0
+    invoke-static {v2, v3, v4}, Lcom/prismraw/camera/DngFirst;->developed(Landroid/content/Context;Landroid/net/Uri;Z)V
+
+    instance-of v2, v1, Ljava/lang/OutOfMemoryError;
+    if-eqz v2, :worker_error_text
+    const-string v1, "显影内存不足，请关闭其他应用后重试"
+    goto :worker_error_ready
+    :worker_error_text
+    invoke-virtual {v1}, Ljava/lang/Throwable;->getMessage()Ljava/lang/String;
+    move-result-object v1
+    :worker_error_ready
     const-string v2, "event"
 
     const-string v3, "error"
 
     const-string v4, "text"
-
-    invoke-virtual {v1}, Ljava/lang/Exception;->getMessage()Ljava/lang/String;
-
-    move-result-object v1
 
     invoke-static {v1}, Ljava/lang/String;->valueOf(Ljava/lang/Object;)Ljava/lang/String;
 
@@ -2204,6 +2225,15 @@
     const/4 v0, 0x0
 
     :try_start_0
+    iget-object v1, p0, Lcom/prismraw/camera/JtlWorker;->commands:Lcom/prismraw/camera/JtlSession;
+
+    if-eqz v1, :legacy_cancel
+
+    invoke-virtual {v1, p0}, Lcom/prismraw/camera/JtlSession;->cancel(Lcom/prismraw/camera/JtlWorker;)V
+
+    goto :goto_0
+
+    :legacy_cancel
     iput-object v0, p0, Lcom/prismraw/camera/JtlWorker;->waiting:Lorg/json/JSONObject;
     :try_end_0
     .catchall {:try_start_0 .. :try_end_0} :catchall_0
@@ -2256,18 +2286,10 @@
 
     :try_start_0
     iput-boolean v0, p0, Lcom/prismraw/camera/JtlWorker;->closed:Z
-
-    iget-object v0, p0, Lcom/prismraw/camera/JtlWorker;->process:Ljava/lang/Process;
-
-    if-eqz v0, :cond_0
-
-    iget-object v0, p0, Lcom/prismraw/camera/JtlWorker;->process:Ljava/lang/Process;
-
-    invoke-virtual {v0}, Ljava/lang/Process;->destroyForcibly()Ljava/lang/Process;
+    # WorkerChannel polls closed. JtlSession stops the child off the UI thread.
     :try_end_0
     .catchall {:try_start_0 .. :try_end_0} :catchall_0
 
-    :cond_0
     monitor-exit p0
 
     return-void
@@ -2841,7 +2863,9 @@
 
     iget-object v7, v1, Lcom/prismraw/camera/JtlWorker;->source:Landroid/net/Uri;
 
-    invoke-static {v6, v7, v5}, Lcom/prismraw/camera/DevelopQueue;->completed(Landroid/content/Context;Landroid/net/Uri;Landroid/net/Uri;)V
+    move-object/from16 v10, p1
+
+    invoke-static {v6, v7, v5, v10}, Lcom/prismraw/camera/DevelopQueue;->completed(Landroid/content/Context;Landroid/net/Uri;Landroid/net/Uri;Lorg/json/JSONObject;)V
 
     goto :goto_8
 
@@ -3015,6 +3039,15 @@
 
     .line 103
     :try_start_0
+    iget-object v0, p0, Lcom/prismraw/camera/JtlWorker;->commands:Lcom/prismraw/camera/JtlSession;
+
+    if-eqz v0, :legacy_request
+
+    invoke-virtual {v0, p0, p1}, Lcom/prismraw/camera/JtlSession;->request(Lcom/prismraw/camera/JtlWorker;Lorg/json/JSONObject;)V
+
+    goto :goto_0
+
+    :legacy_request
     iput-object p1, p0, Lcom/prismraw/camera/JtlWorker;->waiting:Lorg/json/JSONObject;
     :try_end_0
     .catchall {:try_start_0 .. :try_end_0} :catchall_0

@@ -12,6 +12,20 @@
 #include <vector>
 
 namespace n7 {
+struct DngClipping {
+    uint64_t negative = 0, highlight = 0;
+    double negativeLoss = 0, highlightLoss = 0;
+
+    // Append to the shared Nano/Night metrics ABI. Slots 0..32 stay fixed.
+    static constexpr size_t Metrics = 37;
+    void append(double (&values)[Metrics]) const {
+        values[33] = double(negative);
+        values[34] = double(highlight);
+        values[35] = negativeLoss;
+        values[36] = highlightLoss;
+    }
+};
+
 class DngRaster {
 public:
     static constexpr unsigned Offset = 16384;
@@ -40,7 +54,15 @@ public:
                 for (unsigned c = 0; c < 3; ++c) {
                     const float sample = rgb[c * plane + site];
                     if (!std::isfinite(sample)) throw std::runtime_error("Non-finite N7 DNG sample");
-                    clipped += sample < 0.f || sample > 1.f;
+                    if (sample < 0.f) {
+                        ++clipped;
+                        ++split.negative;
+                        split.negativeLoss -= double(sample);
+                    } else if (sample > 1.f) {
+                        ++clipped;
+                        ++split.highlight;
+                        split.highlightLoss += double(sample) - 1.;
+                    }
                     const float code = Black + Scale * std::clamp(sample, 0.f, 1.f);
                     row[3 * dx + c] = static_cast<uint16_t>(code + .5f);
                 }
@@ -60,6 +82,7 @@ public:
     }
 
     uint64_t clipped = 0;
+    DngClipping split;
 
 private:
     unsigned width;

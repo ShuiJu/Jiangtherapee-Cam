@@ -1,5 +1,6 @@
 package com.prismraw.camera;
 
+import android.app.ActivityManager;
 import android.content.Context;
 import android.content.res.AssetFileDescriptor;
 import android.os.Build;
@@ -11,6 +12,7 @@ import org.tensorflow.lite.Interpreter;
 
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.MappedByteBuffer;
 import java.nio.channels.FileChannel;
@@ -134,10 +136,10 @@ final class N7Htp {
         }
     }
 
-    static Job openJob(Context context, Consumer<Fallback> onFallback) throws Exception {
+    static Job openJob(Context context, Consumer<Fallback> onFallback, N7CaptureDiagnostics diagnostics) throws Exception {
         Job job = onInference(() -> {
             N7Htp engine = get(context);
-            Job result = new Job(engine, onFallback);
+            Job result = new Job(engine, onFallback, diagnostics);
             engine.jobs++;
             return result;
         });
@@ -186,17 +188,40 @@ final class N7Htp {
         Fallback(String reason) { this.reason = reason; }
     }
 
-    // The native runner calls these two methods on the job that owns the fallback listener.
+    // The native runner calls back on the job that owns the fallback listener.
     static final class Job {
         private final N7Htp engine;
         private final Consumer<Fallback> onFallback;
+        private final N7CaptureDiagnostics diagnostics;
 
-        Job(N7Htp engine, Consumer<Fallback> onFallback) {
+        Job(N7Htp engine, Consumer<Fallback> onFallback, N7CaptureDiagnostics diagnostics) {
             this.engine = engine;
             this.onFallback = onFallback;
+            this.diagnostics = diagnostics;
         }
 
         double[] fuse(Callable<double[]> task) throws Exception { return onInference(task); }
+
+        // JNI after finishPreparation, before any RAW upload. Grant exactly the selected
+        // input bytes so a native retry can only reduce the footprint.
+        long admitRaw(String directory, int width, int height, int captured, int used, int maxShiftPx,
+                      long maxAllocation, long rawAllocation, long rawAggregate) throws IOException {
+            ActivityManager manager = engine.context.getSystemService(ActivityManager.class);
+            if (manager == null) throw new IOException("N7 INVALID_RESOURCES");
+            ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
+            manager.getMemoryInfo(info);
+            long memory = info.lowMemory ? 0 : Math.max(0, info.availMem - info.threshold);
+            CaptureBudget.Resources resources = new CaptureBudget.Resources(memory,
+                    new File(directory).getUsableSpace(), 0, maxAllocation, rawAllocation, rawAggregate,
+                    false, CaptureBudget.Backend.WINDOWED_V1);
+            CaptureBudget.Decision decision = CaptureBudget.afterDis(
+                    new CaptureBudget.Job(CaptureBudget.Mode.NANO, captured, used, maxShiftPx),
+                    new CaptureBudget.Size(width, height), resources, diagnostics.policy);
+            if (!decision.accepted()) throw new IOException("N7 " + decision.reason
+                    + " required=" + decision.required + " available=" + decision.available);
+            diagnostics.rawGrant = decision.estimate;
+            return decision.estimate.rawBytes;
+        }
 
         void prior(ByteBuffer stats, ByteBuffer aux, ByteBuffer result) throws Exception {
             engine.run(true, new Object[]{stats, aux}, Collections.singletonMap(0, result), onFallback);

@@ -594,6 +594,9 @@ extern "C" JNIEXPORT jfloat JNICALL Java_com_prismraw_camera_NativeRaw_renderCap
   // Keep AMaZE's tile origin and use one overlapping strip at a time.
   constexpr int tileStep=160-32, bandRows=4*tileStep;
   const int paddedWidth=std::max(64,(w+1)&~1), paddedHeight=std::max(64,(h+1)&~1);
+  const int lanes=omp_get_max_threads();
+  vector<vector<std::array<float,3>>> rowsByLane(lanes);
+  if(shade)for(auto& row:rowsByLane)row.resize(w);
   for(int top=0;top<h;top+=bandRows){
    const int first=std::max(0,top-tileStep), stop=std::min(top+bandRows,h);
    const int last=std::min(top+bandRows+tileStep,paddedHeight), rows=last-first;
@@ -604,9 +607,9 @@ extern "C" JNIEXPORT jfloat JNICALL Java_com_prismraw_camera_NativeRaw_renderCap
     mosaic[size_t(y)*paddedWidth+x]=raw.sample(neural::reflect(first+y,h),neural::reflect(x,w),&censor);
    }
    const auto rgb=amazePlanes(mosaic.data(),paddedWidth,rows,cfa,[](int,int){return false;});
-   #pragma omp parallel
+   #pragma omp parallel num_threads(lanes)
    {
-   vector<std::array<float,3>> shading;
+   auto& shading=rowsByLane[omp_get_thread_num()];
    #pragma omp for schedule(static)
    for(int y=top;y<stop;y++){
     if(shade)calibration.gains(y,0,w,shading);

@@ -3282,6 +3282,8 @@
     move-result-object v0
 
     invoke-interface {v15, v0}, Ljava/util/Set;->addAll(Ljava/util/Collection;)Z
+    invoke-static {v15}, Lcom/prismraw/camera/PowerInventory;->extend(Ljava/util/Set;)V
+
 
     .line 579
     new-instance v10, Ljava/util/LinkedHashMap;

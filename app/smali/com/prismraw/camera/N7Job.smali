@@ -45,6 +45,8 @@
 
 .field private packer:Ljava/lang/Process;
 
+.field private streamToken:Ljava/lang/String;
+
 .field private registrationName:Ljava/lang/String;
 
 .field private shotProfile:[F
@@ -155,6 +157,7 @@
 
     .line 107
     iput-object p3, p0, Lcom/prismraw/camera/N7Job;->diagnostics:Lcom/prismraw/camera/N7CaptureDiagnostics;
+    invoke-virtual {p3, p2}, Lcom/prismraw/camera/N7CaptureDiagnostics;->folder(Ljava/io/File;)V
 
     .line 108
     new-instance p1, Ljava/io/File;
@@ -1518,7 +1521,9 @@
     .end annotation
 
     .line 356
-    invoke-virtual {p2}, Ljava/lang/Process;->waitFor()I
+    iget-object v0, p0, Lcom/prismraw/camera/N7Job;->diagnostics:Lcom/prismraw/camera/N7CaptureDiagnostics;
+    iget-object v1, p0, Lcom/prismraw/camera/N7Job;->packer:Ljava/lang/Process;
+    invoke-static {v0, p1, p2, v1}, Lcom/prismraw/camera/DngRecovery;->waitFor(Lcom/prismraw/camera/N7CaptureDiagnostics;Ljava/io/File;Ljava/lang/Process;Ljava/lang/Process;)I
 
     move-result p2
 
@@ -2690,9 +2695,7 @@
     invoke-static {v9, v1}, Landroid/util/Log;->i(Ljava/lang/String;Ljava/lang/String;)I
 
     .line 183
-    sget-object v1, Landroid/graphics/Bitmap$Config;->ARGB_8888:Landroid/graphics/Bitmap$Config;
-
-    invoke-static {v15, v10, v1}, Landroid/graphics/Bitmap;->createBitmap(IILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;
+    invoke-static {v15, v10, v13}, Lcom/prismraw/camera/DngFirst;->nanoBitmap(IILcom/prismraw/camera/N7CaptureDiagnostics;)Landroid/graphics/Bitmap;
 
     move-result-object v1
     :try_end_11
@@ -2722,7 +2725,7 @@
     :try_start_13
     invoke-direct/range {v23 .. v23}, Lcom/prismraw/camera/N7Job;->preparingBackend()V
 
-    invoke-static {v15, v1}, Lcom/prismraw/camera/N7Htp;->openJob(Landroid/content/Context;Ljava/util/function/Consumer;)Lcom/prismraw/camera/N7Htp$Job;
+    invoke-static {v15, v1, v13}, Lcom/prismraw/camera/N7Htp;->openJob(Landroid/content/Context;Ljava/util/function/Consumer;Lcom/prismraw/camera/N7CaptureDiagnostics;)Lcom/prismraw/camera/N7Htp$Job;
 
     move-result-object v1
     :try_end_13
@@ -3404,20 +3407,28 @@
     move-result-wide v7
 
     .line 214
-    const-string v5, "\u7f16\u7801 JPEG \u53ca\u5c01\u88c5\u7ebf\u6027 RGB DNG"
-
-    invoke-virtual {v6, v5}, Lcom/prismraw/camera/N7CaptureDiagnostics;->stage(Ljava/lang/String;)V
+    move-object/from16 v9, p4
+    move/from16 v11, v53
+    move/from16 v12, v51
+    invoke-static {v6, v10, v9, v11, v12}, Lcom/prismraw/camera/DngFirst;->nano(Lcom/prismraw/camera/N7CaptureDiagnostics;Ljava/io/File;Landroid/graphics/Bitmap;II)Z
+    move-result v11
     :try_end_21
     .catch Ljava/lang/OutOfMemoryError; {:try_start_21 .. :try_end_21} :catch_18
     .catchall {:try_start_21 .. :try_end_21} :catchall_24
 
     .line 215
-    move-object/from16 v9, p4
-
     move/from16 v5, v49
 
     :try_start_22
+    if-eqz v11, :paired_preview
+    invoke-static {v6, v10, v9, v5}, Lcom/prismraw/camera/DngFirst;->thumbnail(Lcom/prismraw/camera/N7CaptureDiagnostics;Ljava/io/File;Landroid/graphics/Bitmap;I)V
+    goto :preview_done
+
+    :paired_preview
+    const-string v11, "\u7f16\u7801 JPEG \u53ca\u5c01\u88c5\u7ebf\u6027 RGB DNG"
+    invoke-virtual {v6, v11}, Lcom/prismraw/camera/N7CaptureDiagnostics;->stage(Ljava/lang/String;)V
     invoke-static {v10, v9, v5}, Lcom/prismraw/camera/N7Job;->writeDngPreview(Ljava/io/File;Landroid/graphics/Bitmap;I)V
+    :preview_done
 
     .line 216
     invoke-static {}, Landroid/os/SystemClock;->elapsedRealtime()J
@@ -3509,9 +3520,24 @@
     .line 226
     move-object/from16 v23, v3
 
-    const/16 v3, 0x5f
-
     :try_start_25
+    invoke-static {v10}, Lcom/prismraw/camera/DngFirst;->deferred(Ljava/io/File;)Z
+    move-result v3
+    if-eqz v3, :encode_full_jpeg
+
+    if-eqz v9, :preview_recycled
+    invoke-virtual {v9}, Landroid/graphics/Bitmap;->recycle()V
+    :preview_recycled
+    move-object/from16 p2, v2
+    move/from16 v51, v1
+    move-object/from16 v2, v28
+    move-object/from16 v9, p0
+    move/from16 v53, v4
+    move-object/from16 v4, v23
+    goto/16 :jpeg_stage_done
+
+    :encode_full_jpeg
+    const/16 v3, 0x5f
     invoke-static {v9, v7, v3}, Lcom/prismraw/camera/N7Job;->encodeJpeg(Landroid/graphics/Bitmap;Ljava/io/File;I)V
 
     .line 227
@@ -3591,6 +3617,7 @@
     :try_start_2b
     invoke-virtual {v1}, Ljava/io/FileInputStream;->close()V
 
+    :jpeg_stage_done
     .line 234
     invoke-static {}, Landroid/os/SystemClock;->elapsedRealtime()J
 
@@ -3691,7 +3718,7 @@
 
     invoke-direct {v7, v10, v5}, Ljava/io/File;-><init>(Ljava/io/File;Ljava/lang/String;)V
 
-    invoke-static {v1, v10, v3, v7}, Lcom/prismraw/camera/JsrSfProcessor;->engine(Landroid/content/Context;Ljava/io/File;Ljava/lang/String;Ljava/io/File;)Ljava/lang/ProcessBuilder;
+    invoke-static {v1, v10, v3, v7}, Lcom/prismraw/camera/DngFirst;->engine(Landroid/content/Context;Ljava/io/File;Ljava/lang/String;Ljava/io/File;)Ljava/lang/ProcessBuilder;
 
     move-result-object v1
 
@@ -3767,7 +3794,7 @@
 
     move-result-object v4
 
-    const-string v10, ".jpg / .dng"
+    const-string v10, ".dng"
 
     invoke-virtual {v4, v10}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
 
@@ -3777,7 +3804,7 @@
 
     move-result-object v4
 
-    invoke-virtual {v6, v4}, Lcom/prismraw/camera/N7CaptureDiagnostics;->stage(Ljava/lang/String;)V
+    invoke-virtual {v6, v4}, Lcom/prismraw/camera/N7CaptureDiagnostics;->publishing(Ljava/lang/String;)V
 
     .line 251
     filled-new-array {v8, v1}, [Ljava/io/File;
@@ -3840,7 +3867,7 @@
     move-result-object v8
 
     .line 251
-    invoke-static {v9, v4, v6, v8}, Lcom/prismraw/camera/RawStore;->publishFiles(Landroid/content/Context;[Ljava/io/File;[Ljava/lang/String;Lorg/json/JSONObject;)Lcom/prismraw/camera/RawStore$Saved;
+    invoke-static {v9, v4, v6, v8}, Lcom/prismraw/camera/DngFirst;->publish(Landroid/content/Context;[Ljava/io/File;[Ljava/lang/String;Lorg/json/JSONObject;)Lcom/prismraw/camera/RawStore$Saved;
 
     move-result-object v4
 
@@ -4148,6 +4175,11 @@
     .line 267
     :cond_d
     :try_start_34
+    move-object/from16 v2, p2
+
+    move-object/from16 v6, p3
+    invoke-virtual {v6, v1, v2}, Lcom/prismraw/camera/N7CaptureDiagnostics;->appendRaster(Lorg/json/JSONObject;[D)V
+
     invoke-virtual {v1}, Lorg/json/JSONObject;->toString()Ljava/lang/String;
 
     move-result-object v2
@@ -4309,13 +4341,13 @@
 
     .line 284
     :goto_16
-    invoke-static {v10}, Lcom/prismraw/camera/JsrSfProcessor;->deleteJob(Ljava/io/File;)V
+    invoke-static {v10}, Lcom/prismraw/camera/DngRecovery;->retire(Ljava/io/File;)V
 
     throw v1
 
     :cond_10
     :goto_17
-    invoke-static {v10}, Lcom/prismraw/camera/JsrSfProcessor;->deleteJob(Ljava/io/File;)V
+    invoke-static {v10}, Lcom/prismraw/camera/DngRecovery;->retire(Ljava/io/File;)V
 
     .line 272
     return-object v4
@@ -5424,13 +5456,13 @@
 
     .line 284
     :goto_4c
-    invoke-static {v10}, Lcom/prismraw/camera/JsrSfProcessor;->deleteJob(Ljava/io/File;)V
+    invoke-static {v10}, Lcom/prismraw/camera/DngRecovery;->retire(Ljava/io/File;)V
 
     throw v1
 
     :cond_17
     :goto_4d
-    invoke-static {v10}, Lcom/prismraw/camera/JsrSfProcessor;->deleteJob(Ljava/io/File;)V
+    invoke-static {v10}, Lcom/prismraw/camera/DngRecovery;->retire(Ljava/io/File;)V
 
     .line 285
     throw v1
@@ -5995,6 +6027,12 @@
     move-result-object p3
 
     .line 348
+    iget-object p4, p0, Lcom/prismraw/camera/N7Job;->streamToken:Ljava/lang/String;
+
+    const-string p5, "streamToken"
+
+    invoke-virtual {p3, p5, p4}, Lorg/json/JSONObject;->put(Ljava/lang/String;Ljava/lang/Object;)Lorg/json/JSONObject;
+
     new-instance p4, Ljava/io/File;
 
     const-string p5, "n7-dng.tmp"
@@ -6056,7 +6094,7 @@
 
     const-string p4, "n7_dng.py"
 
-    invoke-static {p1, p2, p4, p3}, Lcom/prismraw/camera/JsrSfProcessor;->engine(Landroid/content/Context;Ljava/io/File;Ljava/lang/String;Ljava/io/File;)Ljava/lang/ProcessBuilder;
+    invoke-static {p1, p2, p4, p3}, Lcom/prismraw/camera/DngFirst;->engine(Landroid/content/Context;Ljava/io/File;Ljava/lang/String;Ljava/io/File;)Ljava/lang/ProcessBuilder;
 
     move-result-object p1
 
@@ -6074,13 +6112,9 @@
     const-string v0, "n7-stream"
 
     :try_start_0
-    new-instance v1, Ljava/io/File;
+    invoke-static {p2}, Lcom/prismraw/camera/N7DngStream;->begin(Ljava/io/File;)Ljava/lang/String;
 
-    invoke-direct {v1, p2, v0}, Ljava/io/File;-><init>(Ljava/io/File;Ljava/lang/String;)V
-
-    invoke-virtual {v1}, Ljava/io/File;->createNewFile()Z
-
-    move-result v1
+    move-result-object v1
 
     if-nez v1, :cond_0
 
@@ -6088,6 +6122,8 @@
 
     .line 100
     :cond_0
+    iput-object v1, p0, Lcom/prismraw/camera/N7Job;->streamToken:Ljava/lang/String;
+
     const-string v1, "n7_dng.py"
 
     new-instance v2, Ljava/io/File;
@@ -6096,7 +6132,7 @@
 
     invoke-direct {v2, p2, v3}, Ljava/io/File;-><init>(Ljava/io/File;Ljava/lang/String;)V
 
-    invoke-static {p1, p2, v1, v2}, Lcom/prismraw/camera/JsrSfProcessor;->engine(Landroid/content/Context;Ljava/io/File;Ljava/lang/String;Ljava/io/File;)Ljava/lang/ProcessBuilder;
+    invoke-static {p1, p2, v1, v2}, Lcom/prismraw/camera/DngFirst;->engine(Landroid/content/Context;Ljava/io/File;Ljava/lang/String;Ljava/io/File;)Ljava/lang/ProcessBuilder;
 
     move-result-object p1
 

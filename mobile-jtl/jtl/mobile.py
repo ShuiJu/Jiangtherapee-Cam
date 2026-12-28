@@ -32,8 +32,11 @@ from fast_preview import first_look, read_cached, save_cached
 output_lock=Lock()
 def send(kind,**v):
     with output_lock:print(json.dumps(dict(event=kind,**v),ensure_ascii=True),flush=True)
-def image(name,a):
-    target=Path(name+'.png');temp=target.with_suffix('.tmp');Image.fromarray(a).save(temp,format='PNG',compress_level=1);temp.replace(target);return target.name
+def image(name,a,profile=None):
+    target=Path(name+'.png');temp=target.with_suffix('.tmp')
+    Image.fromarray(a).save(temp,format='PNG',compress_level=1,icc_profile=profile)
+    temp.replace(target)
+    return target.name
 
 def mask_sheet(photo,scan,anchor,cancel):
     frames=[]

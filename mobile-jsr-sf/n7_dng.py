@@ -2,14 +2,18 @@
 
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+import errno
 from fractions import Fraction
+from io import BytesIO
 import json
-from math import log2
+from math import isfinite, log2
+import os
 from pathlib import Path
-import shutil
+import re
 import struct
 import sys
 import tempfile
+import zlib
 from time import monotonic, sleep
 
 from PIL import Image, JpegImagePlugin
@@ -19,18 +23,28 @@ import classic_dng_profile as profile
 from lossless_jpeg import encode_rgb16
 
 
-def write_strips(source, output, w, h, rows=64, workers=4):
+STRIP_ROWS = 64
+RASTER_OFFSET = 16384
+
+
+def write_strips(source, output, w, h, rows=STRIP_ROWS, workers=4):
     offsets, lengths = [], []
+    def read(count):
+        data = source.read(count*w*6)
+        if len(data) != count*w*6:
+            raise OSError("Incomplete N7 RGB16 strip")
+        return data
+
     def write(strip):
         offsets.append(output.tell())
         size = output.write(strip)
-        if size != len(strip):
+        if not size or size != len(strip):
             raise OSError("Incomplete compressed N7 strip")
         lengths.append(size)
     if workers <= 1 or h <= rows:
         for y in range(0,h,rows):
             count = min(rows, h-y)
-            write(encode_rgb16(source.read(count*w*6),w,count))
+            write(encode_rgb16(read(count),w,count))
         return offsets, lengths
     pending = deque()
     with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -38,7 +52,7 @@ def write_strips(source, output, w, h, rows=64, workers=4):
             count = min(rows, h-y)
             if len(pending) >= workers + 1:
                 write(pending.popleft().result())
-            pending.append(pool.submit(encode_rgb16,source.read(count*w*6),w,count))
+            pending.append(pool.submit(encode_rgb16,read(count),w,count))
         while pending:
             write(pending.popleft().result())
     return offsets, lengths
@@ -155,22 +169,116 @@ def lens_metadata(job):
     return b"JCam\0N7Lens\x01" + bytes(cfa) + opcodes
 
 
-def finish(dest, reference, preview, spec, lens_data=b"", streamed=None):
+def _move_new(source, target):
+    """Atomically move the verified inode without replacing an earlier commit."""
+    if os.name == "nt":
+        os.rename(source, target)  # Windows rename fails if the destination exists.
+        return
+    import ctypes
+    # Android API 30+ and Linux. Fail closed if no atomic no-replace move exists.
+    move = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
+    if move is None:
+        raise OSError(errno.ENOSYS, "Atomic DNG move unavailable")
+    move.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    at_fdcwd, no_replace = -100, 1
+    if move(at_fdcwd, os.fsencode(source), at_fdcwd, os.fsencode(target), no_replace):
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code), str(target))
+
+
+def _move_primary(packed, target):
+    # Some Android app sandboxes permit rename but deny hard links. Keep the
+    # verified inode as primary. Only the disposable cache result is a copy.
+    size = packed.stat().st_size
+    if os.name == "posix":
+        space = os.statvfs(packed.parent)
+        if space.f_bavail * space.f_frsize < size + (32 << 20):
+            raise OSError(errno.ENOSPC, "Insufficient DNG copy space")
+    copy = packed.with_name("cache-copy.tmp")
+    with packed.open("rb") as src, copy.open("xb") as out:
+        while block := src.read(256 << 10):
+            out.write(block)
+        out.flush()
+        os.fsync(out.fileno())
+        if out.tell() != size:
+            raise OSError("Incomplete DNG cache copy")
+    _move_new(packed, target)
+    copy.replace(packed)
+    print("N7_DNG private atomic move, cache copy", flush=True)
+
+
+def commit_primary(job, packed, spec):
+    """Commit the verified inode outside the disposable capture cache."""
+    request = job/"dng-first"
+    if not request.exists():
+        return
+    key = _read(request, 12)[0].decode("ascii")
+    if not re.fullmatch("[a-f0-9]{12}", key):
+        raise ValueError("Invalid DNG job identity")
+    root = Path(os.environ["N7_DNG_ROOT"])
+    folder = root/key
+    target = folder/"primary.dng"
+    kind = "NIGHT" if spec.get("night") else "NANO"
+    offer = f"{key} {kind} {spec['width']} {spec['height']}"
+    if (not root.is_absolute() or root.is_symlink() or folder.is_symlink()
+            or _read(folder/"offer", 128)[0] != offer.encode("ascii")
+            or (folder/"claim").exists() or target.exists()):
+        raise ValueError("Stale DNG reservation")
+    with packed.open("r+b") as stream:
+        crc = zlib.crc32(stream.read(RASTER_OFFSET))
+        os.fsync(stream.fileno())
+    proof = f"{offer} {packed.stat().st_size} {crc}"
+    with (folder/"verified").open("wb") as receipt:
+        receipt.write(proof.encode("ascii"))
+        receipt.flush()
+        os.fsync(receipt.fileno())
+    try:
+        os.link(packed, target)
+    except PermissionError as error:
+        if error.errno not in (errno.EPERM, errno.EACCES):
+            raise
+        _move_primary(packed, target)
+    if os.name == "posix":
+        fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
+def thumbnail(preview, w, h, optional):
+    try:
+        # Validate and append the same bounded bytes. A failed Android compressor
+        # may leave an empty/truncated JPEG even if cleanup was interrupted.
+        data, _ = _read(preview, 8 << 20)
+        with Image.open(BytesIO(data)) as jpeg:
+            pw, ph = jpeg.size
+            if (jpeg.format != "JPEG" or jpeg.mode != "RGB" or not data.endswith(b"\xff\xd9")
+                    or max(pw, ph) > 1600 or abs(pw / ph - w / h) > 2 / min(pw, ph)):
+                raise ValueError("Invalid N7 embedded preview")
+            sampling = JpegImagePlugin.get_sampling(jpeg)
+            if not 0 <= sampling <= 2:
+                raise ValueError("Invalid N7 preview sampling")
+        return data, pw, ph, sampling
+    except (OSError, ValueError, SyntaxError, MemoryError, Image.DecompressionBombError):
+        if not optional:
+            raise
+        print("N7_DNG no embedded preview", flush=True)
+        return b"", 0, 0, 0
+
+
+def finish(dest, reference, preview, spec, lens_data=b"", streamed=None, *, guards=None):
     w, h = spec["width"], spec["height"]
     start, black, scale, white = (spec[key] for key in ("offset", "black", "scale", "white"))
     description = "JCam 11.3 Night 601750" if spec.get("night") else "JCam 11.3 Nano"
     eo_raw = start + w * h * 6
-    jpeg_size = preview.stat().st_size
-    if dest.stat().st_size != eo_raw:
+    if dest.stat().st_size != eo_raw or start != RASTER_OFFSET or min(w, h) <= 0 or (w | h) & 1:
         raise ValueError("Invalid N7 raster size")
-    with Image.open(preview) as jpeg:
-        pw, ph = jpeg.size
-        subsampling = JpegImagePlugin.get_sampling(jpeg)
-        if jpeg.format != "JPEG" or jpeg.mode != "RGB" or not 0 <= subsampling <= 2:
-            raise ValueError("Invalid N7 embedded preview")
+    jpeg, pw, ph, subsampling = thumbnail(preview, w, h, (dest.parent/"dng-first").is_file())
+    jpeg_size = len(jpeg)
     orientation = spec["orientation"]
-    if not 1 <= orientation <= 8 or abs(pw / ph - w / h) > 2 / min(pw, ph):
-        raise ValueError("N7 preview must be stored in sensor orientation")
+    if not 1 <= orientation <= 8:
+        raise ValueError("Invalid N7 orientation")
     identity, exif_fields, baseline = reference_metadata(reference, spec)
     if spec.get("darktableAuto"):
         baseline = 0.0
@@ -179,15 +287,28 @@ def finish(dest, reference, preview, spec, lens_data=b"", streamed=None):
         packed = Path(tmp) / dest.name
         if streamed:
             scratch, offsets, lengths = streamed
-            scratch.replace(packed)
-        with packed.open("r+b" if streamed else "wb") as output, dest.open("rb") as source, preview.open("rb") as jpeg:
+            try:
+                if guards and _stamp(scratch.stat()) != guards[scratch]:
+                    raise ValueError("N7 scratch replaced")
+                scratch.replace(packed)
+            except (OSError, ValueError) as error:
+                raise StreamError("N7 streamed file unavailable") from error
+            finally:
+                if guards:
+                    guards.pop(scratch, None)
+        with packed.open("r+b" if streamed else "wb") as output, dest.open("rb") as source:
             output.seek(start)
             source.seek(start)
-            rows = 64
+            rows = STRIP_ROWS
             if streamed:
-                output.seek(0,2)
-                if len(offsets)!=(h+rows-1)//rows or output.tell()!=start+sum(lengths):
-                    raise ValueError("N7 streamed strips incomplete")
+                end = start
+                for offset, size in zip(offsets, lengths):
+                    if offset != end or size <= 0:
+                        raise StreamError("Invalid N7 streamed strip range")
+                    end += size
+                if (len(offsets) != len(lengths) or len(offsets) != (h+rows-1)//rows
+                        or output.seek(0, 2) != end):
+                    raise StreamError("N7 streamed strips incomplete")
             else:
                 try:
                     offsets, lengths = write_strips(source, output, w, h, rows)
@@ -201,7 +322,7 @@ def finish(dest, reference, preview, spec, lens_data=b"", streamed=None):
             private_offset = preview_start + jpeg_size
             if private_offset + (private_offset % 2) + len(lens_data) >= 2**32:
                 raise ValueError("N7 compressed raster exceeds classic TIFF size")
-            shutil.copyfileobj(jpeg, output, 1 << 20)
+            output.write(jpeg)
             if lens_data:
                 output.write(bytes(private_offset % 2))
                 private_offset = output.tell()
@@ -212,14 +333,21 @@ def finish(dest, reference, preview, spec, lens_data=b"", streamed=None):
                          lens_data, private_offset, description)
         with tifffile.TiffFile(packed) as saved:
             main = saved.pages[0]
-            raw = main.pages[0]
-            if (main.tags[270].value != description or main.shape != (ph, pw, 3) or main.databytecounts != (jpeg_size,) or main.compression != 7
+            raw = main.pages[0] if jpeg_size else main
+            if (jpeg_size and (main.shape != (ph, pw, 3) or main.databytecounts != (jpeg_size,)
+                               or main.dataoffsets != (preview_start,) or main.compression != 7)):
+                raise ValueError("N7 DNG preview verification failed")
+            if (main.tags[270].value != description or raw.subfiletype != 0
+                    or main.tags[274].value != orientation or main.tags[305].value != "JCam N7 V5"
                     or raw.shape != (h, w, 3) or raw.bitspersample != 16 or raw.photometric != 34892
                     or raw.compression != 7 or raw.dataoffsets != tuple(offsets)
                     or raw.databytecounts != tuple(lengths) or raw.tags[50717].value != (white,) * 3
                     or raw.tags[50714].value != (black, 1) * 3
                     or (lens_data and main.tags[50740].value != lens_data)):
                 raise ValueError("N7 DNG header verification failed")
+        if guards:
+            _unchanged(guards)
+        commit_primary(dest.parent, packed, spec)
         packed.replace(dest)
     print(f"N7_DNG {w}x{h} linear RGB16 lossless JPEG, {len(offsets)} strips, "
           f"{dest.stat().st_size} bytes, lens metadata {len(lens_data)} bytes", flush=True)
@@ -248,10 +376,19 @@ def write_header(output, w, h, pw, ph, start, black, white, orientation, identit
     })
     if lens_data:
         main[50740] = (1, len(lens_data), lens_data)
-    raw_start = 8 + len(ifd(main, 8, private_offset))
-    raw_ifd = ifd(raw, raw_start)
-    exif_start = raw_start + len(raw_ifd)
-    main[330] = field(4, raw_start)
+    if jpeg_size:
+        raw_start = 8 + len(ifd(main, 8, private_offset))
+        raw_ifd = ifd(raw, raw_start)
+        exif_start = raw_start + len(raw_ifd)
+        main[330] = field(4, raw_start)
+    else:
+        # DNG permits LinearRaw in IFD0. Do not invent a thumbnail or leave
+        # YCbCr metadata / a dangling SubIFD on the camera-linear raster.
+        for code in (330, 530, 531):
+            del main[code]
+        main.update(raw)
+        raw_ifd = b""
+        exif_start = 8 + len(ifd(main, 8, private_offset))
     main[34665] = field(4, exif_start)
     exif_fields[36864] = field(7, b"0232")
     header = b"II*\0\x08\0\0\0" + ifd(main, 8, private_offset) + raw_ifd + ifd(exif_fields, exif_start)
@@ -260,61 +397,249 @@ def write_header(output, w, h, pw, ph, start, black, white, orientation, identit
     output.write(header)
 
 
-def stream_rows(job):
-    # The producer atomically publishes the count only after a complete tile row.
-    # Source offsets remain in sensor orientation, independently of preview rotation.
-    meta=json.loads((job/"n7-classic.json").read_text())
-    w,h=2*meta["width"],2*meta["height"]
-    rows=64
-    start=16384
-    t=monotonic()
-    deadline=t+180
-    ready=job/"n7-rows"
-    def wait_for(predicate):
-        while not predicate():
-            # Once the spec exists the native producer has joined every writer.
-            # A final marker may have failed under storage pressure. Retry the test
-            # before falling back to full-raster compression in the Java caller.
-            if (job/"n7-dng.json").is_file():
-                if predicate():
-                    break
-                raise OSError("Missing N7 raster completion marker")
-            if monotonic()>deadline:
-                raise TimeoutError("N7 raster producer timed out")
+class StreamError(ValueError):
+    """Only the speculative strips failed. The committed raster can still be packed."""
+
+
+def _stamp(stat):
+    # Windows reports different ctime semantics for stat(path) and fstat(fd).
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
+
+
+def _unchanged(guards):
+    for path, stamp in guards.items():
+        if _stamp(path.stat()) != stamp:
+            raise ValueError(f"Replaced N7 input: {path.name}")
+
+
+def _read(path, limit=4096):
+    # Read and identify the same open file. A marker rename during a read is legal.
+    with path.open("rb") as source:
+        data = source.read(limit + 1)
+        stamp = _stamp(os.fstat(source.fileno()))
+    if len(data) > limit or len(data) != stamp[2]:
+        raise ValueError(f"Invalid N7 control file: {path.name}")
+    return data, stamp
+
+
+def _object(data):
+    def invalid(value):
+        raise ValueError(f"Invalid N7 number {value}")
+
+    def unique(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError("Duplicate N7 field")
+        return result
+
+    value = json.loads(data.decode("utf-8"), object_pairs_hook=unique, parse_constant=invalid)
+    if type(value) is not dict:
+        raise ValueError("Expected N7 JSON object")
+    return value
+
+
+def _expect(obj, **fields):
+    for key, value in fields.items():
+        if type(obj.get(key)) is not type(value) or obj[key] != value:
+            raise ValueError(f"Invalid N7 {key}")
+
+
+def _dimensions(meta, night):
+    w, h = meta.get("width"), meta.get("height")
+    if (type(w) is not int or type(h) is not int or min(w, h) <= 0
+            or max(w, h) > 16384 or (w | h) & 1 or w*h > 128000000):
+        raise ValueError("Invalid N7 sensor dimensions")
+    if "cfa" in meta:
+        cfa = meta["cfa"]
+        if (not isinstance(cfa, list) or len(cfa) != 4 or any(type(v) is not int for v in cfa)
+                or sorted(cfa) != [0, 1, 1, 2]):
+            raise ValueError("Invalid N7 sensor CFA")
+    return (w, h) if night else (2*w, 2*h)
+
+
+def _validate_spec(spec, meta, token):
+    night = spec.get("night", False)
+    if type(night) is not bool:
+        raise ValueError("Invalid N7 producer")
+    w, h = _dimensions(meta, night)
+    _expect(spec, width=w, height=h, offset=RASTER_OFFSET, black=8192, scale=57343, white=65535)
+    for key, value in dict(stride=6*w, stripRows=STRIP_ROWS, format="RGB16LE",
+                           sensorScale=1 if night else 2, producer="night" if night else "nano").items():
+        if key in spec:
+            _expect(spec, **{key: value})
+    if "streamToken" in spec and (not isinstance(spec["streamToken"], str)
+                                  or not re.fullmatch("[0-9a-f]{32}", spec["streamToken"])):
+        raise ValueError("Invalid N7 commit token")
+    if token is not None and spec.get("streamToken") != (token or None):
+        raise ValueError("Stale N7 raster commit")
+    orientation = spec.get("orientation")
+    gain = spec.get("renderExposureScale", 1)
+    if (type(orientation) is not int or not 1 <= orientation <= 8
+            or type(gain) not in (int, float) or not isfinite(gain) or gain <= 0):
+        raise ValueError("Invalid N7 render metadata")
+    return w, h
+
+
+def _wait(path, deadline):
+    while not path.is_file():
+        if monotonic() >= deadline:
+            raise TimeoutError(f"Timed out waiting for {path.name}")
+        sleep(.035)
+
+
+def _compress(job, meta, token, deadline, guards, observed):
+    commit = job/"n7-dng.json"
+    header = job/"n7-stream.json"
+    ready = job/("n7-rows.json" if token else "n7-rows")
+    raster, scratch = job/"result.dng", job/"stream.part"
+    control = {}
+    if token:
+        while not header.is_file():
+            if commit.is_file() or monotonic() >= deadline:
+                raise StreamError("Missing N7 stream header")
             sleep(.035)
-    scratch=job/"stream.part"
-    offsets,lengths=[],[]
-    next_y=0
-    elapsed=0
-    with scratch.open("wb") as out:
-        out.seek(start)
-        while next_y<h:
-            wait_for(lambda: ready.is_file() and int(ready.read_text())>next_y)
-            end=int(ready.read_text())
-            if end>h or (end!=h and end%rows):
-                raise ValueError("Bad N7 row count")
-            begin=monotonic()
-            with (job/"result.dng").open("rb") as source:
-                source.seek(start+w*next_y*6)
-                more,sizes=write_strips(source,out,w,end-next_y,rows,workers=3)
-            offsets.extend(more)
-            lengths.extend(sizes)
-            next_y=end
-            elapsed+=monotonic()-begin
-    wait_for((job/"n7-dng.json").is_file)
-    spec=json.loads((job/"n7-dng.json").read_text())
-    if (w,h,start)!=(spec["width"],spec["height"],spec["offset"]):
-        raise ValueError("N7 raster spec changed")
-    print("N7_STREAM",len(offsets),"strips activeMs",round(1000*elapsed),flush=True)
-    return spec,(scratch,offsets,lengths)
+        data, control[header] = _read(header)
+        info = _object(data)
+        night = info.get("producer") == "night"
+        w, h = _dimensions(meta, night)
+        _expect(info, version=2, producer="night" if night else "nano", token=token,
+                sensorScale=1 if night else 2, width=w, height=h, stride=6*w,
+                offset=RASTER_OFFSET, stripRows=STRIP_ROWS, format="RGB16LE")
+    else:
+        if (job/"night.flag").exists() or header.exists() or (job/"n7-rows.json").exists():
+            raise StreamError("Legacy N7 markers require a v1 Nano job")
+        w, h = _dimensions(meta, False)
+    offsets, lengths = [], []
+    next_y = 0
+    elapsed = 0.
+    last = None
+    with scratch.open("xb") as out:
+        out.seek(RASTER_OFFSET)
+        while True:
+            if monotonic() >= deadline:
+                raise TimeoutError("N7 raster producer timed out")
+            # Check the commit first. Its publication happens after the last marker.
+            committed = commit.is_file()
+            if committed:
+                guards[commit] = _stamp(commit.stat())
+            _unchanged(control)
+            _unchanged(guards)
+            if not ready.is_file():
+                if last or committed:
+                    raise StreamError("Missing N7 row marker")
+                sleep(.035)
+                continue
+            data, stamp = _read(ready)
+            if stamp != last:
+                if token:
+                    marker = _object(data)
+                    _expect(marker, version=2, token=token)
+                    end = marker.get("rows")
+                else:
+                    if not re.fullmatch(rb"[0-9]{1,5}\s*", data) or stamp[3] < guards[job/"n7-stream"][3]:
+                        raise StreamError("Invalid legacy N7 marker")
+                    end = int(data)
+                if (type(end) is not int or not next_y < end <= h or end % 2
+                        or (end != h and end % STRIP_ROWS)):
+                    raise StreamError("Invalid or rewritten N7 row marker")
+                begin = monotonic()
+                with raster.open("rb") as source:
+                    current = _stamp(os.fstat(source.fileno()))
+                    if current[2] != RASTER_OFFSET + 6*w*h:
+                        raise StreamError("Invalid N7 stream size")
+                    if observed.setdefault("identity", current[:2]) != current[:2]:
+                        raise StreamError("N7 raster replaced or truncated")
+                    if end == h:
+                        observed["final"] = current
+                    source.seek(RASTER_OFFSET + 6*w*next_y)
+                    more, sizes = write_strips(source, out, w, end-next_y, workers=3)
+                offsets.extend(more)
+                lengths.extend(sizes)
+                next_y, last = end, stamp
+                elapsed += monotonic() - begin
+                if end == h:
+                    control[raster] = current
+            if committed:
+                if next_y != h:
+                    raise StreamError("Missing final N7 row marker")
+                control[ready] = last
+                _unchanged(control)
+                break
+            sleep(.035)
+        out.flush()
+        scratch_id = _stamp(os.fstat(out.fileno()))[:2]
+    guards[scratch] = _stamp(scratch.stat())
+    if guards[scratch][:2] != scratch_id:
+        raise StreamError("N7 stream scratch replaced")
+    return (scratch, offsets, lengths), (w, h), elapsed, control
+
+
+def stream_rows(job, timeout=180, *, guards=None):
+    """Speculate on completed rows. Only the atomic final spec authorizes export."""
+    deadline = monotonic() + timeout
+    if guards is None:
+        guards = {}
+    request, classic = job/"n7-stream", job/"n7-classic.json"
+    scratch, raster, commit = job/"stream.part", job/"result.dng", job/"n7-dng.json"
+    scratch.unlink(missing_ok=True)
+    token = streamed = None
+    observed = {}
+    success = False
+    try:
+        data, guards[classic] = _read(classic, 256*1024)
+        meta = _object(data)
+        if request.is_file():
+            data, guards[request] = _read(request, 32)
+            token = data.decode("ascii")
+            if token and not re.fullmatch("[0-9a-f]{32}", token):
+                raise ValueError("Invalid N7 stream request")
+            try:
+                streamed, dimensions, elapsed, control = _compress(job, meta, token, deadline, guards, observed)
+            except (OSError, ValueError, MemoryError, RuntimeError) as error:
+                guards.pop(scratch, None)
+                scratch.unlink(missing_ok=True)
+                print("N7_STREAM fallback", str(error), flush=True)
+            _wait(commit, deadline)
+        data, stamp = _read(commit, 65536)
+        if guards.setdefault(commit, stamp) != stamp:
+            raise ValueError("Replaced N7 raster commit")
+        spec = _object(data)
+        w, h = _validate_spec(spec, meta, token)
+        if (job/"night.flag").exists() and not spec.get("night"):
+            raise ValueError("Invalid N7 Night commit")
+        guards[raster] = _stamp(raster.stat())
+        if guards[raster][2] != RASTER_OFFSET + 6*w*h:
+            raise ValueError("Incomplete committed N7 raster")
+        if (observed.get("identity", guards[raster][:2]) != guards[raster][:2]
+                or observed.get("final", guards[raster]) != guards[raster]):
+            raise ValueError("N7 raster replaced during compression")
+        if streamed:
+            if dimensions != (w, h) or control[raster] != guards[raster]:
+                raise ValueError("N7 raster changed after streaming")
+            guards.update(control)
+            print("N7_STREAM", len(streamed[1]), "strips activeMs", round(1000*elapsed), flush=True)
+        _unchanged(guards)
+        success = True
+        return spec, streamed
+    finally:
+        if not success:
+            scratch.unlink(missing_ok=True)
+
+
+def main(job, timeout=180):
+    guards = {}
+    try:
+        spec, streamed = stream_rows(job, timeout, guards=guards)
+        args = job/"result.dng", job/"0.dng", job/"dng-preview.jpg", spec, lens_metadata(job)
+        try:
+            finish(*args, streamed=streamed, guards=guards)
+        except StreamError as error:
+            print("N7_STREAM fallback", str(error), flush=True)
+            (job/"stream.part").unlink(missing_ok=True)
+            finish(*args, guards=guards)
+    finally:
+        (job/"stream.part").unlink(missing_ok=True)
 
 
 if __name__ == "__main__":
-    job=Path(sys.argv[1])
-    streamed=None
-    if (job/"n7-stream").is_file():
-        spec,streamed=stream_rows(job)
-    else:
-        (job/"stream.part").unlink(missing_ok=True)
-        spec=json.loads((job/"n7-dng.json").read_text(encoding="utf-8"))
-    finish(job/"result.dng",job/"0.dng",job/"dng-preview.jpg",spec,lens_metadata(job),streamed)
+    main(Path(sys.argv[1]))

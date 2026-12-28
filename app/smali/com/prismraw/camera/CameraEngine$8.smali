@@ -178,6 +178,13 @@
 
     .line 1999
     :cond_1
+    iget-object v0, p0, Lcom/prismraw/camera/CameraEngine$8;->this$0:Lcom/prismraw/camera/CameraEngine;
+    invoke-static {v0, p1}, Lcom/prismraw/camera/RawTransaction;->burstResult(Lcom/prismraw/camera/CameraEngine;Landroid/hardware/camera2/CaptureResult;)Z
+    move-result v0
+    if-nez v0, :verified_result
+    return-void
+    :verified_result
+
     :try_start_0
     iget-object p3, p0, Lcom/prismraw/camera/CameraEngine$8;->val$batch:Lcom/prismraw/camera/JsrSfBurst;
 

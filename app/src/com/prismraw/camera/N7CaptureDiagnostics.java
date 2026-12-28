@@ -18,6 +18,8 @@ import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.provider.MediaStore;
 import android.util.Log;
+import org.json.JSONException;
+import org.json.JSONObject;
 
 import java.io.File;
 import java.io.IOException;
@@ -41,10 +43,89 @@ final class N7CaptureDiagnostics {
     private final Context context;
     private final String name;
     private final Uri report;
+    final ProcessingPolicy policy;
+    final boolean largeDngFirst;
+    volatile boolean boundedPreviewRequired;
+    volatile CaptureBudget.Estimate rawGrant;
+    NightMemoryPlan.Mode nightBuffers;
+    boolean previewEncoded;
     private final long started = SystemClock.elapsedRealtime();
+    ProcessingModel.Job task;
+    private CameraEngine owner;
+
+    void track(CameraEngine engine) {
+        owner=engine;
+        task=Processing.begin(context,engine.night602 ? ProcessingModel.Kind.NIGHT :
+                ProcessingModel.Kind.NANO,ProcessingModel.Stage.PROBE,policy);
+    }
+
+    void queued() {
+        owner=null;
+        task.processing(null);
+        task.stage(ProcessingModel.Stage.QUEUE);
+    }
+
+    void received(int done,int total) {
+        task.count(ProcessingModel.Stage.CAPTURE,done,total);
+    }
+
+    N7Job.Progress monitor(N7Job.Progress downstream) throws InterruptedException {
+        task.processing(Thread.currentThread());
+        if (task.stopping()) throw new InterruptedException("处理已取消");
+        return (done,total)->{
+            task.progress(done,total);
+            downstream.update(done,total);
+        };
+    }
+
+    void folder(File dir) {
+        RecoveryFiles.active.add(dir.getName());
+        task.location(dir.getName());
+        // Snapshot the experimental Nano policy before the matcher starts.
+        try {
+            if (task.kind==ProcessingModel.Kind.NANO && context.getSharedPreferences("preferences", Context.MODE_PRIVATE)
+                    .getBoolean("n7MotionWeighting",false)) {
+                new File(dir,"n7-motion-v1.on").createNewFile();
+            }
+        } catch (IOException | RuntimeException error) {
+            Log.w(TAG,"Nano motion weighting unavailable",error);
+        }
+    }
+
+    void publishing(String message) throws InterruptedException {
+        if (!task.commit(ProcessingModel.Stage.PUBLISH)) throw new InterruptedException("已取消保存");
+        stage(message);
+    }
+
+    private void observe(String line) {
+        ProcessingModel.Stage stage=ProcessingModel.diagnostic(line);
+        if (stage!=null) task.stage(stage);
+        if (stage==ProcessingModel.Stage.CAPTURE && owner!=null) {
+            CameraEngine camera=owner;
+            task.allow(()->camera.worker.post(()->{
+                if (camera.n7Diagnostics==this && camera.n7CapturePending && camera.busy)
+                    camera.powerFail("已取消连拍");
+            }));
+        }
+    }
+
+    // Called after the legacy STAGES loop in both jobs, before diagnostics, archive and audit.
+    void appendRaster(JSONObject metrics, double[] values) throws JSONException {
+        metrics.put(ProcessingPolicy.KEY,policy.name());
+        // A native allocation retry may use less than the grant.
+        CaptureBudget.Estimate grant=rawGrant;
+        if (grant!=null) metrics.put("rawGrantInput",grant.input.name()).put("rawGrantBytes",grant.rawBytes);
+        if (nightBuffers!=null) metrics.put("nightBuffers",nightBuffers.name());
+        if (previewEncoded) metrics.put("previewJpegQuality",policy.previewQuality);
+        CaptureProvenance.Raster r = CaptureProvenance.Raster.read(values);
+        if (r != null) metrics.put("dngNegativeSamples", r.negative).put("dngHighlightSamples", r.highlight)
+                .put("dngNegativeLoss", r.negativeLoss).put("dngHighlightLoss", r.highlightLoss);
+    }
 
     private N7CaptureDiagnostics(Context context, String name, Uri report) {
         this.context = context;
+        policy=Processing.policy(context);
+        largeDngFirst=DngFirst.enabled(context);
         this.name = name;
         this.report = report;
     }
@@ -60,6 +141,7 @@ final class N7CaptureDiagnostics {
                 .putString(report.toString(), android.os.Process.myPid() + "," + now).commit();
             N7CaptureDiagnostics result = new N7CaptureDiagnostics(context, name, report);
             result.stage("开始拍摄  requested=" + count + "  deghost=" + deghost + "  camera=" + lens
+                + "  " + ProcessingPolicy.KEY + "=" + result.policy.name()
                 + "\n设备 " + Build.MANUFACTURER + " " + Build.MODEL + "  Android " + Build.VERSION.RELEASE
                 + "  " + Build.DISPLAY + "  PID " + android.os.Process.myPid()
                 + "\n阅读报告时，从最后一条阶段记录和 Android 退出原因开始。"
@@ -72,9 +154,11 @@ final class N7CaptureDiagnostics {
     }
 
     String photoName(int width, int height) { return name + "_" + width + "x" + height; }
+    Context application() { return context; }
     boolean enabled() { return report != null; }
 
     void stage(String message) {
+        if (task!=null) observe(message);
         if (report == null) return;
         try {
             append(context, report, "[" + (SystemClock.elapsedRealtime() - started) + " ms] " + message + "\n");
@@ -84,6 +168,19 @@ final class N7CaptureDiagnostics {
     }
 
     void finish(String message, Throwable error) {
+        finish(message,error,null);
+    }
+
+    void finish(String message, Throwable error,Uri saved) {
+        if (task!=null) {
+            ProcessingModel.State result=ProcessingModel.State.FAILED;
+            if (saved!=null) result=ProcessingModel.State.DONE;
+            else if (task.stopping()) result=ProcessingModel.State.CANCELLED;
+            else if (task.snapshot().stage==ProcessingModel.Stage.PUBLISH) result=ProcessingModel.State.UNCERTAIN;
+            task.finish(result,result==ProcessingModel.State.CANCELLED ? "处理已取消" :
+                    Processing.reason(error,Processing.clean(message)));
+            owner=null;
+        }
         if (report == null) return;
         stage(message + (error == null ? "" : "\n" + Log.getStackTraceString(error)));
         context.getSharedPreferences(PENDING, Context.MODE_PRIVATE).edit().remove(report.toString()).apply();

@@ -1,4 +1,5 @@
 package com.prismraw.camera;
+import android.app.ActivityManager;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.util.Log;
@@ -6,27 +7,43 @@ import android.content.res.AssetFileDescriptor;
 import com.qualcomm.qti.QnnDelegate;
 import org.tensorflow.lite.Interpreter;
 import java.io.*;
+import java.lang.ref.SoftReference;
 import java.nio.*;
 import java.nio.channels.FileChannel;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 final class NightNet implements AutoCloseable {
  static final String MODEL="night601750";
  static final String TOKEN="ntc5b0a6150e3d44497b5101828b241233e2f1445a1bab2283b78c0ef264579b6d";
  private static volatile FutureTask<Boolean> warming;
+ // A vendor call can outlive cancellation. Keep one bounded lane per backend.
+ private static final ThreadPoolExecutor setup=lane("night-htp"), cpu=lane("night-cpu");
+ private static ThreadPoolExecutor lane(String name){
+    return new ThreadPoolExecutor(0,1,30,TimeUnit.SECONDS,new ArrayBlockingQueue<>(1),
+            r -> BoundedWait.daemon(name,r),new ThreadPoolExecutor.AbortPolicy());
+ }
  static boolean isQnn(){return android.os.Build.HARDWARE.startsWith("qcom")||android.os.Build.BOARD.startsWith("kalama")||android.os.Build.VERSION.SDK_INT>=31&&android.os.Build.SOC_MODEL.startsWith("SM");}
- static synchronized void warm(Context c){
-   if(warming!=null||!isQnn())return;
+ static void warm(Context c){warm(c,false);}
+ static synchronized void warm(Context c,boolean retry){
+   if(!isQnn()||(warming!=null&&(!retry||!warming.isDone()))||setup.getActiveCount()!=0)return;
    Context app=c.getApplicationContext();
-   warming=new FutureTask<>(()->{
+   FutureTask<Boolean> task=new FutureTask<>(()->{
      try(NightNet net=new NightNet(app,true)){return true;}
      catch(Exception|LinkageError|OutOfMemoryError e){Log.w("Night20","HTP prepare",e);return false;}
    });
-   new Thread(warming,"night-prepare").start();
+   try {setup.purge();setup.execute(task);warming=task;}
+   catch(RejectedExecutionException busy){warming=null;Log.w("Night20","Backend still busy",busy);}
+ }
+ static boolean awaitWarm(BoundedWait.Deadline deadline)throws Exception{
+     FutureTask<Boolean> f=warming;
+     if(f==null||f.isCancelled())return false;
+     return deadline.get(f);
  }
  static boolean awaitWarm()throws Exception{
-     FutureTask<Boolean> f=warming;
-     return f!=null&&f.get();
+     try{return awaitWarm(new BoundedWait.Deadline(BoundedWait.Stage.WARM));}
+     catch(IOException|CancellationException failed){Log.w("Night20","Warm unavailable",failed);return false;}
  }
  static boolean isNight(int mode){return mode==11;}
  static long limit(long safe,boolean night){return night&&safe>0&&safe<Long.MAX_VALUE/2?safe*2:safe;}
@@ -37,12 +54,22 @@ final class NightNet implements AutoCloseable {
  }
  private QnnDelegate delegate;
  private Interpreter it;
- private ByteBuffer[] inputs;
- private ByteBuffer result;
+ private Context app;
+ private N7CaptureDiagnostics diagnostics;
+ private boolean running,closed;
+ private static final AtomicBoolean occupied=new AtomicBoolean();
+ private static final AtomicReference<SoftReference<Buffers>> idle=new AtomicReference<>();
+ private static final class Buffers {
+    final ByteBuffer first=buffer(NightMemoryPlan.INPUT), result=buffer(NightMemoryPlan.OUTPUT);
+    ByteBuffer second;
+    long bytes(){return second==null?NightMemoryPlan.SINGLE:NightMemoryPlan.DOUBLE;}
+ }
+ private Buffers buffers;
  private N7Job.Progress progress;
  private int side;
  static ByteBuffer buffer(int len){return ByteBuffer.allocateDirect(len).order(ByteOrder.nativeOrder());}
  NightNet(Context app,boolean htp)throws Exception{
+    this.app=app.getApplicationContext();
     File libs=new File(app.getApplicationInfo().nativeLibraryDir);
     File cache=new File(app.getCodeCacheDir(),"night-601750-"+android.os.Build.FINGERPRINT.hashCode());
     ByteBuffer model;
@@ -53,7 +80,7 @@ final class NightNet implements AutoCloseable {
     File seed=htp?JCamSeed.select(app,TOKEN):null;
     try {open(model,libs,seed==null?cache:seed,htp);}
     catch(RuntimeException|LinkageError failure) {
-      if(seed==null)throw failure;
+      if(seed==null||Thread.currentThread().isInterrupted())throw failure;
       JCamSeed.rejectNight();
       Log.w("Night20","retry local compile",failure);
       it=null;delegate=null;model.rewind();
@@ -78,30 +105,134 @@ final class NightNet implements AutoCloseable {
      }
      it=new Interpreter(model,opts);
      side=it.getInputTensor(0).shape()[1];
-     if(side!=328||!Arrays.equals(it.getInputTensor(0).shape(),new int[]{20,side,side,12})||!Arrays.equals(it.getOutputTensor(0).shape(),new int[]{1,side,side,12}))throw new IOException("Night tensor shape");
-    }catch(Exception|LinkageError e){close();throw e;}
+     if(side!=NightMemoryPlan.SIDE||!Arrays.equals(it.getInputTensor(0).shape(),new int[]{NightMemoryPlan.FRAMES,side,side,12})
+             ||!Arrays.equals(it.getOutputTensor(0).shape(),new int[]{1,side,side,12})
+             ||it.getInputTensor(0).numBytes()!=NightMemoryPlan.INPUT
+             ||it.getOutputTensor(0).numBytes()!=NightMemoryPlan.OUTPUT)throw new IOException("Night tensor shape");
+    }catch(Exception|LinkageError|OutOfMemoryError e){releaseBackend();throw e;}
  }
- public void close(){if(it!=null)it.close();if(delegate!=null)delegate.close();}
- private void invoke(int i,int n){
-    ByteBuffer a=inputs[i&1];a.rewind();result.rewind();it.run(a,result);
+ private void releaseBackend(){
+    Interpreter model=it;QnnDelegate accelerator=delegate;
+    it=null;delegate=null;
+    try {if(model!=null)model.close();}
+    finally {if(accelerator!=null)accelerator.close();}
+ }
+ public void close(){
+    synchronized(this){if(closed)return;closed=true;if(running)return;}
+    releaseBackend();
+ }
+ // A stuck delegate close must not keep the job or first-run screen waiting.
+ // The closer retains ownership even if its caller is interrupted or times out.
+ void closeBounded(){
+    FutureTask<Void> closer=new FutureTask<>(this::close,null);
+    BoundedWait.daemon("night-close",closer).start();
+    try{closer.get(BoundedWait.Stage.EXIT.limit,TimeUnit.NANOSECONDS);}
+    catch(InterruptedException interrupted){Thread.currentThread().interrupt();}
+    catch(TimeoutException|ExecutionException error){Log.w("Night20","Backend close",error);}
+ }
+ private void invoke(int i,int n)throws InterruptedException{
+    if(Thread.currentThread().isInterrupted())throw new InterruptedException("Night inference cancelled");
+    ByteBuffer a=(i&1)==0||buffers.second==null?buffers.first:buffers.second;
+    a.rewind();buffers.result.rewind();it.run(a,buffers.result);
+    if(Thread.currentThread().isInterrupted())throw new InterruptedException("Night inference cancelled");
     if(progress!=null)progress.update(i+1,n);
  }
  private native double[] process(String root,int width,int height,int flip,int[] phase,float[] noise,double[] color,float scale,Bitmap bitmap,ByteBuffer a,ByteBuffer b,ByteBuffer out,int side)throws IOException;
+ private native double[] processSingle(String root,int width,int height,int flip,int[] phase,float[] noise,double[] color,float scale,Bitmap bitmap,ByteBuffer a,ByteBuffer out,int side)throws IOException;
+ private static NightMemoryPlan plan(Context app,int w,int h,int compact,boolean bitmapLive,Buffers cached)throws IOException{
+    long available=0;
+    if(app!=null){
+       ActivityManager manager=app.getSystemService(ActivityManager.class);
+       if(manager==null)throw new IOException("Night memory information unavailable");
+       ActivityManager.MemoryInfo info=new ActivityManager.MemoryInfo();
+       manager.getMemoryInfo(info);
+       if(!info.lowMemory)available=Math.max(0,info.availMem-info.threshold);
+    }else{
+       // Standalone model runner has no Application or system memory service.
+       Runtime vm=Runtime.getRuntime();
+       available=vm.maxMemory()-(vm.totalMemory()-vm.freeMemory());
+    }
+    NightMemoryPlan p=new NightMemoryPlan(w,h,compact,available,bitmapLive,cached==null?0:cached.bytes());
+    if(p.mode==NightMemoryPlan.Mode.REFUSE){
+       idle.set(null);
+       throw new IOException("Night PEAK_MEMORY required="+p.singlePeak+" available="+p.available);
+    }
+    return p;
+ }
+ static void checkBitmap(Context app,int w,int h,int compact)throws IOException{
+    SoftReference<Buffers> ref=idle.get();
+    plan(app,w,h,compact,false,ref==null?null:ref.get());
+ }
  double[] run(File root,int w,int h,int flip,int[] cfa,float[] noise,double[] color,float scale,Bitmap bitmap,N7Job.Progress callback)throws Exception{
     System.loadLibrary("JCamNight");
-    progress=callback;
-    int size=it.getInputTensor(0).numBytes();
-    inputs=new ByteBuffer[]{buffer(size),buffer(size)};
-    result=buffer(it.getOutputTensor(0).numBytes());
-    return process(root.getPath(),w,h,flip,cfa,noise,color,scale,bitmap,inputs[0],inputs[1],result,side);
+    synchronized(this){
+       if(closed||!occupied.compareAndSet(false,true))throw new IOException("Night busy or closed");
+       running=true;
+    }
+    boolean completed=false;
+    try{
+       progress=callback;
+       SoftReference<Buffers> ref=idle.getAndSet(null);
+       Buffers cached=ref==null?null:ref.get();
+       int compact=0;
+       for(int i=0;i<NightMemoryPlan.FRAMES;i++)if(new File(root,i+".levels").isFile())compact++;
+       NightMemoryPlan p=plan(app,w,h,compact,bitmap!=null,cached);
+       ProcessingPolicy policy=diagnostics==null?ProcessingPolicy.BALANCED:diagnostics.policy;
+       buffers=cached==null?new Buffers():cached;
+       if(policy.nightMode(p)==NightMemoryPlan.Mode.SINGLE)buffers.second=null;
+       else if(buffers.second==null){
+          try{buffers.second=buffer(NightMemoryPlan.INPUT);}
+          catch(OutOfMemoryError pressure){Log.w("Night20","Single input after allocation refusal");}
+       }
+       boolean single=buffers.second==null;
+       if(diagnostics!=null)diagnostics.nightBuffers=single?NightMemoryPlan.Mode.SINGLE:NightMemoryPlan.Mode.DOUBLE;
+       if(diagnostics!=null)diagnostics.stage("Night "+(single?"SINGLE":"DOUBLE")+" bytes="+buffers.bytes()
+             +" remainingPeak="+(single?p.singlePeak:p.doublePeak)+" available="+p.available);
+       double[] values;
+       if(single) {
+          // An old library must never prefetch into a live input.
+          try {values=processSingle(root.getPath(),w,h,flip,cfa,noise,color,scale,bitmap,buffers.first,buffers.result,side);}
+          catch(UnsatisfiedLinkError old){throw new IOException("Night SINGLE requires paired native library",old);}
+       } else values=process(root.getPath(),w,h,flip,cfa,noise,color,scale,bitmap,buffers.first,buffers.second,buffers.result,side);
+       if(values==null || (values.length!=CaptureProvenance.Raster.LEGACY
+             && values.length!=CaptureProvenance.Raster.EXTENDED))throw new IOException("Night native metrics");
+       completed=true;
+       return values;
+    }finally{
+       try{if(completed)idle.set(new SoftReference<>(buffers));}
+       finally{
+          buffers=null;progress=null;
+          boolean release;
+          synchronized(this){running=false;release=closed;}
+          occupied.set(false);
+          if(release)releaseBackend();
+       }
+    }
+ }
+ static NightNet prepare(Context c,boolean htp)throws Exception{
+    return prepare(c,htp,new BoundedWait.Deadline(BoundedWait.Stage.BACKEND));
+ }
+ static NightNet prepare(Context c,boolean htp,BoundedWait.Deadline deadline)throws Exception{
+    Context app=c.getApplicationContext();
+    ThreadPoolExecutor lane=htp?setup:cpu;
+    lane.purge();
+    try{return BoundedWait.open(lane,()->new NightNet(app,htp),deadline);}
+    catch(RejectedExecutionException busy){throw new IOException("Night backend busy",busy);}
  }
  static NightNet load(Context c,N7CaptureDiagnostics diag)throws Exception{
-    if(isQnn())try{
-       FutureTask<Boolean> task=warming;
-       if(task==null||task.get())return new NightNet(c,true);
-    }catch(Exception|LinkageError error){Log.w("Night20","HTP unavailable",error);}
-    diag.stage("Night · CPU");
-    return new NightNet(c,false);
+    NightNet net=null;
+    boolean useHtp=isQnn()&&(warming==null?setup.getActiveCount()==0:awaitWarm());
+    BoundedWait.Deadline deadline=new BoundedWait.Deadline(BoundedWait.Stage.BACKEND);
+    if(useHtp)try{
+       net=prepare(c,true,deadline);
+    }catch(InterruptedException interrupted){throw interrupted;}
+    catch(Exception|LinkageError error){
+       if(setup.getActiveCount()!=0)warming=null; // Skip a still-blocked lane on the next job.
+       Log.w("Night20","HTP unavailable",error);
+    }
+    if(net==null){diag.stage("Night · CPU");net=prepare(c,false,deadline);}
+    net.diagnostics=diag;
+    return net;
  }
  String backend(){return delegate==null?"XNNPACK CPU":"Qualcomm HTP";}
 }

@@ -352,11 +352,28 @@ def oriented(image, orientation):
     return image
 
 
-def float_raster(shape):
-    if math.prod(shape) * 4 <= 48 * 1024**2:
-        return np.zeros(shape, dtype='f')
+def scratch_raster(shape, dtype):
+    size = math.prod(shape) * np.dtype(dtype).itemsize
+    if size <= 48 * 1024**2:
+        return np.zeros(shape, dtype=dtype)
+    if shutil.disk_usage(tempfile.gettempdir()).free < size + 32 * 1024**2:
+        raise OSError("线性 DNG 解码暂存空间不足")
     with tempfile.TemporaryFile() as store:
-        return np.memmap(store, dtype='f', mode='w+', shape=shape)
+        return np.memmap(store, dtype=dtype, mode='w+', shape=shape)
+
+
+def float_raster(shape):
+    return scratch_raster(shape, 'f')
+
+
+def clipping_mask(shape, orientation, bounds, uncertainty):
+    # Write through the inverse view to keep the final mask contiguous for
+    # OpenCV without another full-resolution orientation copy.
+    output = scratch_raster(shape[::-1] if orientation in (5, 6, 7, 8) else shape, 'u1')
+    sensor_view = oriented(output, {6: 8, 8: 6}.get(orientation, orientation))
+    y, x, bottom, right = bounds
+    sensor_view[y:bottom, x:right] = uncertainty
+    return output
 
 
 def normalized_rows(path, page, rect, active, levels, cancelled):
@@ -395,7 +412,7 @@ def recover_region(path, page, rect, bounds, active, levels, wb, cancelled, came
     restored = float_raster((last - first, stop - start, 3))
     # Use the same neighborhood for previews and exports. Large clipped areas
     # are processed in overlapping windows to bound the native scratch space.
-    certainty = np.zeros((last-first,stop-start),dtype="u1")
+    certainty = scratch_raster((last-first,stop-start), 'u1')
     for y in range(first, last, RECOVERY_CORE):
         for x in range(start, stop, RECOVERY_CORE):
             y1, x1 = min(y + RECOVERY_CORE, last), min(x + RECOVERY_CORE, stop)
@@ -527,9 +544,9 @@ def read(path, edge, cancelled, progress=None, *, info=None):
         if page.compression != 1:
             if (th,tw) == (height,width):
                 camera = output
-            elif shutil.disk_usage(tempfile.gettempdir()).free > height*width*24 + 192*1024**2:
+            elif shutil.disk_usage(tempfile.gettempdir()).free > height*width*27 + 192*1024**2:
                 camera = float_raster((height,width,3))
-        affected = np.zeros((height,width), dtype=bool) if camera is not None else None
+        affected = scratch_raster((height,width), bool) if camera is not None else None
 
         def bands():
             nonlocal first, start, last, stop, clipped
@@ -556,9 +573,8 @@ def read(path, edge, cancelled, progress=None, *, info=None):
         if clipped:
             restored, uncertainty = recover_region(path, page, rect, (first, start, last, stop), active, levels, wb, cancelled, camera, affected)
             if info is not None and uncertainty.any():
-                mask = np.zeros((height,width),dtype="u1")
-                mask[first-top:last-top,start-left:stop-left] = uncertainty
-                info['clipping'] = np.ascontiguousarray(oriented(mask,orientation))
+                info['clipping'] = clipping_mask((height,width), orientation,
+                                                (first-top,start-left,last-top,stop-left), uncertainty)
             if camera is not None:
                 camera[first-top:last-top,start-left:stop-left] = restored
                 del restored, uncertainty, affected
@@ -586,4 +602,11 @@ def read(path, edge, cancelled, progress=None, *, info=None):
                     yield y+top, camera[y:y+64]
             stage = (lambda n,total: progress(height+n,2*height)) if progress else None
             render_rows(stored(),output,rect,matrix,cancelled,stage,shade)
+            # stored() yields views. render_rows has now applied recovery,
+            # shading and the working matrix in place, before downsampling.
+            # Keep only the existing private disk mapping for the first save.
+            if (edge and info is not None and info.get("retain_linear")
+                    and isinstance(camera, np.memmap) and camera is not output
+                    and getattr(doc.pages[0].tags.get(305), "value", "") == "JCam N7 V5"):
+                info["export_master"] = oriented(camera, orientation)
         return oriented(output, orientation), max(width, height)

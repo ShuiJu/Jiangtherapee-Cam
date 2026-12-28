@@ -12,7 +12,113 @@ import java.io.*;
 import java.nio.ByteBuffer;
 import org.json.JSONObject;
 
-class MainActivity extends Activity {}
+class MainActivity extends Activity {
+    PowerPanel power;
+    CameraEngine engine;
+    CameraEngine.Lens lens;
+    CameraCatalog.Output sensorOutput;
+    int selectedIndex, captureMode, focusTapVersion;
+    boolean cameraReady, manual, manualFocus, resumed;
+    String cameraUnavailableMessage, parameter;
+    android.widget.Button isoButton;
+    android.widget.SeekBar slider;
+    android.widget.FrameLayout finder;
+    GridViewfinder grid;
+    static class GridViewfinder extends View {
+        GridViewfinder() { super(null); }
+        android.graphics.RectF imageBounds;
+        native void showFocus(float x,float y,int color,long delay);
+        native void clearFocusMark();
+    }
+    native void powerStart();
+    native int powerFrames(int mode);
+    native int powerShotMode();
+    native String powerPreferred(CameraEngine.Lens lens);
+    public native void state(String value,boolean ready);
+}
+class CameraNdkCatalog { static class Entry {} }
+class DualGainProfile {}
+class CameraProfile { DualGainProfile dualGain; }
+class CaptureStyles {
+    static class Shot { int style; }
+    static native String instantPreset(int style);
+}
+class CameraCatalog {
+    static class Output {
+        String id, rawId;
+        CameraProfile profile;
+        VendorDcg dcg;
+    }
+    static class Stream {
+        android.util.Size raw,preview;
+        int format;
+        boolean maximumResolution,remosaic;
+        native boolean highResolution();
+        native boolean rawViewfinder();
+        native String exactId();
+        native String outputId();
+    }
+    static native java.util.List<Output> outputs(CameraEngine.Lens lens);
+    static native int initialCamera(java.util.List<CameraEngine.Lens> lenses);
+    static native boolean supportsNight(CameraEngine.Lens lens,Stream s);
+    static native boolean supportsSessionStream(CameraEngine.Lens lens,Stream s,Output output,boolean burst);
+    static native String n7StreamProblem(CameraEngine.Lens lens,Stream s,android.util.Size raw);
+}
+class CameraEngine {
+    static class Lens {
+        String id,openId;
+        float equivalent;
+        boolean listedOwner,requiresJavaBackend,frontFacing;
+        CameraNdkCatalog.Entry nativeOwner,nativeSensor;
+        CameraCharacteristics characteristics,ownerCharacteristics;
+        java.util.List<CameraCatalog.Stream> streams;
+        native String label();
+        native String routeId();
+        native boolean javaAvailable();
+        native boolean manual();
+        native long autoShutterLimitNs();
+        native long maxShutter();
+    }
+    static class FocusHold {}
+    CameraPower power;
+    Context context;
+    java.util.ArrayList<Lens> lenses;
+    Lens lens;
+    CameraCatalog.Stream activeStream;
+    CameraCatalog.Output output;
+    CameraCaptureSession session;
+    CameraCaptureSession.CaptureCallback previewCallback;
+    CaptureRequest.Builder repeating;
+    android.os.Handler main,worker;
+    android.graphics.Rect focusCrop;
+    FocusHold focusHold;
+    Runnable shotAfterFocus,captureTimeout;
+    boolean ready,manual,safeModeLensEnumeration;
+    volatile boolean busy,n7CapturePending,burstWriting,jpegMode,night602;
+    volatile int requestedOpen;
+    volatile String n7StreamProblem;
+    int generation,currentOpen,iso;
+    long exposure,captureSequence,latestCaptureTimestamp;
+    android.media.ImageReader reader,discardedYuv;
+    android.media.Image pendingImage;
+    CaptureResult pendingResult;
+    CaptureStyles.Shot captureStyle;
+    N7CaptureDiagnostics n7Diagnostics;
+    java.util.concurrent.ExecutorService burstWriter;
+    native void focusAt(Lens lens,float x,float y,float aspect,java.util.function.Consumer<Boolean> listener);
+    native void powerPreview() throws CameraAccessException;
+    native void powerUpdate();
+    native void powerFail(String reason);
+    native void powerFailN7(String reason);
+    native void powerStatus(String text,boolean ready);
+    native AutoExposure powerExposure(int count);
+    native CaptureRequest.Builder powerRequest(int template) throws CameraAccessException;
+    native void powerApply(CaptureRequest.Builder b);
+    native CaptureResult powerPhysical(TotalCaptureResult result);
+    native void powerWrite();
+    native int powerOrientation();
+    native void powerBurst(long timestamp,boolean tca,boolean artifact,int count,double scale);
+}
 class WorkspaceActivity extends Activity {
     native void showPage(String next, boolean rootNavigation);
 }
@@ -26,7 +132,9 @@ class SupportPanel {
     native void update(String title, String url);
 }
 class RawStore {
-    static class Saved {}
+    static class Saved { JSONObject metadata; android.net.Uri uri; String name; }
+    static native Saved write(Context c,android.media.Image image,CameraCharacteristics sensor,
+            CaptureResult result,int orientation,boolean ordinary,boolean high) throws Exception;
     static native void writeBurstFrame(JsrSfBurst burst, int index, OutputStream out) throws IOException;
     static native Saved publishFiles(Context ctx, File[] files, String[] names, JSONObject metadata) throws Exception;
     static native void audit(Context ctx, String name, JSONObject data);
@@ -83,11 +191,12 @@ class JtlWorker {
     boolean ready,busy;
     org.json.JSONObject waiting;
     String inFlight;
+    JtlSession commands;
     static org.json.JSONObject json(Object... args){return null;}
     void emit(org.json.JSONObject e,android.graphics.Bitmap b,android.graphics.Bitmap c){}
-    android.graphics.Bitmap decode(org.json.JSONObject e,String key){return null;}
-    android.net.Uri publish(org.json.JSONObject e){return null;}
-    void advance(){}
+    android.graphics.Bitmap decode(org.json.JSONObject e,String key) throws IOException {return null;}
+    android.net.Uri publish(org.json.JSONObject e) throws Exception {return null;}
+    void advance() throws IOException {}
 }
 
 class FilterLibraryActivity extends Activity {}

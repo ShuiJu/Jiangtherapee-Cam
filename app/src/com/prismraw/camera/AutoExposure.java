@@ -7,9 +7,20 @@ final class AutoExposure {
     final long shutterNs;
     final int iso;
 
-    private AutoExposure(long shutterNs, int iso) {
+    AutoExposure(long shutterNs, int iso) {
         this.shutterNs = shutterNs;
         this.iso = iso;
+    }
+
+    // Camera2 reports an analog ceiling, but no calibrated native ISO.
+    static int baseIso(int minimum, Integer analogMaximum) {
+        return minimum > 0 && analogMaximum != null && analogMaximum >= minimum ? minimum : 0;
+    }
+
+    static long shutterAtIso(long time, int requestedIso, int fixedIso, long minimum, long maximum) {
+        if (time <= 0 || requestedIso <= 0 || fixedIso <= 0 || minimum <= 0 || maximum < minimum)
+            throw new IllegalArgumentException("Invalid exposure bounds");
+        return Math.max(minimum, Math.min(maximum, Math.round(time * (double) requestedIso / fixedIso)));
     }
 
     static float equivalentOrDefault(float equivalentMm) {

@@ -19,6 +19,10 @@ final class N7DngPreview {
 
     private N7DngPreview() {}
 
+    static final class Unavailable extends IOException {
+        Unavailable() { super("原片未嵌入预览，请从 DNG 显影"); }
+    }
+
     static Bitmap read(FileChannel file, int edge, CancellationSignal signal) throws IOException {
         long size = file.size();
         if (size < 8) return null;
@@ -52,9 +56,12 @@ final class N7DngPreview {
                 dng = true;
             }
         }
-        if (!dng || !reduced || !jpeg || softwareOffset < 8 || softwareOffset > size - SOFTWARE.length
-                || length < 4 || length > 8 * 1024 * 1024L || offset < 8 || offset > size - length
+        if (!dng || !jpeg || softwareOffset < 8 || softwareOffset > size - SOFTWARE.length
                 || !Arrays.equals(read(file, softwareOffset, SOFTWARE.length).array(), SOFTWARE)) return null;
+        // A previewless JCam LinearRaw IFD0 must never trigger a full LibRaw
+        // unpack on the gallery / editor first-look thread.
+        if (!reduced) throw new Unavailable();
+        if (length < 4 || length > 8 * 1024 * 1024L || offset < 8 || offset > size - length) return null;
 
         signal.throwIfCanceled();
         byte[] data = read(file, offset, (int) length).array();
