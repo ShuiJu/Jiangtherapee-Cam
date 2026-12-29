@@ -29,6 +29,38 @@ final class PowerPanel {
     private int opening;
     private Target target;
     private Dialog sheet;
+    FlashPanel flash;
+    final FlashHistory history;
+
+    // Keep the user's entry even if normal camera startup retries via a different owner.
+    Lens flashLens;
+    private boolean pinNext;
+
+    String flashRoute(Lens lens) {
+        if (a.engine==null || inventory==null || a.engine.busy) return "请等待相机空闲";
+        if (a.captureMode==7 || a.captureMode==9 || a.captureMode==10 || a.captureMode==11)
+            return "请先选择单帧 DNG";
+        int index=a.engine.lenses.indexOf(lens);
+        if (index<0) return "所选镜头已不可用，请重新选择";
+        CameraPower.Opened o=a.engine.power.opened;
+        if (o!=null && o.lens==lens && o.flashRefusal!=null) return o.flashRefusal;
+        Capabilities entry=inventory.flashEntry(lens);
+        if (entry==null) return "所选镜头没有可用的 Camera2 入口";
+        String why=FlashRoute.capability(lens);
+        if (why!=null) return why;
+        Capabilities raw=FlashSelection.outputs(entry,lens.openId,lens.id,
+                size->FlashRoute.maps(lens,size.width,size.height));
+        if (raw==null) return "所选入口没有普通 RAW_SENSOR 和预览组合";
+        if (raw.streams.isEmpty()) return "RAW 尺寸与传感器或有效区域不匹配";
+        Selection choice=inventory.pick(lens,job(a.captureMode),raw,DEFAULT,PowerInventory.resources(a));
+        if (choice.chosen==null) return refusal(choice);
+        explicit=raw;
+        pinNext=true;
+        outputId=choice.chosen.stream.outputId;
+        a.selectedIndex=index;
+        a.powerStart();
+        return null;
+    }
 
     static void install(MainActivity a) {
         android.content.Context app=a.getApplicationContext();
@@ -40,6 +72,8 @@ final class PowerPanel {
     private PowerPanel(MainActivity activity) {
         a=activity;
         prefs=a.getSharedPreferences("preferences",0);
+        history=new FlashHistory(a);
+        history.migrate();
         options=ExposureMetering.Options.load(Camera2Metering.preferences(prefs));
         clipping=RawClipping.enabled(prefs.getAll());
         PowerInventory.extended=prefs.getBoolean("power.extended",false);
@@ -84,7 +118,9 @@ final class PowerPanel {
     }
 
     private void update() {
-        controls.setText("拍摄设置 · "+modeLabel()+(options.forceBaseIso ? " · 请求最低 ISO" : ""));
+        String badge=flash==null?null:flash.badge();
+        controls.setText("拍摄设置 · "+(badge!=null?badge:modeLabel()+(options.forceBaseIso ? " · 请求最低 ISO" : "")));
+        controls.setTextColor(flash!=null && flash.armed()?0xffffd272:0xfff7fafc);
         if (a.engine!=null) {
             a.engine.power.options=options;
             a.engine.power.clipping=clipping;
@@ -98,6 +134,7 @@ final class PowerPanel {
     }
 
     static void refresh(MainActivity a) { if (a.power!=null) a.power.update(); }
+    void physicalChanged() { if (flash!=null) flash.configured(); }
     static boolean isoLocked(MainActivity a) {
         return a.power!=null && a.power.options.forceBaseIso && "ISO".equals(a.parameter);
     }
@@ -198,13 +235,37 @@ final class PowerPanel {
     }
 
     static boolean reopen(MainActivity a,int next) {
+        if (a.captureMode!=next && a.power.flash!=null) a.power.flash.routeChanged();
+        if (a.captureMode!=next && next==0 && a.lens!=null &&
+                (a.power.flash==null || !a.power.flash.startup.disconnected) &&
+                a.power.history.preferred(a.lens.routeId())!=null && FlashUsb.available(a)) return true;
         if (!a.cameraReady && a.power.planRefusal!=null && a.cameraUnavailableMessage==a.power.planRefusal)
             return true;
         return a.captureMode!=next && (a.captureMode==10 || a.captureMode==11 || next==10 || next==11);
     }
 
     static int plan(MainActivity a) { return a.power.plan(); }
+    // Recover an explicitly measured Camera2 pair even on lenses that normally
+    // open via NDK. Keep the ordinary picker and any newer output choice intact.
+    private Capabilities savedPair(Lens lens,String key,Job job) {
+        Capabilities raw=FlashSelection.outputs(inventory.flashEntry(lens),lens.openId,lens.id,
+                size->FlashRoute.maps(lens,size.width,size.height));
+        if (raw==null) return null;
+        List<Stream> pairs=new ArrayList<>();
+        for (Stream s:raw.streams) {
+            Geometry g=s.geometry;
+            if (key.startsWith(FlashSetup.lens(lens.routeId())+g.raw.width+"x"+g.raw.height+
+                    "."+g.preview.width+"x"+g.preview.height+".")) pairs.add(s);
+        }
+        if (pairs.isEmpty()) return null;
+        Capabilities exact=new Capabilities(raw.lensId,raw.route,raw.manual,raw.front,raw.max,pairs);
+        Selection choice=inventory.pick(lens,job,exact,DEFAULT,PowerInventory.resources(a));
+        if (choice.chosen==null) return null;
+        outputId=choice.chosen.stream.outputId;
+        return exact;
+    }
     private int plan() {
+        if (flash!=null) flash.routeChanged();
         planRefusal=null;
         CameraPower p=a.engine.power;
         p.desired=null;
@@ -213,10 +274,21 @@ final class PowerPanel {
         measurement=null;
         int mode=a.captureMode;
         Capabilities request=explicit;
+        flashLens=a.lens;
+        p.flashPinned=pinNext;
+        pinNext=false;
         explicit=null;
         if (mode==7 || mode==9) return 0;
         Capabilities current=inventory.route(a.lens,null);
         Job job=job(mode);
+        if (mode==0 && FlashSetup.preferred(history.prefs.getAll(),a.lens.routeId())!=null) {
+            if (flash==null) flash=new FlashPanel(a,this);
+            String key=history.preferred(a.lens.routeId());
+            if (request==null && key!=null && !flash.startup.disconnected && FlashUsb.available(a)) {
+                request=savedPair(a.lens,key,job);
+                p.flashPinned=request!=null;
+            }
+        }
         String wanted=request==null ? inventory.preferred(a.lens,job.mode) : outputId;
         if (request==null && mode!=10 && mode!=11) {
             if (current==null || !prefs.contains(current.lensKey(Mode.SINGLE_RAW))) return 0;
@@ -243,7 +315,7 @@ final class PowerPanel {
         p.backend=c.lens.route.openingBackend;
         p.desired=c;
         opening=a.engine.requestedOpen+1;
-        if (request!=null && c.stream.outputId.equals(outputId)) pending=s;
+        if (!p.flashPinned && request!=null && c.stream.outputId.equals(outputId)) pending=s;
         if (!c.stream.outputId.equals(wanted)) {
             String why=s.rejected.isEmpty() ? "所选输出不可用" : refusal(s);
             toast(why+"，改用 "+c.stream.geometry.raw.width+" × "+c.stream.geometry.raw.height);
@@ -263,6 +335,7 @@ final class PowerPanel {
         }
         p.pending=null;
         p.update();
+        if (p.flash!=null) p.flash.configured();
     }
 
     static String problem(MainActivity a) {
@@ -278,10 +351,13 @@ final class PowerPanel {
     }
 
     static boolean hold(MainActivity a) {
+        if (a.power!=null && a.power.flash!=null && a.power.flash.blockShutter()) return true;
         if (a.engine==null || !a.cameraReady) return false;
         PowerPanel p=a.power;
         CameraPower power=a.engine.power;
         int mode=a.powerShotMode();
+        // Applied flash requests explicitly set sensor exposure and suspend ambient metering.
+        if (p.flash!=null && p.flash.armed()) return false;
         String why=RawTransaction.problem(power.opened,p.options,mode,a.manual);
         if (why==null && (mode==10 || mode==11)) why=problem(a);
         if (why!=null) { p.toast(why+"。请在拍摄设置中调整"); return true; }
@@ -376,6 +452,7 @@ final class PowerPanel {
     }
 
     private void open() {
+        if (flash!=null && flash.blockShutter()) return;
         if (sheet!=null && sheet.isShowing()) return;
         Dialog dialog=sheet=new Dialog(a,android.R.style.Theme_Material_Dialog_NoActionBar);
         ScrollView scroll=new ScrollView(a);
@@ -393,6 +470,12 @@ final class PowerPanel {
         header.addView(close);
         body.addView(header);
         action(body,"处理与恢复",v->new ProcessingPanel(this,a).open());
+        action(body,"外部引闪 · X3-C",v->{
+            if (a.engine==null || a.engine.busy || !a.resumed) { toast("请等待相机空闲"); return; }
+            dialog.dismiss();
+            if (flash==null) flash=new FlashPanel(a,this);
+            flash.open();
+        });
         section(body,"曝光保护");
         RadioGroup group=new RadioGroup(a);
         String[] names={"标准","高光优先","严格高光保护"};
@@ -418,6 +501,11 @@ final class PowerPanel {
         Runnable explain=()->{
             CameraPower.Opened o=a.engine==null ? null : a.engine.power.opened;
             int shotMode=a.powerShotMode();
+            if (flash!=null && flash.armed()) {
+                compatibility.setText("X3-C 主快门引闪已启用 · 固定曝光，暂不执行高光保护");
+                compatibility.setTextColor(0xffffd272);
+                return;
+            }
             String why=RawTransaction.problem(o,options,shotMode,a.manual);
             String lock="";
             if (options.forceBaseIso && o!=null && o.lens.characteristics!=null) {

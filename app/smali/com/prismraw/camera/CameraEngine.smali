@@ -220,7 +220,7 @@
 
 .field private final previewReadback:Ljava/util/concurrent/atomic/AtomicBoolean;
 
-.field private previewSurface:Landroid/view/Surface;
+.field previewSurface:Landroid/view/Surface;
 
 .field private publishingBurst:Z
 
@@ -6729,6 +6729,14 @@
 
 .method private directAlternative(Lcom/prismraw/camera/CameraEngine$Lens;)Lcom/prismraw/camera/CameraEngine$Lens;
     .locals 5
+    # A flash selection must never retry through another Camera2 owner.
+    iget-object v0, p0, Lcom/prismraw/camera/CameraEngine;->power:Lcom/prismraw/camera/CameraPower;
+    iget-boolean v0, v0, Lcom/prismraw/camera/CameraPower;->flashPinned:Z
+    if-eqz v0, :allow_route_retry
+    const/4 v0, 0x0
+    return-object v0
+    :allow_route_retry
+
 
     .line 573
     iget-object v0, p1, Lcom/prismraw/camera/CameraEngine$Lens;->id:Ljava/lang/String;
@@ -8976,6 +8984,14 @@
 
 .method private nextRoute()Lcom/prismraw/camera/CameraEngine$Lens;
     .locals 4
+    # A flash selection must never retry through another Camera2 owner.
+    iget-object v0, p0, Lcom/prismraw/camera/CameraEngine;->power:Lcom/prismraw/camera/CameraPower;
+    iget-boolean v0, v0, Lcom/prismraw/camera/CameraPower;->flashPinned:Z
+    if-eqz v0, :allow_route_retry
+    const/4 v0, 0x0
+    return-object v0
+    :allow_route_retry
+
 
     .line 566
     iget-object v0, p0, Lcom/prismraw/camera/CameraEngine;->physicalRouteBeforeDirect:Lcom/prismraw/camera/CameraEngine$Lens;
@@ -15881,6 +15897,7 @@
     invoke-virtual {v10, v11}, Landroid/os/Handler;->post(Ljava/lang/Runnable;)Z
 
     .line 2395
+    invoke-static {v9}, Lcom/prismraw/camera/FlashCapture;->saved(Lcom/prismraw/camera/CameraEngine;)V
     invoke-static {v9}, Lcom/prismraw/camera/Processing;->saved(Lcom/prismraw/camera/CameraEngine;)V
     invoke-direct/range {p0 .. p0}, Lcom/prismraw/camera/CameraEngine;->clearPending()V
 
@@ -19553,7 +19570,7 @@
 
     iget-object p1, p0, Lcom/prismraw/camera/CameraEngine;->lens:Lcom/prismraw/camera/CameraEngine$Lens;
 
-    invoke-virtual {p1}, Lcom/prismraw/camera/CameraEngine$Lens;->maxShutter()J
+    invoke-static {p0, p1}, Lcom/prismraw/camera/CameraPower;->manualLimit(Lcom/prismraw/camera/CameraEngine;Lcom/prismraw/camera/CameraEngine$Lens;)J
 
     move-result-wide p1
 
@@ -21680,5 +21697,11 @@
 .method final powerFailN7(Ljava/lang/String;)V
     .locals 0
     invoke-direct {p0, p1}, Lcom/prismraw/camera/CameraEngine;->failN7Capture(Ljava/lang/String;)V
+    return-void
+.end method
+
+.method final flashFocus(Ljava/lang/Runnable;)V
+    .locals 0
+    invoke-direct {p0, p1}, Lcom/prismraw/camera/CameraEngine;->captureAfterFocus(Ljava/lang/Runnable;)V
     return-void
 .end method

@@ -147,6 +147,7 @@ final class RawTransaction implements MeteredCapture.Listener {
 
     // Enter after the engine has checked equality of image and physical result timestamps.
     static boolean pair(CameraEngine e) {
+        if (e.power.flash!=null) return e.power.flash.pair();
         RawTransaction shot=e.power.shot;
         if (shot==null || shot.saved!=null) return false;
         Image image=e.pendingImage;
@@ -218,6 +219,7 @@ final class RawTransaction implements MeteredCapture.Listener {
     }
 
     static RawStore.Saved saved(CameraEngine e) {
+        if (e.power.flash!=null) return e.power.flash.saved;
         return e.power.shot==null ? null : e.power.shot.saved;
     }
 
@@ -339,12 +341,14 @@ final class RawTransaction implements MeteredCapture.Listener {
     static void metadata(CameraEngine e,JSONObject data) {
         RawTransaction t=e.power.shot;
         try {
+            if (e.power.flash!=null) data.put("externalFlash",e.power.flash.audit());
             if (!e.jpegMode) data.put(ProcessingPolicy.KEY,e.power.shotPolicy.name());
             if (t!=null) data.put("rawMetering",t.audit);
         } catch (JSONException ignored) {}
     }
 
     static void cancel(CameraEngine e) {
+        if (e.power.flash!=null) e.power.flash.retire();
         RawTransaction t=e.power.shot;
         if (t==null) return;
         e.power.shot=null;

@@ -619,6 +619,11 @@
 
     move-result v1
 
+    # A verified flash launch followed by an OS-confirmed clean exit is not
+    # a startup failure. Keep ENTER and the ordinary recovery policy intact.
+    invoke-static {p0, v1, v9, v10}, Lcom/prismraw/camera/FlashPanel;->recovery(Landroid/app/Activity;IJ)I
+    move-result v1
+
     goto :goto_1
 
     :cond_3

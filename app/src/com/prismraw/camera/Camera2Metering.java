@@ -122,7 +122,7 @@ final class Camera2Metering {
     }
 
     // Both Camera2 black vectors use the sensor's 2x2 row order, even for an active-only plane.
-    private static RawClipping.Black black(CameraCharacteristics camera,CaptureResult result,
+    static RawClipping.Black black(CameraCharacteristics camera,CaptureResult result,
                                           RawLayout.Cfa sensor,int white) {
         try {
             RawClipping.Black dynamic=RawClipping.Black.from(sensor,white,
@@ -138,7 +138,7 @@ final class Camera2Metering {
         } catch (RuntimeException missing) { return null; }
     }
 
-    private static RawLayout.Cfa sensorCfa(CameraCharacteristics camera) throws IOException {
+    static RawLayout.Cfa sensorCfa(CameraCharacteristics camera) throws IOException {
         Integer pattern=camera.get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT);
         if (pattern==null) throw new IOException("Missing sensor CFA");
         switch (pattern) {
@@ -150,7 +150,7 @@ final class Camera2Metering {
         }
     }
 
-    private static RawLayout layout(Image image, Image.Plane plane, CameraCharacteristics camera,
+    static RawLayout layout(Image image, Image.Plane plane, CameraCharacteristics camera,
                                     CaptureResult result, RawLayout.Cfa cfa) throws IOException {
         if (Build.VERSION.SDK_INT >= 31) {
             Integer mode = result.get(CaptureResult.SENSOR_PIXEL_MODE);

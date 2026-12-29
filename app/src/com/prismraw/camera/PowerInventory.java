@@ -157,6 +157,16 @@ final class PowerInventory {
         return null;
     }
 
+    private final Map<Lens,Capabilities> explicitFlash=new IdentityHashMap<>();
+
+    Capabilities flashEntry(Lens lens) {
+        Capabilities existing=route(lens,OpeningBackend.CAMERA2);
+        if (existing!=null) return existing;
+        Route direct=FlashSelection.direct(lens.openId,lens.id,lens.javaAvailable(),a.engine.safeModeLensEnumeration);
+        if (direct==null || lenses.containsKey(direct) && lenses.get(direct)!=lens) return null;
+        return explicitFlash.computeIfAbsent(lens,l->capabilities(l,direct));
+    }
+
     private final class Store implements Preferences {
         final SharedPreferences.Editor edit=prefs.edit();
         public String get(String key) { return prefs.getString(key,null); }

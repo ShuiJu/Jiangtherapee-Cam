@@ -30,6 +30,10 @@ class MainActivity extends Activity {
         native void showFocus(float x,float y,int color,long delay);
         native void clearFocusMark();
     }
+    native CaptureStyles.Shot flashStyle();
+    native void flashRefresh();
+    int requestedIso;
+    long requestedTime;
     native void powerStart();
     native int powerFrames(int mode);
     native int powerShotMode();
@@ -107,6 +111,9 @@ class CameraEngine {
     java.util.concurrent.ExecutorService burstWriter;
     native void focusAt(Lens lens,float x,float y,float aspect,java.util.function.Consumer<Boolean> listener);
     native void powerPreview() throws CameraAccessException;
+    android.view.Surface previewSurface;
+    native void flashFocus(Runnable task);
+    native void manualExposure(boolean on,int iso,long time);
     native void powerUpdate();
     native void powerFail(String reason);
     native void powerFailN7(String reason);

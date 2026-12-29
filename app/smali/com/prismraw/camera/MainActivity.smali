@@ -182,9 +182,9 @@
 
 .field private rawViewfinder:Landroid/widget/ImageView;
 
-.field private requestedIso:I
+.field requestedIso:I
 
-.field private requestedTime:J
+.field requestedTime:J
 
 .field private resolution:Landroid/widget/TextView;
 
@@ -2926,7 +2926,7 @@
 
     iget-object v0, p0, Lcom/prismraw/camera/MainActivity;->lens:Lcom/prismraw/camera/CameraEngine$Lens;
 
-    invoke-virtual {v0}, Lcom/prismraw/camera/CameraEngine$Lens;->maxShutter()J
+    invoke-static {p0, v0}, Lcom/prismraw/camera/FlashPanel;->manualLimit(Lcom/prismraw/camera/MainActivity;Lcom/prismraw/camera/CameraEngine$Lens;)J
 
     move-result-wide v4
 
@@ -3058,7 +3058,7 @@
 
     iget-object v0, p0, Lcom/prismraw/camera/MainActivity;->lens:Lcom/prismraw/camera/CameraEngine$Lens;
 
-    invoke-virtual {v0}, Lcom/prismraw/camera/CameraEngine$Lens;->maxShutter()J
+    invoke-static {p0, v0}, Lcom/prismraw/camera/FlashPanel;->manualLimit(Lcom/prismraw/camera/MainActivity;Lcom/prismraw/camera/CameraEngine$Lens;)J
 
     move-result-wide v2
 
@@ -3097,6 +3097,7 @@
     iget-wide v2, p0, Lcom/prismraw/camera/MainActivity;->requestedTime:J
 
     invoke-virtual {p1, v1, v0, v2, v3}, Lcom/prismraw/camera/CameraEngine;->manualExposure(ZIJ)V
+    invoke-static {p0}, Lcom/prismraw/camera/FlashPanel;->settingsChanged(Lcom/prismraw/camera/MainActivity;)V
 
     .line 558
     :goto_3
@@ -5386,6 +5387,7 @@
     iget-wide v3, p0, Lcom/prismraw/camera/MainActivity;->currentTime:J
 
     invoke-virtual {v1, v0, v2, v3, v4}, Lcom/prismraw/camera/CameraEngine;->manualExposure(ZIJ)V
+    invoke-static {p0}, Lcom/prismraw/camera/FlashPanel;->settingsChanged(Lcom/prismraw/camera/MainActivity;)V
 
     iget-object v1, p0, Lcom/prismraw/camera/MainActivity;->engine:Lcom/prismraw/camera/CameraEngine;
 
@@ -5949,7 +5951,7 @@
 
     iget-object v1, p0, Lcom/prismraw/camera/MainActivity;->lens:Lcom/prismraw/camera/CameraEngine$Lens;
 
-    invoke-virtual {v1}, Lcom/prismraw/camera/CameraEngine$Lens;->maxShutter()J
+    invoke-static {p0, v1}, Lcom/prismraw/camera/FlashPanel;->manualLimit(Lcom/prismraw/camera/MainActivity;Lcom/prismraw/camera/CameraEngine$Lens;)J
 
     move-result-wide v3
 
@@ -5981,7 +5983,7 @@
 
     iget-object v0, p0, Lcom/prismraw/camera/MainActivity;->lens:Lcom/prismraw/camera/CameraEngine$Lens;
 
-    invoke-virtual {v0}, Lcom/prismraw/camera/CameraEngine$Lens;->maxShutter()J
+    invoke-static {p0, v0}, Lcom/prismraw/camera/FlashPanel;->manualLimit(Lcom/prismraw/camera/MainActivity;Lcom/prismraw/camera/CameraEngine$Lens;)J
 
     move-result-wide v0
 
@@ -8191,6 +8193,11 @@
 
     .line 786
     :cond_b
+    # Single-frame path only, after normal readiness, feedback and instant-style checks.
+    invoke-static {p0}, Lcom/prismraw/camera/FlashPanel;->mainShutter(Lcom/prismraw/camera/MainActivity;)Z
+    move-result v0
+    if-nez v0, :goto_1
+
     iget-object v0, p0, Lcom/prismraw/camera/MainActivity;->engine:Lcom/prismraw/camera/CameraEngine;
 
     new-instance v1, Lcom/prismraw/camera/CaptureStyles$Shot;
@@ -11373,8 +11380,12 @@
 
     move-result v0
 
-    if-eqz v0, :cond_3
+    if-nez v0, :explicit_mode
 
+    invoke-static {p0}, Lcom/prismraw/camera/FlashPanel;->launchMode(Lcom/prismraw/camera/MainActivity;)V
+    goto :cond_3
+
+    :explicit_mode
     .line 100
     invoke-virtual {p0}, Lcom/prismraw/camera/MainActivity;->getIntent()Landroid/content/Intent;
 
@@ -11471,6 +11482,7 @@
 
 .method protected onDestroy()V
     .locals 1
+    invoke-static {p0}, Lcom/prismraw/camera/FlashPanel;->destroy(Lcom/prismraw/camera/MainActivity;)V
 
     iget-object v0, p0, Lcom/prismraw/camera/MainActivity;->cameraLaunchRecovery:Lcom/prismraw/camera/CameraSafeMode;
 
@@ -11547,6 +11559,7 @@
 
 .method protected onPause()V
     .locals 3
+    invoke-static {p0}, Lcom/prismraw/camera/FlashPanel;->pause(Lcom/prismraw/camera/MainActivity;)V
 
     invoke-static {p0}, Lcom/prismraw/camera/FirstRun;->detach(Landroid/app/Activity;)V
 
@@ -12997,4 +13010,26 @@
     invoke-direct/range {p0 .. p1}, Lcom/prismraw/camera/MainActivity;->preferredOutput(Lcom/prismraw/camera/CameraEngine$Lens;)Ljava/lang/String;
     move-result-object v0
     return-object v0
+.end method
+
+.method final flashStyle()Lcom/prismraw/camera/CaptureStyles$Shot;
+    .locals 4
+    invoke-direct {p0}, Lcom/prismraw/camera/MainActivity;->activeSingleStyle()I
+    move-result v0
+    iget v1, p0, Lcom/prismraw/camera/MainActivity;->filmStock:I
+    invoke-static {p0}, Lcom/prismraw/camera/CaptureStyles;->jtlProfile(Landroid/app/Activity;)Ljava/lang/String;
+    move-result-object v2
+    new-instance v3, Lcom/prismraw/camera/CaptureStyles$Shot;
+    invoke-direct {v3, v0, v1, v2}, Lcom/prismraw/camera/CaptureStyles$Shot;-><init>(IILjava/lang/String;)V
+    return-object v3
+.end method
+
+.method final flashRefresh()V
+    .locals 1
+    iget-object v0, p0, Lcom/prismraw/camera/MainActivity;->parameter:Ljava/lang/String;
+    if-eqz v0, :refresh
+    invoke-direct {p0, v0}, Lcom/prismraw/camera/MainActivity;->selectParameter(Ljava/lang/String;)V
+    :refresh
+    invoke-direct {p0}, Lcom/prismraw/camera/MainActivity;->refreshCaptureControls()V
+    return-void
 .end method

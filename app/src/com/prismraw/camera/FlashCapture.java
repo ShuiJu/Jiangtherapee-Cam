@@ -1,0 +1,328 @@
+package com.prismraw.camera;
+
+import android.graphics.ImageFormat;
+import android.hardware.camera2.*;
+import android.media.Image;
+import android.media.ImageReader;
+import android.os.SystemClock;
+import android.view.Surface;
+import java.io.IOException;
+import java.util.Arrays;
+import java.util.concurrent.CompletableFuture;
+import org.json.JSONObject;
+
+/** One foreground operation. All camera fields and callbacks belong to CameraEngine.worker. */
+final class FlashCapture {
+    static final class Frame implements AutoCloseable {
+        final Image image;
+        final Runnable release;
+        Frame(Image image,Runnable release) { this.image=image; this.release=release; }
+        private boolean closed;
+
+        public synchronized void close() { if (closed) return; closed=true; try { image.close(); } finally { release.run(); } }
+    }
+
+    final CameraEngine e;
+    final CameraPower p;
+    final CameraPower.Opened owner;
+    final FlashUsb usb;
+    final Object link;
+    final CaptureStyles.Shot style;
+    private ImageReader reader;
+    private volatile FlashShot active;
+    private volatile boolean stopped;
+    private CompletableFuture<Void> settling;
+    private final CompletableFuture<Void> published=new CompletableFuture<>();
+    private float distance=Float.NaN;
+    private long request;
+    private int iso;
+    private boolean returning,committed;
+    static void saved(CameraEngine engine) {
+        FlashCapture active=engine.power.flash;
+        if (active!=null) active.committed=true;
+    }
+    RawStore.Saved saved;
+
+    final FlashRoute route;
+    volatile String settleIssue="等待手动预览稳定超时";
+    volatile Long previewSkew;
+    volatile long previewExposure;
+
+    FlashCapture(CameraEngine engine,FlashUsb transport,CaptureStyles.Shot style,FlashShot calibration) {
+        e=engine; p=e.power; route=new FlashRoute(e); owner=route.opened; usb=transport; link=usb.identity(); this.style=style;
+        if (calibration!=null) {
+            if (!route.same(calibration) || calibration.link!=link) throw new IllegalStateException("请重新校准");
+            distance=calibration.focus;
+        }
+    }
+
+    static long now() { return SystemClock.elapsedRealtimeNanos(); }
+
+    private boolean current() {
+        return !stopped && p.flash==this && p.current(owner) && reader==e.reader && e.busy &&
+                route.revision==owner.physicalRevision && java.util.Objects.equals(route.physical,p.physical);
+    }
+    private boolean owns(FlashShot s) {
+        return current() && active==s && s.sequence==e.captureSequence;
+    }
+    void disarm() {
+        synchronized (FlashGate.LOCK) {
+            stopped=true;
+            FlashShot s=active;
+            if (s!=null) s.permit.cancel();
+        }
+    }
+
+    void cancel() {
+        disarm();
+        e.worker.post(()->{
+            if (settling!=null) fail(settling,"已取消");
+            if (active!=null) failed(active,"已取消");
+        });
+    }
+
+    CompletableFuture<Void> settle(long exposure,int sensitivity) {
+        CompletableFuture<Void> ready=new CompletableFuture<>();
+        e.worker.post(()->{
+            if (stopped || !p.current(owner)) { fail(ready,"相机会话已变更"); return; }
+            Runnable begin=()->{
+                if (stopped || ready.isDone()) return;
+                try {
+                    if (p.flash!=this) {
+                        String problem=FlashRoute.problem(e);
+                        if (problem!=null) throw new IOException(problem);
+                        if (p.flash!=null || p.shot!=null || e.busy || e.n7CapturePending || e.burstWriting ||
+                                p.single!=null || p.leases.inUse(e.reader) || e.pendingImage!=null ||
+                                e.pendingResult!=null) throw new IOException("相机忙");
+                        reader=e.reader;
+                        if (reader.getImageFormat()!=ImageFormat.RAW_SENSOR || reader.getWidth()!=owner.stream.raw.getWidth() ||
+                                reader.getHeight()!=owner.stream.raw.getHeight()) throw new IOException("RAW 通道不匹配");
+                        if (route.fixed) distance=0;
+                        if (!Float.isFinite(distance)) {
+                            Float d=e.repeating.get(CaptureRequest.LENS_FOCUS_DISTANCE);
+                            if (!Integer.valueOf(0).equals(e.repeating.get(CaptureRequest.CONTROL_AF_MODE))
+                                    || d==null) d=p.previewDistance;
+                            if (d==null || !Float.isFinite(d) || d<0) throw new IOException("请先合焦");
+                            distance=d;
+                        }
+                        p.flash=this;
+                        e.busy=true;
+                    }
+                    if (!route.accepts(exposure,sensitivity)) throw new IOException("快门或 ISO 超出传感器范围");
+                    settleIssue="等待手动预览稳定超时";
+                    previewSkew=null;
+                    request=exposure; iso=sensitivity; settling=ready;
+                    CaptureRequest preview=build(ready,false);
+                    owner.session.setRepeatingRequest(preview,new CameraCaptureSession.CaptureCallback() {
+                        long prev=-1; Long skew;
+                        @Override public void onCaptureCompleted(CameraCaptureSession session,CaptureRequest r,
+                                                                  TotalCaptureResult result) {
+                            if (settling!=ready || !current() || session!=owner.session || r!=preview) return;
+                            CaptureResult sensor=e.powerPhysical(result);
+                            if (!route.matches(result,sensor)) {
+                                fail(ready,"活动镜头改变或缺少所选物理镜头的结果，请重新校准"); disarm(); return;
+                            }
+                            Long time=sensor.get(CaptureResult.SENSOR_EXPOSURE_TIME);
+                            Integer actual=sensor.get(CaptureResult.SENSOR_SENSITIVITY);
+                            Long readout=sensor.get(CaptureResult.SENSOR_ROLLING_SHUTTER_SKEW);
+                            String why=time==null?"预览缺少传感器曝光时间":
+                                    actual==null?"预览缺少传感器 ISO":
+                                    Math.abs(time-request)>FlashScanPolicy.Q?"预览曝光时间与请求不符："+time+" ns":
+                                    actual!=iso?"预览 ISO 与请求不符："+actual:
+                                    readout!=null && readout<0?"预览滚动快门偏斜无效":null;
+                            if (why!=null) {
+                                settleIssue=why; prev=-1;
+                                if (ready.isDone()) disarm();
+                                return;
+                            }
+                            // Some HALs omit keys from the catalog or preview. Probe only with dry RAW.
+                            if (ready.isDone()) {
+                                if (time!=prev || !java.util.Objects.equals(readout,skew)) disarm();
+                                return;
+                            }
+                            if (prev==time && java.util.Objects.equals(skew,readout)) {
+                                previewExposure=time;
+                                previewSkew=readout;
+                                ready.complete(null);
+                            }
+                            prev=time; skew=readout;
+                        }
+                    },e.worker);
+                } catch (Exception ex) { ready.completeExceptionally(ex); }
+            };
+            if (p.flash==this) begin.run(); else e.flashFocus(begin);
+        });
+        return ready;
+    }
+
+    private CaptureRequest build(Object tag,boolean raw) throws CameraAccessException {
+        CaptureRequest.Builder b=e.powerRequest(CameraDevice.TEMPLATE_PREVIEW);
+        b.addTarget(e.previewSurface);
+        if (raw) b.addTarget(reader.getSurface());
+        e.powerApply(b);
+        CameraPower.still(e,b);
+        b.set(CaptureRequest.CONTROL_MODE,CaptureRequest.CONTROL_MODE_AUTO);
+        b.set(CaptureRequest.CONTROL_AE_MODE,CaptureRequest.CONTROL_AE_MODE_OFF);
+        b.set(CaptureRequest.SENSOR_EXPOSURE_TIME,request);
+        b.set(CaptureRequest.SENSOR_SENSITIVITY,iso);
+        b.set(CaptureRequest.SENSOR_FRAME_DURATION,route.frameNs(request));
+        b.set(CaptureRequest.CONTROL_AF_MODE,CaptureRequest.CONTROL_AF_MODE_OFF);
+        if (!route.fixed) b.set(CaptureRequest.LENS_FOCUS_DISTANCE,distance);
+        if (android.os.Build.VERSION.SDK_INT>=30 &&
+                route.sensor.getAvailableCaptureRequestKeys().contains(CaptureRequest.CONTROL_ZOOM_RATIO))
+            b.set(CaptureRequest.CONTROL_ZOOM_RATIO,1f);
+        b.set(CaptureRequest.FLASH_MODE,CaptureRequest.FLASH_MODE_OFF);
+        b.set(CaptureRequest.CONTROL_ENABLE_ZSL,false);
+        b.setTag(tag);
+        return b.build();
+    }
+
+    void capture(FlashShot s,FlashShot base) {
+        e.worker.post(()->{
+            try {
+                if (!current() || s.requestedE!=request || s.iso!=iso || !s.permit.active(now()) ||
+                        (s.sync && (base==null || base.link!=link || !route.same(base) || link==null ||
+                        previewSkew==null || previewSkew!=base.skew ||
+                        base.iso!=iso || base.requestedE!=request || distance!=base.focus)))
+                    throw new IOException("校准或会话失效");
+                active=s; s.sequence=++e.captureSequence;
+                s.focus=distance; s.owner=owner; s.link=link; s.physical=route.physical;
+                s.revision=route.revision;
+                Burst burst=new Burst(s,base);
+                owner.session.captureBurst(Arrays.asList(burst.a,burst.b,burst.target),burst,e.worker);
+            } catch (Exception ex) { failed(s,ex.toString()); }
+        });
+    }
+
+    private final class Burst extends CameraCaptureSession.CaptureCallback {
+        final FlashShot shot,cal;
+        final CaptureRequest a,b,target;
+        Burst(FlashShot s,FlashShot base) throws CameraAccessException {
+            shot=s; cal=base;
+            a=build(s.id+"/A",false); b=build(s.id+"/B",false); target=build(s.id+"/RAW",true);
+        }
+        private boolean valid(CameraCaptureSession session) { return owner.session==session && owns(shot); }
+        @Override public void onCaptureStarted(CameraCaptureSession session,CaptureRequest r,long ns,long frame) {
+            long arrival=now();
+            if (!valid(session)) return;
+            FlashShot s=shot;
+            if (ns<=0 || ns>arrival) { failed(s,"传感器时钟错误"); return; }
+            if (r==a && s.lead==0) {
+                s.lead=ns; s.leadArrival=arrival; s.leadFrame=frame;
+                if (!s.sync) return;
+                s.predicted=ns+cal.calibratedLead;
+                s.plan=new FlashTiming(s.predicted,cal.exposure,cal.skew,s.latency);
+                s.scheduled=true;
+                usb.send(s.plan,s.permit,()->owns(s) && link==usb.identity() && s.permit.active(now()),s.tx::complete);
+            } else if (r==b && s.second==0 && frame==s.leadFrame+1 && ns>s.lead) {
+                s.second=ns; s.secondArrival=arrival;
+            } else if (r==target && s.start==0 && frame==s.leadFrame+2 && s.second>0 && ns>s.second) {
+                s.start=ns; s.arrival=arrival; s.frameNumber=frame;
+                e.latestCaptureTimestamp=Math.max(e.latestCaptureTimestamp,ns);
+            } else failed(s,"预测序列错误");
+        }
+        @Override public void onCaptureCompleted(CameraCaptureSession session,CaptureRequest r,TotalCaptureResult result) {
+            if (!valid(session)) return;
+            CaptureResult sensor=e.powerPhysical(result);
+            if (!route.matches(result,sensor)) { failed(shot,"活动镜头已改变"); return; }
+            Long duration=sensor.get(CaptureResult.SENSOR_FRAME_DURATION);
+            if (duration==null || duration<=0) { failed(shot,"拍摄结果缺少有效帧时长"); return; }
+            Long timestamp=sensor.get(CaptureResult.SENSOR_TIMESTAMP);
+            long expected=r==a?shot.lead:r==b?shot.second:shot.start;
+            if (timestamp==null || timestamp!=expected) { failed(shot,"拍摄结果传感器时间戳缺失或不匹配"); return; }
+            if (r==a) shot.firstDuration=duration;
+            else if (r==b) shot.secondDuration=duration;
+            else if (r==target && shot.start>0 && result.getFrameNumber()==shot.frameNumber &&
+                    shot.firstDuration>0 && shot.secondDuration>0 && shot.result==null) {
+                shot.result=e.pendingResult=sensor;
+                e.powerWrite();
+            } else failed(shot,"目标帧不匹配");
+        }
+        @Override public void onCaptureFailed(CameraCaptureSession c,CaptureRequest r,CaptureFailure f) {
+            if (valid(c)) failed(shot,"请求失败 "+f.getReason());
+        }
+        @Override public void onCaptureSequenceAborted(CameraCaptureSession c,int id) {
+            if (valid(c)) failed(shot,"序列中止");
+        }
+        @Override public void onCaptureBufferLost(CameraCaptureSession c,CaptureRequest r,Surface surface,long frame) {
+            if (valid(c)) failed(shot,"丢失图像");
+        }
+    }
+
+    private static void fail(CompletableFuture<?> future,String reason) {
+        future.completeExceptionally(new IOException(reason));
+    }
+    private void failed(FlashShot s,String reason) {
+        s.permit.cancel();
+        if (!s.scheduled) s.tx.complete(new FlashUsb.Transfer("CANCELLED",reason));
+        fail(s.frame,reason);
+    }
+
+    boolean pair() {
+        Image image=e.pendingImage;
+        CaptureResult result=e.pendingResult;
+        e.pendingImage=null; e.pendingResult=null;
+        FlashShot s=active;
+        if (s==null || !owns(s) || result!=s.result) { image.close(); return true; }
+        s.imageTime=image.getTimestamp();
+        Frame f=new Frame(image,p.leases.retain(reader));
+        if (!s.frame.complete(f)) f.close();
+        return true;
+    }
+
+    // The serial scan thread owns the leased frame until the writer returns.
+    void publish(FlashShot s,Frame frame) throws Exception {
+        CompletableFuture<Integer> orientation=new CompletableFuture<>();
+        e.worker.post(()->{
+            if (!owns(s)) { fail(orientation,"已取消保存"); return; }
+            e.captureStyle=style;
+            Processing.single(e);
+            if (Processing.writing(e)) orientation.complete(e.powerOrientation());
+            else fail(orientation,"无法开始写入");
+        });
+        int angle=orientation.get(3,java.util.concurrent.TimeUnit.SECONDS);
+        RawStore.Saved output=RawStore.write(e.context,frame.image,owner.lens.characteristics,s.result,
+                angle,CaptureStyles.instantPreset(style.style)==null,false);
+        s.name=output.name;
+        e.worker.post(()->{
+            if (p.flash!=this || !p.current(owner) || active!=s) { fail(published,"写入期间会话关闭"); return; }
+            saved=output;
+            returning=true;
+            e.pendingResult=s.result;
+            e.powerWrite();
+            if (p.single==null && p.flash==null && committed) published.complete(null);
+            else fail(published,"写入结果待确认");
+        });
+        published.get(6,java.util.concurrent.TimeUnit.SECONDS);
+    }
+
+    JSONObject audit() { return active.summary(); }
+
+    void retire() {
+        disarm();
+        if (settling!=null) fail(settling,"相机已关闭");
+        if (active!=null) failed(active,"相机已关闭");
+        if (!returning) fail(published,"写入状态未知");
+        if (p.flash==this) p.flash=null;
+    }
+
+    CompletableFuture<Boolean> restore() {
+        disarm();
+        CompletableFuture<Boolean> restored=new CompletableFuture<>();
+        e.worker.post(()->{
+            if (p.flash==this) {
+                retire();
+                if (e.pendingImage!=null) e.pendingImage.close();
+                e.pendingImage=null; e.pendingResult=null;
+                Processing.cleared(e);
+                e.captureStyle=null; e.busy=false;
+            }
+            if (!p.current(owner) || e.busy) { restored.complete(false); return; }
+            p.restorePhysical=route.physical;
+            p.restored=restored;
+            p.restoreAfter=now();
+            e.powerUpdate();
+        });
+        return restored;
+    }
+}

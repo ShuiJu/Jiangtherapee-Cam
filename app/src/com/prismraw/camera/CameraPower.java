@@ -17,6 +17,9 @@ final class CameraPower {
         final int generation, request, depth;
         final boolean jpeg;
         final Camera2PointAf af;
+        volatile String flashRefusal;
+        volatile long physicalRevision;
+        volatile boolean previewSeen;
 
         Opened(CameraEngine e) {
             session=e.session;
@@ -57,6 +60,17 @@ final class CameraPower {
     private Runnable timeout;
     private Runnable waiting;
     RawTransaction shot;
+    volatile FlashCapture flash;
+    volatile long appliedNs;
+    static long manualLimit(CameraEngine e,CameraEngine.Lens lens) {
+        return Math.max(lens.maxShutter(),e.power.appliedNs);
+    }
+    volatile boolean flashPinned;
+    volatile String physical;
+    volatile Float previewDistance;
+    long restoreAfter;
+    String restorePhysical;
+    java.util.concurrent.CompletableFuture<Boolean> restored;
     ProcessingModel.Job single;
     ExecutorService scanner;
     final ReaderLeases leases=new ReaderLeases();
@@ -66,7 +80,7 @@ final class CameraPower {
     static void opened(CameraEngine e) {
         CameraPower p=e.power;
         p.clear();
-        p.lastFrame=-1;
+        p.restored=null; p.lastFrame=-1; p.physical=null; p.previewDistance=null;
         p.opened=new Opened(e);
     }
 
@@ -124,7 +138,30 @@ final class CameraPower {
     static void observe(CameraEngine e, CaptureRequest request, CaptureResult result) {
         CameraPower p=e.power;
         Opened o=p.opened;
-        if (!p.current(o) || o.af==null) return;
+        if (!p.current(o)) return;
+        String active=result.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID);
+        boolean changed=!java.util.Objects.equals(p.physical,active);
+        if (changed) {
+            p.physical=active;
+            o.physicalRevision++;
+        }
+        if (changed || !o.previewSeen) {
+            o.previewSeen=true;
+            PowerPanel panel=p.ui;
+            if (panel!=null) e.main.post(panel::physicalChanged);
+        }
+        Integer af=result.get(CaptureResult.CONTROL_AF_STATE);
+        if (af==null || af==0 || af==2 || af==4) p.previewDistance=result.get(CaptureResult.LENS_FOCUS_DISTANCE);
+        if (p.restored!=null) {
+            Long ns=result.get(CaptureResult.SENSOR_TIMESTAMP);
+            if (ns!=null && ns>p.restoreAfter && e.repeating!=null &&
+                    java.util.Objects.equals(p.physical,p.restorePhysical) &&
+                    java.util.Objects.equals(request.get(CaptureRequest.CONTROL_AE_MODE),
+                        e.repeating.get(CaptureRequest.CONTROL_AE_MODE))) {
+                p.restored.complete(true); p.restored=null;
+            }
+        }
+        if (o.af==null) return;
         p.lastFrame=Math.max(p.lastFrame,result.getFrameNumber());
         PointAfController.State before=p.focus.state();
         if (!o.af.observe(p.focus,o.session,o.generation,request,result) || before==p.focus.state()) return;
@@ -251,6 +288,7 @@ final class CameraPower {
 
     static void retire(CameraEngine e) {
         CameraPower p=e.power;
+        p.appliedNs=0;
         p.opened=null;
         RawTransaction.cancel(e);
         if (e.reader!=null) p.leases.retire(e.reader,e.reader::close);
