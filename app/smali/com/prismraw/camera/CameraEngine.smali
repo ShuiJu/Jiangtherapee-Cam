@@ -3232,6 +3232,7 @@
 
     iget-object v1, p0, Lcom/prismraw/camera/CameraEngine;->worker:Landroid/os/Handler;
 
+    invoke-static {}, Lcom/prismraw/camera/SingleDng;->submitting()V
     invoke-virtual {v0, p1, v4, v1}, Landroid/hardware/camera2/CameraCaptureSession;->capture(Landroid/hardware/camera2/CaptureRequest;Landroid/hardware/camera2/CameraCaptureSession$CaptureCallback;Landroid/os/Handler;)I
     :try_end_2
     .catch Ljava/lang/Exception; {:try_start_2 .. :try_end_2} :catch_1
@@ -4892,6 +4893,10 @@
     iget-boolean v1, v13, Lcom/prismraw/camera/CameraEngine;->burstOutput:Z
 
     if-nez v1, :cond_8
+
+    invoke-static {v13, v6}, Lcom/prismraw/camera/CameraPower;->previewFps(Lcom/prismraw/camera/CameraEngine;Lcom/prismraw/camera/CameraCatalog$Stream;)Landroid/util/Range;
+    move-result-object v5
+    if-nez v5, :goto_2
 
     iget-object v1, v13, Lcom/prismraw/camera/CameraEngine;->output:Lcom/prismraw/camera/CameraCatalog$Output;
 
@@ -10704,6 +10709,13 @@
     .line 282
     invoke-direct {p0}, Lcom/prismraw/camera/CameraEngine;->closeWorker()V
 
+    # A new selection or pause can arrive during the blocking HAL disconnect.
+    iget v0, p0, Lcom/prismraw/camera/CameraEngine;->currentOpen:I
+    iget v1, p0, Lcom/prismraw/camera/CameraEngine;->requestedOpen:I
+    if-eq v0, v1, :still_requested
+    return-void
+
+    :still_requested
     iput-object p2, p0, Lcom/prismraw/camera/CameraEngine;->activeTexture:Landroid/graphics/SurfaceTexture;
 
     const/4 v0, 0x0
@@ -15059,6 +15071,379 @@
     return-void
 .end method
 
+# Snapshot the same engine metadata before handing off a single DNG or after an inline write.
+.method final singleMetadata(Lorg/json/JSONObject;Ljava/lang/String;)V
+    .locals 11
+    move-object v9, p0
+    move-object v6, p2
+    const/4 v1, 0x0
+    const/4 v2, 0x1
+    move-object v0, p1
+
+    const-string v3, "sensorOutput"
+
+    iget-object v7, v9, Lcom/prismraw/camera/CameraEngine;->output:Lcom/prismraw/camera/CameraCatalog$Output;
+
+    iget-object v7, v7, Lcom/prismraw/camera/CameraCatalog$Output;->id:Ljava/lang/String;
+
+    invoke-virtual {v0, v3, v7}, Lorg/json/JSONObject;->put(Ljava/lang/String;Ljava/lang/Object;)Lorg/json/JSONObject;
+
+    .line 2368
+    move-object v0, p1
+
+    const-string v3, "maximumResolution"
+
+    iget-object v7, v9, Lcom/prismraw/camera/CameraEngine;->activeStream:Lcom/prismraw/camera/CameraCatalog$Stream;
+
+    iget-boolean v7, v7, Lcom/prismraw/camera/CameraCatalog$Stream;->maximumResolution:Z
+
+    invoke-virtual {v0, v3, v7}, Lorg/json/JSONObject;->put(Ljava/lang/String;Z)Lorg/json/JSONObject;
+
+    .line 2369
+    move-object v0, p1
+
+    const-string v3, "hardwareRemosaic"
+
+    iget-boolean v7, v9, Lcom/prismraw/camera/CameraEngine;->remosaicSubmitted:Z
+
+    invoke-virtual {v0, v3, v7}, Lorg/json/JSONObject;->put(Ljava/lang/String;Z)Lorg/json/JSONObject;
+
+    .line 2370
+    iget-object v0, v9, Lcom/prismraw/camera/CameraEngine;->output:Lcom/prismraw/camera/CameraCatalog$Output;
+
+    iget-object v0, v0, Lcom/prismraw/camera/CameraCatalog$Output;->dcg:Lcom/prismraw/camera/VendorDcg;
+
+    if-eqz v0, :cond_e
+
+    .line 2371
+    iget-object v0, v9, Lcom/prismraw/camera/CameraEngine;->output:Lcom/prismraw/camera/CameraCatalog$Output;
+
+    iget-object v0, v0, Lcom/prismraw/camera/CameraCatalog$Output;->dcg:Lcom/prismraw/camera/VendorDcg;
+
+    iget-boolean v0, v0, Lcom/prismraw/camera/VendorDcg;->lofic:Z
+
+    if-eqz v0, :cond_d
+
+    move-object v0, p1
+
+    const-string v3, "requestedLofic"
+
+    invoke-virtual {v0, v3, v2}, Lorg/json/JSONObject;->put(Ljava/lang/String;Z)Lorg/json/JSONObject;
+
+    goto :goto_4
+
+    .line 2372
+    :cond_d
+    move-object v0, p1
+
+    const-string v3, "requestedDcgWord"
+
+    iget-object v7, v9, Lcom/prismraw/camera/CameraEngine;->output:Lcom/prismraw/camera/CameraCatalog$Output;
+
+    iget-object v7, v7, Lcom/prismraw/camera/CameraCatalog$Output;->dcg:Lcom/prismraw/camera/VendorDcg;
+
+    iget v7, v7, Lcom/prismraw/camera/VendorDcg;->word:I
+
+    invoke-virtual {v0, v3, v7}, Lorg/json/JSONObject;->put(Ljava/lang/String;I)Lorg/json/JSONObject;
+
+    .line 2373
+    :goto_4
+    :try_start_1
+    move-object v0, p1
+
+    const-string v3, "observedHdrTags"
+
+    iget-object v7, v9, Lcom/prismraw/camera/CameraEngine;->pendingResult:Landroid/hardware/camera2/CaptureResult;
+
+    invoke-static {v7}, Lcom/prismraw/camera/VendorDcg;->observed(Landroid/hardware/camera2/CaptureResult;)Lorg/json/JSONObject;
+
+    move-result-object v7
+
+    invoke-virtual {v0, v3, v7}, Lorg/json/JSONObject;->put(Ljava/lang/String;Ljava/lang/Object;)Lorg/json/JSONObject;
+    :try_end_1
+    .catch Ljava/lang/RuntimeException; {:try_start_1 .. :try_end_1} :catch_0
+
+    goto :goto_5
+
+    .line 2374
+    :catch_0
+    move-exception v0
+
+    const-string v3, "JCam"
+
+    const-string v7, "HDR capture metadata unavailable"
+
+    invoke-static {v3, v7, v0}, Landroid/util/Log;->d(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)I
+
+    :goto_5
+    nop
+
+    .line 2376
+    :cond_e
+    if-eqz v6, :cond_f
+
+    iget-object v0, v9, Lcom/prismraw/camera/CameraEngine;->pendingResult:Landroid/hardware/camera2/CaptureResult;
+
+    move-object v3, p1
+
+    invoke-static {v0, v3}, Lcom/prismraw/camera/CameraEngine;->captureTuning(Landroid/hardware/camera2/CaptureResult;Lorg/json/JSONObject;)V
+
+    move-object v0, p1
+
+    const-string v3, "lensEquivalent"
+
+    iget-object v7, v9, Lcom/prismraw/camera/CameraEngine;->lens:Lcom/prismraw/camera/CameraEngine$Lens;
+
+    iget v7, v7, Lcom/prismraw/camera/CameraEngine$Lens;->equivalent:F
+
+    float-to-double v7, v7
+
+    invoke-virtual {v0, v3, v7, v8}, Lorg/json/JSONObject;->put(Ljava/lang/String;D)Lorg/json/JSONObject;
+
+    .line 2377
+    :cond_f
+    move-object v0, p1
+
+    const-string v3, "cameraId"
+
+    iget-object v7, v9, Lcom/prismraw/camera/CameraEngine;->lens:Lcom/prismraw/camera/CameraEngine$Lens;
+
+    iget-object v7, v7, Lcom/prismraw/camera/CameraEngine$Lens;->id:Ljava/lang/String;
+
+    invoke-virtual {v0, v3, v7}, Lorg/json/JSONObject;->put(Ljava/lang/String;Ljava/lang/Object;)Lorg/json/JSONObject;
+
+    move-object v0, p1
+
+    const-string v3, "openCameraId"
+
+    iget-object v7, v9, Lcom/prismraw/camera/CameraEngine;->lens:Lcom/prismraw/camera/CameraEngine$Lens;
+
+    iget-object v7, v7, Lcom/prismraw/camera/CameraEngine$Lens;->openId:Ljava/lang/String;
+
+    invoke-virtual {v0, v3, v7}, Lorg/json/JSONObject;->put(Ljava/lang/String;Ljava/lang/Object;)Lorg/json/JSONObject;
+
+    .line 2378
+    move-object v0, p1
+
+    const-string v3, "requestedSensorOutput"
+
+    iget-object v7, v9, Lcom/prismraw/camera/CameraEngine;->output:Lcom/prismraw/camera/CameraCatalog$Output;
+
+    iget-object v7, v7, Lcom/prismraw/camera/CameraCatalog$Output;->id:Ljava/lang/String;
+
+    invoke-virtual {v0, v3, v7}, Lorg/json/JSONObject;->put(Ljava/lang/String;Ljava/lang/Object;)Lorg/json/JSONObject;
+
+    .line 2379
+    move-object v0, p1
+
+    const-string v3, "requestedSessionOpMode"
+
+    iget-object v7, v9, Lcom/prismraw/camera/CameraEngine;->output:Lcom/prismraw/camera/CameraCatalog$Output;
+
+    iget-object v7, v7, Lcom/prismraw/camera/CameraCatalog$Output;->profile:Lcom/prismraw/camera/CameraProfile;
+
+    if-nez v7, :cond_10
+
+    move v7, v1
+
+    goto :goto_6
+
+    :cond_10
+    iget-object v7, v9, Lcom/prismraw/camera/CameraEngine;->output:Lcom/prismraw/camera/CameraCatalog$Output;
+
+    iget-object v7, v7, Lcom/prismraw/camera/CameraCatalog$Output;->profile:Lcom/prismraw/camera/CameraProfile;
+
+    iget v7, v7, Lcom/prismraw/camera/CameraProfile;->sessionOpMode:I
+
+    :goto_6
+    invoke-virtual {v0, v3, v7}, Lorg/json/JSONObject;->put(Ljava/lang/String;I)Lorg/json/JSONObject;
+
+    .line 2380
+    move-object v0, p1
+
+    const-string v3, "actualSensorPixelMode"
+
+    iget-object v7, v9, Lcom/prismraw/camera/CameraEngine;->pendingResult:Landroid/hardware/camera2/CaptureResult;
+
+    sget-object v8, Landroid/hardware/camera2/CaptureResult;->SENSOR_PIXEL_MODE:Landroid/hardware/camera2/CaptureResult$Key;
+
+    invoke-virtual {v7, v8}, Landroid/hardware/camera2/CaptureResult;->get(Landroid/hardware/camera2/CaptureResult$Key;)Ljava/lang/Object;
+
+    move-result-object v7
+
+    invoke-virtual {v0, v3, v7}, Lorg/json/JSONObject;->put(Ljava/lang/String;Ljava/lang/Object;)Lorg/json/JSONObject;
+
+    .line 2381
+    move-object v0, p1
+
+    const-string v3, "activePhysicalId"
+
+    iget-object v7, v9, Lcom/prismraw/camera/CameraEngine;->pendingResult:Landroid/hardware/camera2/CaptureResult;
+
+    sget-object v8, Landroid/hardware/camera2/CaptureResult;->LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID:Landroid/hardware/camera2/CaptureResult$Key;
+
+    invoke-virtual {v7, v8}, Landroid/hardware/camera2/CaptureResult;->get(Landroid/hardware/camera2/CaptureResult$Key;)Ljava/lang/Object;
+
+    move-result-object v7
+
+    invoke-virtual {v0, v3, v7}, Lorg/json/JSONObject;->put(Ljava/lang/String;Ljava/lang/Object;)Lorg/json/JSONObject;
+
+    .line 2382
+    iget-object v0, v9, Lcom/prismraw/camera/CameraEngine;->rawViewfinder:Lcom/prismraw/camera/RawViewfinder;
+
+    if-eqz v0, :cond_12
+
+    move-object v0, p1
+
+    const-string v3, "rawViewfinder"
+
+    invoke-virtual {v0, v3, v2}, Lorg/json/JSONObject;->put(Ljava/lang/String;Z)Lorg/json/JSONObject;
+
+    move-result-object v0
+
+    const-string v3, "discardedYuv"
+
+    iget-object v7, v9, Lcom/prismraw/camera/CameraEngine;->discardedYuv:Landroid/media/ImageReader;
+
+    if-eqz v7, :cond_11
+
+    move v7, v2
+
+    goto :goto_7
+
+    :cond_11
+    move v7, v1
+
+    .line 2383
+    :goto_7
+    invoke-virtual {v0, v3, v7}, Lorg/json/JSONObject;->put(Ljava/lang/String;Z)Lorg/json/JSONObject;
+
+    .line 2384
+    :cond_12
+    iget-boolean v0, v9, Lcom/prismraw/camera/CameraEngine;->jpegMode:Z
+
+    if-nez v0, :cond_13
+
+    move-object v0, p1
+
+    iget-object v3, v9, Lcom/prismraw/camera/CameraEngine;->pendingResult:Landroid/hardware/camera2/CaptureResult;
+
+    invoke-static {v0, v3}, Lcom/prismraw/camera/RawStore;->addRawFrameMetadata(Lorg/json/JSONObject;Landroid/hardware/camera2/CaptureResult;)V
+
+    .line 2385
+    :cond_13
+    iget-object v0, v9, Lcom/prismraw/camera/CameraEngine;->pendingResult:Landroid/hardware/camera2/CaptureResult;
+
+    invoke-virtual {v0}, Landroid/hardware/camera2/CaptureResult;->getRequest()Landroid/hardware/camera2/CaptureRequest;
+
+    move-result-object v0
+
+    sget-object v3, Landroid/hardware/camera2/CaptureRequest;->CONTROL_AWB_MODE:Landroid/hardware/camera2/CaptureRequest$Key;
+
+    invoke-virtual {v0, v3}, Landroid/hardware/camera2/CaptureRequest;->get(Landroid/hardware/camera2/CaptureRequest$Key;)Ljava/lang/Object;
+
+    move-result-object v0
+
+    check-cast v0, Ljava/lang/Integer;
+
+    .line 2386
+    if-eqz v6, :cond_14
+
+    invoke-static {v1}, Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;
+
+    move-result-object v3
+
+    invoke-static {v0, v3}, Ljava/util/Objects;->equals(Ljava/lang/Object;Ljava/lang/Object;)Z
+
+    move-result v0
+
+    if-eqz v0, :cond_14
+
+    move v0, v2
+
+    goto :goto_8
+
+    :cond_14
+    move v0, v1
+
+    .line 2387
+    :goto_8
+    move-object v3, p1
+
+    const-string v7, "actualAwbMode"
+
+    iget-object v8, v9, Lcom/prismraw/camera/CameraEngine;->pendingResult:Landroid/hardware/camera2/CaptureResult;
+
+    sget-object v10, Landroid/hardware/camera2/CaptureResult;->CONTROL_AWB_MODE:Landroid/hardware/camera2/CaptureResult$Key;
+
+    invoke-virtual {v8, v10}, Landroid/hardware/camera2/CaptureResult;->get(Landroid/hardware/camera2/CaptureResult$Key;)Ljava/lang/Object;
+
+    move-result-object v8
+
+    invoke-virtual {v3, v7, v8}, Lorg/json/JSONObject;->put(Ljava/lang/String;Ljava/lang/Object;)Lorg/json/JSONObject;
+
+    move-result-object v3
+
+    const-string v7, "actualWbGains"
+
+    iget-object v8, v9, Lcom/prismraw/camera/CameraEngine;->pendingResult:Landroid/hardware/camera2/CaptureResult;
+
+    sget-object v10, Landroid/hardware/camera2/CaptureResult;->COLOR_CORRECTION_GAINS:Landroid/hardware/camera2/CaptureResult$Key;
+
+    invoke-virtual {v8, v10}, Landroid/hardware/camera2/CaptureResult;->get(Landroid/hardware/camera2/CaptureResult$Key;)Ljava/lang/Object;
+
+    move-result-object v8
+
+    invoke-static {v8}, Ljava/lang/String;->valueOf(Ljava/lang/Object;)Ljava/lang/String;
+
+    move-result-object v8
+
+    invoke-virtual {v3, v7, v8}, Lorg/json/JSONObject;->put(Ljava/lang/String;Ljava/lang/Object;)Lorg/json/JSONObject;
+
+    move-result-object v3
+
+    const-string v7, "requested5000K"
+
+    invoke-virtual {v3, v7, v0}, Lorg/json/JSONObject;->put(Ljava/lang/String;Z)Lorg/json/JSONObject;
+
+    move-result-object v0
+
+    const-string v3, "deviceDegrees"
+
+    iget v7, v9, Lcom/prismraw/camera/CameraEngine;->deviceDegrees:I
+
+    invoke-virtual {v0, v3, v7}, Lorg/json/JSONObject;->put(Ljava/lang/String;I)Lorg/json/JSONObject;
+
+    move-result-object v0
+
+    const-string v3, "exposureNs"
+
+    iget-object v7, v9, Lcom/prismraw/camera/CameraEngine;->pendingResult:Landroid/hardware/camera2/CaptureResult;
+
+    sget-object v8, Landroid/hardware/camera2/CaptureResult;->SENSOR_EXPOSURE_TIME:Landroid/hardware/camera2/CaptureResult$Key;
+
+    invoke-virtual {v7, v8}, Landroid/hardware/camera2/CaptureResult;->get(Landroid/hardware/camera2/CaptureResult$Key;)Ljava/lang/Object;
+
+    move-result-object v7
+
+    invoke-virtual {v0, v3, v7}, Lorg/json/JSONObject;->put(Ljava/lang/String;Ljava/lang/Object;)Lorg/json/JSONObject;
+
+    move-result-object v0
+
+    const-string v3, "iso"
+
+    iget-object v7, v9, Lcom/prismraw/camera/CameraEngine;->pendingResult:Landroid/hardware/camera2/CaptureResult;
+
+    sget-object v8, Landroid/hardware/camera2/CaptureResult;->SENSOR_SENSITIVITY:Landroid/hardware/camera2/CaptureResult$Key;
+
+    invoke-virtual {v7, v8}, Landroid/hardware/camera2/CaptureResult;->get(Landroid/hardware/camera2/CaptureResult$Key;)Ljava/lang/Object;
+
+    move-result-object v7
+
+    invoke-virtual {v0, v3, v7}, Lorg/json/JSONObject;->put(Ljava/lang/String;Ljava/lang/Object;)Lorg/json/JSONObject;
+    return-void
+.end method
+
 .method private tryWrite()V
     .locals 17
 
@@ -15354,6 +15739,12 @@
     goto :goto_2
 
     :cond_b
+    const/4 v0, 0x0
+    invoke-static {v9, v0}, Lcom/prismraw/camera/SingleDng;->handoff(Lcom/prismraw/camera/CameraEngine;Lcom/prismraw/camera/NdkCaptureSession$Frame;)Z
+    move-result v0
+    if-eqz v0, :inline_raw
+    return-void
+    :inline_raw
     invoke-static {v9}, Lcom/prismraw/camera/RawTransaction;->saved(Lcom/prismraw/camera/CameraEngine;)Lcom/prismraw/camera/RawStore$Saved;
     move-result-object v0
     if-nez v0, :goto_2
@@ -15406,372 +15797,7 @@
     .line 2367
     :goto_3
     iget-object v0, v4, Lcom/prismraw/camera/RawStore$Saved;->metadata:Lorg/json/JSONObject;
-
-    const-string v3, "sensorOutput"
-
-    iget-object v7, v9, Lcom/prismraw/camera/CameraEngine;->output:Lcom/prismraw/camera/CameraCatalog$Output;
-
-    iget-object v7, v7, Lcom/prismraw/camera/CameraCatalog$Output;->id:Ljava/lang/String;
-
-    invoke-virtual {v0, v3, v7}, Lorg/json/JSONObject;->put(Ljava/lang/String;Ljava/lang/Object;)Lorg/json/JSONObject;
-
-    .line 2368
-    iget-object v0, v4, Lcom/prismraw/camera/RawStore$Saved;->metadata:Lorg/json/JSONObject;
-
-    const-string v3, "maximumResolution"
-
-    iget-object v7, v9, Lcom/prismraw/camera/CameraEngine;->activeStream:Lcom/prismraw/camera/CameraCatalog$Stream;
-
-    iget-boolean v7, v7, Lcom/prismraw/camera/CameraCatalog$Stream;->maximumResolution:Z
-
-    invoke-virtual {v0, v3, v7}, Lorg/json/JSONObject;->put(Ljava/lang/String;Z)Lorg/json/JSONObject;
-
-    .line 2369
-    iget-object v0, v4, Lcom/prismraw/camera/RawStore$Saved;->metadata:Lorg/json/JSONObject;
-
-    const-string v3, "hardwareRemosaic"
-
-    iget-boolean v7, v9, Lcom/prismraw/camera/CameraEngine;->remosaicSubmitted:Z
-
-    invoke-virtual {v0, v3, v7}, Lorg/json/JSONObject;->put(Ljava/lang/String;Z)Lorg/json/JSONObject;
-
-    .line 2370
-    iget-object v0, v9, Lcom/prismraw/camera/CameraEngine;->output:Lcom/prismraw/camera/CameraCatalog$Output;
-
-    iget-object v0, v0, Lcom/prismraw/camera/CameraCatalog$Output;->dcg:Lcom/prismraw/camera/VendorDcg;
-
-    if-eqz v0, :cond_e
-
-    .line 2371
-    iget-object v0, v9, Lcom/prismraw/camera/CameraEngine;->output:Lcom/prismraw/camera/CameraCatalog$Output;
-
-    iget-object v0, v0, Lcom/prismraw/camera/CameraCatalog$Output;->dcg:Lcom/prismraw/camera/VendorDcg;
-
-    iget-boolean v0, v0, Lcom/prismraw/camera/VendorDcg;->lofic:Z
-
-    if-eqz v0, :cond_d
-
-    iget-object v0, v4, Lcom/prismraw/camera/RawStore$Saved;->metadata:Lorg/json/JSONObject;
-
-    const-string v3, "requestedLofic"
-
-    invoke-virtual {v0, v3, v2}, Lorg/json/JSONObject;->put(Ljava/lang/String;Z)Lorg/json/JSONObject;
-
-    goto :goto_4
-
-    .line 2372
-    :cond_d
-    iget-object v0, v4, Lcom/prismraw/camera/RawStore$Saved;->metadata:Lorg/json/JSONObject;
-
-    const-string v3, "requestedDcgWord"
-
-    iget-object v7, v9, Lcom/prismraw/camera/CameraEngine;->output:Lcom/prismraw/camera/CameraCatalog$Output;
-
-    iget-object v7, v7, Lcom/prismraw/camera/CameraCatalog$Output;->dcg:Lcom/prismraw/camera/VendorDcg;
-
-    iget v7, v7, Lcom/prismraw/camera/VendorDcg;->word:I
-
-    invoke-virtual {v0, v3, v7}, Lorg/json/JSONObject;->put(Ljava/lang/String;I)Lorg/json/JSONObject;
-    :try_end_0
-    .catch Ljava/lang/Exception; {:try_start_0 .. :try_end_0} :catch_1
-
-    .line 2373
-    :goto_4
-    :try_start_1
-    iget-object v0, v4, Lcom/prismraw/camera/RawStore$Saved;->metadata:Lorg/json/JSONObject;
-
-    const-string v3, "observedHdrTags"
-
-    iget-object v7, v9, Lcom/prismraw/camera/CameraEngine;->pendingResult:Landroid/hardware/camera2/CaptureResult;
-
-    invoke-static {v7}, Lcom/prismraw/camera/VendorDcg;->observed(Landroid/hardware/camera2/CaptureResult;)Lorg/json/JSONObject;
-
-    move-result-object v7
-
-    invoke-virtual {v0, v3, v7}, Lorg/json/JSONObject;->put(Ljava/lang/String;Ljava/lang/Object;)Lorg/json/JSONObject;
-    :try_end_1
-    .catch Ljava/lang/RuntimeException; {:try_start_1 .. :try_end_1} :catch_0
-    .catch Ljava/lang/Exception; {:try_start_1 .. :try_end_1} :catch_1
-
-    goto :goto_5
-
-    .line 2374
-    :catch_0
-    move-exception v0
-
-    :try_start_2
-    const-string v3, "JCam"
-
-    const-string v7, "HDR capture metadata unavailable"
-
-    invoke-static {v3, v7, v0}, Landroid/util/Log;->d(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)I
-
-    :goto_5
-    nop
-
-    .line 2376
-    :cond_e
-    if-eqz v6, :cond_f
-
-    iget-object v0, v9, Lcom/prismraw/camera/CameraEngine;->pendingResult:Landroid/hardware/camera2/CaptureResult;
-
-    iget-object v3, v4, Lcom/prismraw/camera/RawStore$Saved;->metadata:Lorg/json/JSONObject;
-
-    invoke-static {v0, v3}, Lcom/prismraw/camera/CameraEngine;->captureTuning(Landroid/hardware/camera2/CaptureResult;Lorg/json/JSONObject;)V
-
-    iget-object v0, v4, Lcom/prismraw/camera/RawStore$Saved;->metadata:Lorg/json/JSONObject;
-
-    const-string v3, "lensEquivalent"
-
-    iget-object v7, v9, Lcom/prismraw/camera/CameraEngine;->lens:Lcom/prismraw/camera/CameraEngine$Lens;
-
-    iget v7, v7, Lcom/prismraw/camera/CameraEngine$Lens;->equivalent:F
-
-    float-to-double v7, v7
-
-    invoke-virtual {v0, v3, v7, v8}, Lorg/json/JSONObject;->put(Ljava/lang/String;D)Lorg/json/JSONObject;
-
-    .line 2377
-    :cond_f
-    iget-object v0, v4, Lcom/prismraw/camera/RawStore$Saved;->metadata:Lorg/json/JSONObject;
-
-    const-string v3, "cameraId"
-
-    iget-object v7, v9, Lcom/prismraw/camera/CameraEngine;->lens:Lcom/prismraw/camera/CameraEngine$Lens;
-
-    iget-object v7, v7, Lcom/prismraw/camera/CameraEngine$Lens;->id:Ljava/lang/String;
-
-    invoke-virtual {v0, v3, v7}, Lorg/json/JSONObject;->put(Ljava/lang/String;Ljava/lang/Object;)Lorg/json/JSONObject;
-
-    iget-object v0, v4, Lcom/prismraw/camera/RawStore$Saved;->metadata:Lorg/json/JSONObject;
-
-    const-string v3, "openCameraId"
-
-    iget-object v7, v9, Lcom/prismraw/camera/CameraEngine;->lens:Lcom/prismraw/camera/CameraEngine$Lens;
-
-    iget-object v7, v7, Lcom/prismraw/camera/CameraEngine$Lens;->openId:Ljava/lang/String;
-
-    invoke-virtual {v0, v3, v7}, Lorg/json/JSONObject;->put(Ljava/lang/String;Ljava/lang/Object;)Lorg/json/JSONObject;
-
-    .line 2378
-    iget-object v0, v4, Lcom/prismraw/camera/RawStore$Saved;->metadata:Lorg/json/JSONObject;
-
-    const-string v3, "requestedSensorOutput"
-
-    iget-object v7, v9, Lcom/prismraw/camera/CameraEngine;->output:Lcom/prismraw/camera/CameraCatalog$Output;
-
-    iget-object v7, v7, Lcom/prismraw/camera/CameraCatalog$Output;->id:Ljava/lang/String;
-
-    invoke-virtual {v0, v3, v7}, Lorg/json/JSONObject;->put(Ljava/lang/String;Ljava/lang/Object;)Lorg/json/JSONObject;
-
-    .line 2379
-    iget-object v0, v4, Lcom/prismraw/camera/RawStore$Saved;->metadata:Lorg/json/JSONObject;
-
-    const-string v3, "requestedSessionOpMode"
-
-    iget-object v7, v9, Lcom/prismraw/camera/CameraEngine;->output:Lcom/prismraw/camera/CameraCatalog$Output;
-
-    iget-object v7, v7, Lcom/prismraw/camera/CameraCatalog$Output;->profile:Lcom/prismraw/camera/CameraProfile;
-
-    if-nez v7, :cond_10
-
-    move v7, v1
-
-    goto :goto_6
-
-    :cond_10
-    iget-object v7, v9, Lcom/prismraw/camera/CameraEngine;->output:Lcom/prismraw/camera/CameraCatalog$Output;
-
-    iget-object v7, v7, Lcom/prismraw/camera/CameraCatalog$Output;->profile:Lcom/prismraw/camera/CameraProfile;
-
-    iget v7, v7, Lcom/prismraw/camera/CameraProfile;->sessionOpMode:I
-
-    :goto_6
-    invoke-virtual {v0, v3, v7}, Lorg/json/JSONObject;->put(Ljava/lang/String;I)Lorg/json/JSONObject;
-
-    .line 2380
-    iget-object v0, v4, Lcom/prismraw/camera/RawStore$Saved;->metadata:Lorg/json/JSONObject;
-
-    const-string v3, "actualSensorPixelMode"
-
-    iget-object v7, v9, Lcom/prismraw/camera/CameraEngine;->pendingResult:Landroid/hardware/camera2/CaptureResult;
-
-    sget-object v8, Landroid/hardware/camera2/CaptureResult;->SENSOR_PIXEL_MODE:Landroid/hardware/camera2/CaptureResult$Key;
-
-    invoke-virtual {v7, v8}, Landroid/hardware/camera2/CaptureResult;->get(Landroid/hardware/camera2/CaptureResult$Key;)Ljava/lang/Object;
-
-    move-result-object v7
-
-    invoke-virtual {v0, v3, v7}, Lorg/json/JSONObject;->put(Ljava/lang/String;Ljava/lang/Object;)Lorg/json/JSONObject;
-
-    .line 2381
-    iget-object v0, v4, Lcom/prismraw/camera/RawStore$Saved;->metadata:Lorg/json/JSONObject;
-
-    const-string v3, "activePhysicalId"
-
-    iget-object v7, v9, Lcom/prismraw/camera/CameraEngine;->pendingResult:Landroid/hardware/camera2/CaptureResult;
-
-    sget-object v8, Landroid/hardware/camera2/CaptureResult;->LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID:Landroid/hardware/camera2/CaptureResult$Key;
-
-    invoke-virtual {v7, v8}, Landroid/hardware/camera2/CaptureResult;->get(Landroid/hardware/camera2/CaptureResult$Key;)Ljava/lang/Object;
-
-    move-result-object v7
-
-    invoke-virtual {v0, v3, v7}, Lorg/json/JSONObject;->put(Ljava/lang/String;Ljava/lang/Object;)Lorg/json/JSONObject;
-
-    .line 2382
-    iget-object v0, v9, Lcom/prismraw/camera/CameraEngine;->rawViewfinder:Lcom/prismraw/camera/RawViewfinder;
-
-    if-eqz v0, :cond_12
-
-    iget-object v0, v4, Lcom/prismraw/camera/RawStore$Saved;->metadata:Lorg/json/JSONObject;
-
-    const-string v3, "rawViewfinder"
-
-    invoke-virtual {v0, v3, v2}, Lorg/json/JSONObject;->put(Ljava/lang/String;Z)Lorg/json/JSONObject;
-
-    move-result-object v0
-
-    const-string v3, "discardedYuv"
-
-    iget-object v7, v9, Lcom/prismraw/camera/CameraEngine;->discardedYuv:Landroid/media/ImageReader;
-
-    if-eqz v7, :cond_11
-
-    move v7, v2
-
-    goto :goto_7
-
-    :cond_11
-    move v7, v1
-
-    .line 2383
-    :goto_7
-    invoke-virtual {v0, v3, v7}, Lorg/json/JSONObject;->put(Ljava/lang/String;Z)Lorg/json/JSONObject;
-
-    .line 2384
-    :cond_12
-    iget-boolean v0, v9, Lcom/prismraw/camera/CameraEngine;->jpegMode:Z
-
-    if-nez v0, :cond_13
-
-    iget-object v0, v4, Lcom/prismraw/camera/RawStore$Saved;->metadata:Lorg/json/JSONObject;
-
-    iget-object v3, v9, Lcom/prismraw/camera/CameraEngine;->pendingResult:Landroid/hardware/camera2/CaptureResult;
-
-    invoke-static {v0, v3}, Lcom/prismraw/camera/RawStore;->addRawFrameMetadata(Lorg/json/JSONObject;Landroid/hardware/camera2/CaptureResult;)V
-
-    .line 2385
-    :cond_13
-    iget-object v0, v9, Lcom/prismraw/camera/CameraEngine;->pendingResult:Landroid/hardware/camera2/CaptureResult;
-
-    invoke-virtual {v0}, Landroid/hardware/camera2/CaptureResult;->getRequest()Landroid/hardware/camera2/CaptureRequest;
-
-    move-result-object v0
-
-    sget-object v3, Landroid/hardware/camera2/CaptureRequest;->CONTROL_AWB_MODE:Landroid/hardware/camera2/CaptureRequest$Key;
-
-    invoke-virtual {v0, v3}, Landroid/hardware/camera2/CaptureRequest;->get(Landroid/hardware/camera2/CaptureRequest$Key;)Ljava/lang/Object;
-
-    move-result-object v0
-
-    check-cast v0, Ljava/lang/Integer;
-
-    .line 2386
-    if-eqz v6, :cond_14
-
-    invoke-static {v1}, Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;
-
-    move-result-object v3
-
-    invoke-static {v0, v3}, Ljava/util/Objects;->equals(Ljava/lang/Object;Ljava/lang/Object;)Z
-
-    move-result v0
-
-    if-eqz v0, :cond_14
-
-    move v0, v2
-
-    goto :goto_8
-
-    :cond_14
-    move v0, v1
-
-    .line 2387
-    :goto_8
-    iget-object v3, v4, Lcom/prismraw/camera/RawStore$Saved;->metadata:Lorg/json/JSONObject;
-
-    const-string v7, "actualAwbMode"
-
-    iget-object v8, v9, Lcom/prismraw/camera/CameraEngine;->pendingResult:Landroid/hardware/camera2/CaptureResult;
-
-    sget-object v10, Landroid/hardware/camera2/CaptureResult;->CONTROL_AWB_MODE:Landroid/hardware/camera2/CaptureResult$Key;
-
-    invoke-virtual {v8, v10}, Landroid/hardware/camera2/CaptureResult;->get(Landroid/hardware/camera2/CaptureResult$Key;)Ljava/lang/Object;
-
-    move-result-object v8
-
-    invoke-virtual {v3, v7, v8}, Lorg/json/JSONObject;->put(Ljava/lang/String;Ljava/lang/Object;)Lorg/json/JSONObject;
-
-    move-result-object v3
-
-    const-string v7, "actualWbGains"
-
-    iget-object v8, v9, Lcom/prismraw/camera/CameraEngine;->pendingResult:Landroid/hardware/camera2/CaptureResult;
-
-    sget-object v10, Landroid/hardware/camera2/CaptureResult;->COLOR_CORRECTION_GAINS:Landroid/hardware/camera2/CaptureResult$Key;
-
-    invoke-virtual {v8, v10}, Landroid/hardware/camera2/CaptureResult;->get(Landroid/hardware/camera2/CaptureResult$Key;)Ljava/lang/Object;
-
-    move-result-object v8
-
-    invoke-static {v8}, Ljava/lang/String;->valueOf(Ljava/lang/Object;)Ljava/lang/String;
-
-    move-result-object v8
-
-    invoke-virtual {v3, v7, v8}, Lorg/json/JSONObject;->put(Ljava/lang/String;Ljava/lang/Object;)Lorg/json/JSONObject;
-
-    move-result-object v3
-
-    const-string v7, "requested5000K"
-
-    invoke-virtual {v3, v7, v0}, Lorg/json/JSONObject;->put(Ljava/lang/String;Z)Lorg/json/JSONObject;
-
-    move-result-object v0
-
-    const-string v3, "deviceDegrees"
-
-    iget v7, v9, Lcom/prismraw/camera/CameraEngine;->deviceDegrees:I
-
-    invoke-virtual {v0, v3, v7}, Lorg/json/JSONObject;->put(Ljava/lang/String;I)Lorg/json/JSONObject;
-
-    move-result-object v0
-
-    const-string v3, "exposureNs"
-
-    iget-object v7, v9, Lcom/prismraw/camera/CameraEngine;->pendingResult:Landroid/hardware/camera2/CaptureResult;
-
-    sget-object v8, Landroid/hardware/camera2/CaptureResult;->SENSOR_EXPOSURE_TIME:Landroid/hardware/camera2/CaptureResult$Key;
-
-    invoke-virtual {v7, v8}, Landroid/hardware/camera2/CaptureResult;->get(Landroid/hardware/camera2/CaptureResult$Key;)Ljava/lang/Object;
-
-    move-result-object v7
-
-    invoke-virtual {v0, v3, v7}, Lorg/json/JSONObject;->put(Ljava/lang/String;Ljava/lang/Object;)Lorg/json/JSONObject;
-
-    move-result-object v0
-
-    const-string v3, "iso"
-
-    iget-object v7, v9, Lcom/prismraw/camera/CameraEngine;->pendingResult:Landroid/hardware/camera2/CaptureResult;
-
-    sget-object v8, Landroid/hardware/camera2/CaptureResult;->SENSOR_SENSITIVITY:Landroid/hardware/camera2/CaptureResult$Key;
-
-    invoke-virtual {v7, v8}, Landroid/hardware/camera2/CaptureResult;->get(Landroid/hardware/camera2/CaptureResult$Key;)Ljava/lang/Object;
-
-    move-result-object v7
-
-    invoke-virtual {v0, v3, v7}, Lorg/json/JSONObject;->put(Ljava/lang/String;Ljava/lang/Object;)Lorg/json/JSONObject;
+    invoke-virtual {v9, v0, v6}, Lcom/prismraw/camera/CameraEngine;->singleMetadata(Lorg/json/JSONObject;Ljava/lang/String;)V
 
     const-string v0, "JCamCapture"
 
@@ -15901,7 +15927,6 @@
     invoke-virtual {v10, v11}, Landroid/os/Handler;->post(Ljava/lang/Runnable;)Z
 
     .line 2395
-    invoke-static {v9}, Lcom/prismraw/camera/FlashCapture;->saved(Lcom/prismraw/camera/CameraEngine;)V
     invoke-static {v9}, Lcom/prismraw/camera/Processing;->saved(Lcom/prismraw/camera/CameraEngine;)V
     invoke-direct/range {p0 .. p0}, Lcom/prismraw/camera/CameraEngine;->clearPending()V
 
@@ -15920,8 +15945,8 @@
     invoke-direct {v9, v0, v1}, Lcom/prismraw/camera/CameraEngine;->status(Ljava/lang/String;Z)V
 
     invoke-direct/range {p0 .. p0}, Lcom/prismraw/camera/CameraEngine;->update()V
-    :try_end_2
-    .catch Ljava/lang/Exception; {:try_start_2 .. :try_end_2} :catch_1
+    :try_end_0
+    .catch Ljava/lang/Exception; {:try_start_0 .. :try_end_0} :catch_1
 
     .line 2396
     goto :goto_e
@@ -16306,6 +16331,95 @@
     return-void
 .end method
 
+.method final ndkMetadata(Lorg/json/JSONObject;)V
+    .locals 7
+    const/4 v1, 0x0
+    move-object v0, p1
+
+    const-string v2, "cameraId"
+
+    iget-object v3, p0, Lcom/prismraw/camera/CameraEngine;->lens:Lcom/prismraw/camera/CameraEngine$Lens;
+
+    iget-object v3, v3, Lcom/prismraw/camera/CameraEngine$Lens;->id:Ljava/lang/String;
+
+    invoke-virtual {v0, v2, v3}, Lorg/json/JSONObject;->put(Ljava/lang/String;Ljava/lang/Object;)Lorg/json/JSONObject;
+
+    move-result-object v0
+
+    const-string v2, "openCameraId"
+
+    iget-object v3, p0, Lcom/prismraw/camera/CameraEngine;->lens:Lcom/prismraw/camera/CameraEngine$Lens;
+
+    iget-object v3, v3, Lcom/prismraw/camera/CameraEngine$Lens;->openId:Ljava/lang/String;
+
+    invoke-virtual {v0, v2, v3}, Lorg/json/JSONObject;->put(Ljava/lang/String;Ljava/lang/Object;)Lorg/json/JSONObject;
+
+    move-result-object v0
+
+    const-string v2, "sensorOutput"
+
+    iget-object v3, p0, Lcom/prismraw/camera/CameraEngine;->output:Lcom/prismraw/camera/CameraCatalog$Output;
+
+    iget-object v3, v3, Lcom/prismraw/camera/CameraCatalog$Output;->id:Ljava/lang/String;
+
+    .line 1430
+    invoke-virtual {v0, v2, v3}, Lorg/json/JSONObject;->put(Ljava/lang/String;Ljava/lang/Object;)Lorg/json/JSONObject;
+
+    move-result-object v0
+
+    const-string v2, "requestedSensorOutput"
+
+    iget-object v3, p0, Lcom/prismraw/camera/CameraEngine;->output:Lcom/prismraw/camera/CameraCatalog$Output;
+
+    iget-object v3, v3, Lcom/prismraw/camera/CameraCatalog$Output;->id:Ljava/lang/String;
+
+    invoke-virtual {v0, v2, v3}, Lorg/json/JSONObject;->put(Ljava/lang/String;Ljava/lang/Object;)Lorg/json/JSONObject;
+
+    move-result-object v0
+
+    const-string v2, "deviceDegrees"
+
+    iget v3, p0, Lcom/prismraw/camera/CameraEngine;->deviceDegrees:I
+
+    .line 1431
+    invoke-virtual {v0, v2, v3}, Lorg/json/JSONObject;->put(Ljava/lang/String;I)Lorg/json/JSONObject;
+
+    move-result-object v0
+
+    const-string v2, "rawViewfinder"
+
+    iget-object v3, p0, Lcom/prismraw/camera/CameraEngine;->rawViewfinder:Lcom/prismraw/camera/RawViewfinder;
+
+    const/4 v6, 0x1
+
+    if-eqz v3, :cond_3
+
+    move v3, v6
+
+    goto :goto_0
+
+    :cond_3
+    move v3, v1
+
+    :goto_0
+    invoke-virtual {v0, v2, v3}, Lorg/json/JSONObject;->put(Ljava/lang/String;Z)Lorg/json/JSONObject;
+
+    move-result-object v0
+
+    const-string v2, "discardedYuv"
+
+    iget-object v3, p0, Lcom/prismraw/camera/CameraEngine;->discardedYuv:Landroid/media/ImageReader;
+
+    if-eqz v3, :cond_4
+
+    move v1, v6
+
+    .line 1432
+    :cond_4
+    invoke-virtual {v0, v2, v1}, Lorg/json/JSONObject;->put(Ljava/lang/String;Z)Lorg/json/JSONObject;
+    return-void
+.end method
+
 .method private writeNdkIfReady()V
     .locals 8
 
@@ -16403,7 +16517,11 @@
 
     iget-object v4, p0, Lcom/prismraw/camera/CameraEngine;->pendingNdkResult:Lcom/prismraw/camera/NdkCaptureSession$Frame;
 
-    .line 1428
+    invoke-static {p0, v4}, Lcom/prismraw/camera/SingleDng;->handoff(Lcom/prismraw/camera/CameraEngine;Lcom/prismraw/camera/NdkCaptureSession$Frame;)Z
+    move-result v6
+    if-eqz v6, :inline_ndk
+    return-void
+    :inline_ndk
     invoke-direct {p0}, Lcom/prismraw/camera/CameraEngine;->rawOrientation()I
 
     move-result v6
@@ -16415,88 +16533,7 @@
 
     .line 1429
     iget-object v0, v4, Lcom/prismraw/camera/RawStore$Saved;->metadata:Lorg/json/JSONObject;
-
-    const-string v2, "cameraId"
-
-    iget-object v3, p0, Lcom/prismraw/camera/CameraEngine;->lens:Lcom/prismraw/camera/CameraEngine$Lens;
-
-    iget-object v3, v3, Lcom/prismraw/camera/CameraEngine$Lens;->id:Ljava/lang/String;
-
-    invoke-virtual {v0, v2, v3}, Lorg/json/JSONObject;->put(Ljava/lang/String;Ljava/lang/Object;)Lorg/json/JSONObject;
-
-    move-result-object v0
-
-    const-string v2, "openCameraId"
-
-    iget-object v3, p0, Lcom/prismraw/camera/CameraEngine;->lens:Lcom/prismraw/camera/CameraEngine$Lens;
-
-    iget-object v3, v3, Lcom/prismraw/camera/CameraEngine$Lens;->openId:Ljava/lang/String;
-
-    invoke-virtual {v0, v2, v3}, Lorg/json/JSONObject;->put(Ljava/lang/String;Ljava/lang/Object;)Lorg/json/JSONObject;
-
-    move-result-object v0
-
-    const-string v2, "sensorOutput"
-
-    iget-object v3, p0, Lcom/prismraw/camera/CameraEngine;->output:Lcom/prismraw/camera/CameraCatalog$Output;
-
-    iget-object v3, v3, Lcom/prismraw/camera/CameraCatalog$Output;->id:Ljava/lang/String;
-
-    .line 1430
-    invoke-virtual {v0, v2, v3}, Lorg/json/JSONObject;->put(Ljava/lang/String;Ljava/lang/Object;)Lorg/json/JSONObject;
-
-    move-result-object v0
-
-    const-string v2, "requestedSensorOutput"
-
-    iget-object v3, p0, Lcom/prismraw/camera/CameraEngine;->output:Lcom/prismraw/camera/CameraCatalog$Output;
-
-    iget-object v3, v3, Lcom/prismraw/camera/CameraCatalog$Output;->id:Ljava/lang/String;
-
-    invoke-virtual {v0, v2, v3}, Lorg/json/JSONObject;->put(Ljava/lang/String;Ljava/lang/Object;)Lorg/json/JSONObject;
-
-    move-result-object v0
-
-    const-string v2, "deviceDegrees"
-
-    iget v3, p0, Lcom/prismraw/camera/CameraEngine;->deviceDegrees:I
-
-    .line 1431
-    invoke-virtual {v0, v2, v3}, Lorg/json/JSONObject;->put(Ljava/lang/String;I)Lorg/json/JSONObject;
-
-    move-result-object v0
-
-    const-string v2, "rawViewfinder"
-
-    iget-object v3, p0, Lcom/prismraw/camera/CameraEngine;->rawViewfinder:Lcom/prismraw/camera/RawViewfinder;
-
-    const/4 v6, 0x1
-
-    if-eqz v3, :cond_3
-
-    move v3, v6
-
-    goto :goto_0
-
-    :cond_3
-    move v3, v1
-
-    :goto_0
-    invoke-virtual {v0, v2, v3}, Lorg/json/JSONObject;->put(Ljava/lang/String;Z)Lorg/json/JSONObject;
-
-    move-result-object v0
-
-    const-string v2, "discardedYuv"
-
-    iget-object v3, p0, Lcom/prismraw/camera/CameraEngine;->discardedYuv:Landroid/media/ImageReader;
-
-    if-eqz v3, :cond_4
-
-    move v1, v6
-
-    .line 1432
-    :cond_4
-    invoke-virtual {v0, v2, v1}, Lorg/json/JSONObject;->put(Ljava/lang/String;Z)Lorg/json/JSONObject;
+    invoke-virtual {p0, v0}, Lcom/prismraw/camera/CameraEngine;->ndkMetadata(Lorg/json/JSONObject;)V
 
     .line 1433
     const-string v0, "JCamCapture"
@@ -17739,7 +17776,7 @@
 
     :cond_d
     iput-object p2, p0, Lcom/prismraw/camera/CameraEngine;->pendingImage:Landroid/media/Image;
-
+    invoke-static {}, Lcom/prismraw/camera/SingleDng;->received()V
     invoke-direct {p0}, Lcom/prismraw/camera/CameraEngine;->tryWrite()V
     :try_end_13
     .catch Ljava/lang/Exception; {:try_start_13 .. :try_end_13} :catch_0
@@ -21630,6 +21667,20 @@
 .end method
 
 # Package bridges preserve private direct-call dispatch in the original engine.
+
+.method final powerClear()V
+    .locals 0
+    invoke-direct {p0}, Lcom/prismraw/camera/CameraEngine;->clearPending()V
+    return-void
+.end method
+
+.method final deliverRaw(Lcom/prismraw/camera/RawStore$Saved;Lcom/prismraw/camera/CaptureStyles$Shot;Ljava/lang/String;D)V
+    .locals 1
+    iget-object v0, p0, Lcom/prismraw/camera/CameraEngine;->listener:Lcom/prismraw/camera/CameraEngine$Listener;
+    invoke-interface {v0, p1}, Lcom/prismraw/camera/CameraEngine$Listener;->saved(Lcom/prismraw/camera/RawStore$Saved;)V
+    invoke-direct/range {p0 .. p5}, Lcom/prismraw/camera/CameraEngine;->developSingle(Lcom/prismraw/camera/RawStore$Saved;Lcom/prismraw/camera/CaptureStyles$Shot;Ljava/lang/String;D)V
+    return-void
+.end method
 
 .method final powerPreview()V
     .locals 0

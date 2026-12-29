@@ -46,6 +46,10 @@ final class RawTransaction implements MeteredCapture.Listener {
     }
 
     static boolean single(CameraEngine e,CaptureStyles.Shot style) {
+        if (!SingleDng.reserve(e,false)) {
+            e.powerStatus(SingleDng.BUSY,e.ready);
+            return true;
+        }
         Processing.single(e);
         if (e.power.shotOptions==null || !CameraAdvice.active(e.power.shotOptions)) return false;
         if (e.power.single!=null) e.power.single.stage(ProcessingModel.Stage.PROBE);
@@ -189,6 +193,12 @@ final class RawTransaction implements MeteredCapture.Listener {
         if (!verify(result)) { image.close(); return; }
         if (!Processing.writing(e)) { image.close(); return; }
         e.worker.removeCallbacks(e.captureTimeout);
+        if (power.saveSlot!=null) {
+            e.pendingImage=image;
+            e.pendingResult=result;
+            SingleDng.handoff(e,null);
+            return;
+        }
         final Runnable done=power.leases.retain(reader);
         try {
             int orientation=e.powerOrientation();
@@ -219,7 +229,6 @@ final class RawTransaction implements MeteredCapture.Listener {
     }
 
     static RawStore.Saved saved(CameraEngine e) {
-        if (e.power.flash!=null) return e.power.flash.saved;
         return e.power.shot==null ? null : e.power.shot.saved;
     }
 

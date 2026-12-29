@@ -46,7 +46,18 @@ class MainActivity extends Activity {
     native String powerPreferred(CameraEngine.Lens lens);
     public native void state(String value,boolean ready);
 }
-class NdkCaptureSession { static class Frame { int whiteLevel; float[] blackLevels; } }
+class NdkCaptureSession {
+    static class Frame {
+        long timestamp,exposureNs;
+        int iso,whiteLevel;
+        float[] blackLevels;
+        int[] neutral;
+    }
+}
+class NdkBayerDng {
+    static native byte[] header(CameraEngine.Lens lens,NdkCaptureSession.Frame frame,int w,int h,
+                                int white,int orientation,java.util.Date time) throws IOException;
+}
 class CameraNdkCatalog { static class Entry {} }
 class DualGainProfile {}
 class CameraProfile { DualGainProfile dualGain; }
@@ -79,6 +90,7 @@ class CameraEngine {
     static class Lens {
         String id,openId;
         float equivalent;
+        int displayFocalLengthMm;
         boolean listedOwner,requiresJavaBackend,frontFacing;
         CameraNdkCatalog.Entry nativeOwner,nativeSensor;
         CameraCharacteristics characteristics,ownerCharacteristics;
@@ -86,6 +98,7 @@ class CameraEngine {
         native <T> T sensor(CameraCharacteristics.Key<T> key);
         native String label();
         native String routeId();
+        native int[] staticBlackLevels();
         native boolean javaAvailable();
         native boolean manual();
         native long autoShutterLimitNs();
@@ -132,6 +145,10 @@ class CameraEngine {
     native void powerApply(CaptureRequest.Builder b);
     native CaptureResult powerPhysical(TotalCaptureResult result);
     native void powerWrite();
+    native void powerClear();
+    native void singleMetadata(JSONObject data,String preset) throws org.json.JSONException;
+    native void ndkMetadata(JSONObject data) throws org.json.JSONException;
+    native void deliverRaw(RawStore.Saved saved,CaptureStyles.Shot style,String preset,double ev);
     native int powerOrientation();
     native void powerBurst(long timestamp,boolean tca,boolean artifact,int count,double scale);
 }
@@ -148,7 +165,12 @@ class SupportPanel {
     native void update(String title, String url);
 }
 class RawStore {
-    static class Saved { JSONObject metadata; android.net.Uri uri; String name; }
+    static class Saved {
+        JSONObject metadata; android.net.Uri uri; String name;
+        Saved(Uri uri,String name,JSONObject metadata) {}
+    }
+    static native void addNdkRawFrameMetadata(JSONObject data,NdkCaptureSession.Frame frame) throws org.json.JSONException;
+    static native boolean emptyRawTail(ByteBuffer data,int row,int stride,int height);
     static native Saved write(Context c,android.media.Image image,CameraCharacteristics sensor,
             CaptureResult result,int orientation,boolean ordinary,boolean high) throws Exception;
     static native void writeBurstFrame(JsrSfBurst burst, int index, OutputStream out) throws IOException;

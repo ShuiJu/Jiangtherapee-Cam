@@ -48,6 +48,7 @@ final class PowerInventory {
         }
         Map<Route,Route> java=new HashMap<>();
         for (Route route:CameraTopology.routes(listed,children)) java.put(route,route);
+        if (android.os.Build.VERSION.SDK_INT>=30) labelWide(e.lenses);
         List<Capabilities> all=new ArrayList<>();
         for (Lens lens:e.lenses) {
             Route nativeRoute=new Route(lens.id,lens.openId,DiscoverySource.NDK_SCAN,
@@ -60,6 +61,38 @@ final class PowerInventory {
                 all.add(capabilities(lens,nativeRoute));
         }
         catalog=new RawOutputCatalog(all,e.safeModeLensEnumeration);
+    }
+
+    // Use only the already discovered characteristics. Require a single complete
+    // rear group, so a missing sensor or another group cannot alias this label.
+    private static void labelWide(List<Lens> lenses) {
+        try {
+            Map<String,Optics> physical=new HashMap<>();
+            CameraCharacteristics logical=null;
+            for (Lens lens:lenses) {
+                if (lens.frontFacing || !lens.id.equals(lens.openId)) continue;
+                CameraCharacteristics c=lens.characteristics;
+                if (c==null || !Integer.valueOf(CameraCharacteristics.LENS_FACING_BACK)
+                        .equals(c.get(CameraCharacteristics.LENS_FACING))) return;
+                if (c.getPhysicalCameraIds().isEmpty()) physical.put(lens.id,optics(c));
+                else if (logical==null) logical=c;
+                else return;
+            }
+            if (logical==null || !logical.getPhysicalCameraIds().equals(physical.keySet())) return;
+            android.util.Range<Float> zoom=logical.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE);
+            Optics owner=optics(logical);
+            if (owner==null || zoom==null || !zoom.contains(1f)) return;
+            for (Lens lens:lenses) {
+                if (lens.frontFacing || !physical.containsKey(lens.id)) continue;
+                lens.displayFocalLengthMm=owner.wideLabel(zoom.getLower(),physical.get(lens.id),physical.values());
+            }
+        } catch (RuntimeException unavailable) { /* Optional metadata. Keep the original labels. */ }
+    }
+
+    private static Optics optics(CameraCharacteristics c) {
+        float[] f=c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
+        android.util.SizeF size=c.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);
+        return f==null || f.length!=1 || size==null ? null : new Optics(f[0],size.getWidth(),size.getHeight());
     }
 
     // Lens.sensor reads Camera2 metadata or its NDK equivalent. Only exact

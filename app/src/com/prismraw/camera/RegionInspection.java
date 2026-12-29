@@ -97,7 +97,8 @@ final class RegionInspection extends Dialog implements RegionReader.Listener {
         String values="读取中";
         if (patch!=null) {
             int i=x-tile.l,j=y-tile.t;
-            values="R "+patch.value(i,j,0)+"   G "+patch.value(i,j,1)+"   B "+patch.value(i,j,2);
+            values=g.domain==Domain.BAYER ? g.bayer.charAt((y&1)*2+(x&1))+"  "+patch.value(i,j,0)
+                    : "R "+patch.value(i,j,0)+"   G "+patch.value(i,j,1)+"   B "+patch.value(i,j,2);
         }
         String text="原图  X "+x+"   Y "+y+"\n"+values;
         if (!text.contentEquals(sample.getText())) sample.setText(text);

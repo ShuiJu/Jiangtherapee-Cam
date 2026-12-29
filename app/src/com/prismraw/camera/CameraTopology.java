@@ -105,4 +105,45 @@ final class CameraTopology {
         return equivalent > 0 && Float.isFinite(equivalent)
                 ? Math.abs(Math.log(equivalent / 26.0)) : Double.POSITIVE_INFINITY;
     }
+
+    static final class Optics {
+        final float focal, width, height;
+
+        Optics(float focal, float width, float height) {
+            this.focal = focal;
+            this.width = width;
+            this.height = height;
+        }
+
+        private boolean valid() {
+            return focal > 0 && width > 0 && height > 0 && Float.isFinite(focal)
+                    && Float.isFinite(width) && Float.isFinite(height);
+        }
+
+        // Display only. A binned array paired with the unbinned pitch doubles
+        // both apparent focal ratios. Zoom alone cannot identify a physical lens.
+        int wideLabel(float minZoom, Optics candidate, Iterable<Optics> physical) {
+            if (!valid() || !(minZoom > 0 && minZoom < 0.5f)) return 0;
+            boolean main = false, wide = false;
+            for (Optics child : physical) {
+                if (child == null || !child.valid()) return 0;
+                if (child.focal == focal && child.width == width && child.height == height) {
+                    if (main) return 0;
+                    main = true;
+                    continue;
+                }
+                double x = (double) child.focal * width / (child.width * focal);
+                double y = (double) child.focal * height / (child.height * focal);
+                if (x > 1 && y > 1 && child.focal > focal) continue;
+                // Require just one wider child, also the shortest real focal length.
+                if (wide || child != candidate || child.focal >= focal || x >= 1 || y >= 1
+                        || Math.abs(x / (2 * minZoom) - 1) > 0.05
+                        || Math.abs(y / (2 * minZoom) - 1) > 0.05) return 0;
+                wide = true;
+            }
+            if (!main || !wide) return 0;
+            int label = Math.round(36 * focal / width * minZoom);
+            return label == Math.round(18 * candidate.focal / candidate.width) ? label : 0;
+        }
+    }
 }

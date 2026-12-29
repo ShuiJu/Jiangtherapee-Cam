@@ -73,10 +73,28 @@ final class CameraPower {
     String restorePhysical;
     java.util.concurrent.CompletableFuture<Boolean> restored;
     ProcessingModel.Job single;
+    RawSaveQueue.Slot saveSlot;
     ExecutorService scanner;
     final ReaderLeases leases=new ReaderLeases();
 
     CameraPower(CameraEngine engine) { e=engine; }
+
+    // Match the first repeating request so its FPS does not reconfigure the streams.
+    // Limited lenses override the template in apply(). Keep their existing startup policy.
+    static android.util.Range<Integer> previewFps(CameraEngine e,CameraCatalog.Stream stream) {
+        CameraEngine.Lens lens=e.lens;
+        if (e.power.flashPinned || !lens.id.equals(lens.openId) || !lens.manual() ||
+                e.output.profile!=null || e.output.dcg!=null || stream.highResolution() ||
+                stream.rawViewfinder() || stream.remosaic || lens.ownerCharacteristics==null) return null;
+        try {
+            java.util.List<CaptureRequest.Key<?>> keys=lens.ownerCharacteristics.getAvailableSessionKeys();
+            if (keys!=null && keys.contains(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE))
+                return e.powerRequest(CameraDevice.TEMPLATE_PREVIEW).get(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE);
+        } catch (CameraAccessException | RuntimeException unavailable) {
+            // Optional hint. The normal startup range and retry without parameters still apply.
+        }
+        return null;
+    }
 
     static void opened(CameraEngine e) {
         CameraPower p=e.power;

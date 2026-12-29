@@ -328,6 +328,18 @@ final class FlashPanel {
         if (running==sender && progress!=null) progress.setMessage(msg);
     }
 
+    void released(FlashScanController sender,FlashShot shot) {
+        if (sender!=running || sender.mode!=Mode.SYNC || sender.cancelled()) return;
+        running=null;
+        refreshRescan();
+        if (!enabled || !a.resumed || a.isDestroyed()) return;
+        android.util.Log.d("RawTime","syncReady "+FlashCapture.now());
+        if (shot.issue!=null || !"FIRED".equals(shot.transfer.status)) toast("引闪时序未命中");
+        if (armed()) show("X3-C 引闪就绪");
+        configureSoon();
+        PowerPanel.refresh(a);
+    }
+
     void finished(FlashScanController sender) {
         if (sender!=running) return;
         running=null;

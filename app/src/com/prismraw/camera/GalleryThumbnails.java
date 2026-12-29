@@ -29,7 +29,10 @@ final class GalleryThumbnails {
         return p==null ? null : p.bitmap;
     }
     static void remember(Uri uri,Bitmap bitmap){
-        if(bitmap!=null)cache.put(uri,new Preview(bitmap,false));
+        if(bitmap==null)return;
+        // A cache miss must not fail an already published export.
+        try{cache.put(uri,new Preview(bitmap,false));}
+        catch(OutOfMemoryError unavailable){/* Reload from MediaStore on demand. */}
     }
 
     // Only background callers wait on a decoder. UI binds cached() immediately.
@@ -52,9 +55,18 @@ final class GalleryThumbnails {
     GalleryThumbnails(Context context){this.context=context.getApplicationContext();}
     void close(){worker.shutdownNow();}
     static void handoff(android.net.Uri uri,Bitmap image){
-        if(image==null||image.isRecycled())return;int w=image.getWidth(),h=image.getHeight();float scale=Math.min(1f,512f/Math.max(w,h));
-        Bitmap copy=Bitmap.createScaledBitmap(image,Math.max(1,Math.round(w*scale)),Math.max(1,Math.round(h*scale)),true);
-        if(copy==image)copy=image.copy(Bitmap.Config.ARGB_8888,false);if(copy!=null)remember(uri,copy);
+        remember(uri,snapshot(image));
+    }
+
+    // The export worker recycles its full-size bitmap before MediaStore publishes the URI.
+    static Bitmap snapshot(Bitmap image){
+        if(image==null||image.isRecycled())return null;
+        try{
+            int w=image.getWidth(),h=image.getHeight();
+            float scale=Math.min(1f,512f/Math.max(w,h));
+            Bitmap copy=Bitmap.createScaledBitmap(image,Math.max(1,Math.round(w*scale)),Math.max(1,Math.round(h*scale)),true);
+            return copy==image?image.copy(Bitmap.Config.ARGB_8888,false):copy;
+        }catch(RuntimeException|OutOfMemoryError unavailable){return null;}
     }
 
     final class Cover extends View {
@@ -132,7 +144,16 @@ final class GalleryThumbnails {
             try{
                 JSONObject meta=new JSONObject(NativeRaw.metadata(handle));
                 int w=meta.getInt("width"),h=meta.getInt("height"),flip=meta.getInt("flip");
-                int step=RawDecoder.step(w,h,0);
+                int step=RawDecoder.step(w,h,RawDecoder.AMAZE);
+                // Reduce the CFA before interpolation for viewer upgrades. Use the
+                // linear path if a capture or editor render already occupies the worker.
+                if(share && edge>1024 && step>1 && NativeRaw.previewAvailable()){
+                    signal.throwIfCanceled();
+                    if(Thread.currentThread().isInterrupted())throw new OperationCanceledException();
+                    try{NativeRaw.prepare(handle,context.getAssets(),RawDecoder.AMAZE,false,null);}
+                    catch(IOException unsupported){/* Keep the linear fallback for nonstandard mosaics. */}
+                    if(Thread.currentThread().isInterrupted())throw new OperationCanceledException();
+                }
                 w=(w+step-1)/step;h=(h+step-1)/step;
                 boolean rotated=flip==5||flip==6;
                 Bitmap preview=Bitmap.createBitmap(rotated?h:w,rotated?w:h,Bitmap.Config.ARGB_8888);

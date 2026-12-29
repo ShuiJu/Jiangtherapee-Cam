@@ -9,7 +9,25 @@ final class NativeRaw {
          int[] gamma, float[] inverseCcm, float[] gains, int bayerId, int bits, int threads)
          throws java.io.IOException;
  static native void packJxl(int source,int output,java.nio.ByteBuffer plane,int stride,int width,int height) throws java.io.IOException;
- static native void prepareDecode(long handle,android.content.res.AssetManager assets,int method,boolean full,Cancellation token) throws java.io.IOException;
+ // Only AMaZE uses libprism's OpenMP team. Keep GPU sessions on their original thread.
+ private static final PrismWorker demosaic=new PrismWorker("Prism AMaZE");
+ // Streaming waits for rows from a child process and must not stall camera renders.
+ private static final PrismWorker stream=new PrismWorker("Prism JSR");
+ static boolean previewAvailable(){return !demosaic.busy();}
+ static void prepare(long handle,android.content.res.AssetManager assets,int method,boolean full,Cancellation token) throws java.io.IOException {
+  if(method!=RawDecoder.AMAZE){
+   prepareDecode(handle,assets,method,full,token);
+   return;
+  }
+  demosaic.call(()->{prepareDecode(handle,assets,method,full,token);return null;});
+ }
+ static float capture(long handle,Bitmap target,double[] matrix,double ev) throws java.io.IOException {
+  return demosaic.call(()->renderCapture(handle,target,matrix,ev));
+ }
+ static String streamPreview(int raw,int lut,int output,int w,int h,int red,double[] matrix,double unit) throws java.io.IOException {
+  return stream.call(()->jsrPreview(raw,lut,output,w,h,red,matrix,unit));
+ }
+ private static native void prepareDecode(long handle,android.content.res.AssetManager assets,int method,boolean full,Cancellation token) throws java.io.IOException;
  static native void colorInput(long handle, double[] cameraToProphoto, double[] prophotoToSrgb, java.nio.ByteBuffer output) throws java.io.IOException;
  static native String decodeStats(long handle);
  static native void dropFull(long handle);
@@ -22,9 +40,9 @@ final class NativeRaw {
  static native String spectralStats();
  static native String spectralTiming();
  static native void linearPreview(long handle,Bitmap bitmap) throws java.io.IOException;
- static native String jsrPreview(int rawFd,int lutFd,int outputFd,int width,int height,int redPhase,double[] matrix,double unit) throws java.io.IOException;
+ private static native String jsrPreview(int rawFd,int lutFd,int outputFd,int width,int height,int redPhase,double[] matrix,double unit) throws java.io.IOException;
  static native void render(long handle,Bitmap target,double[] matrix,double[] params,int mode,float[] film,double[] srgb,boolean full) throws java.io.IOException;
- static native float renderCapture(long handle,Bitmap target,double[] cameraToSrgb,double autoEv) throws java.io.IOException;
+ private static native float renderCapture(long handle,Bitmap target,double[] cameraToSrgb,double autoEv) throws java.io.IOException;
  static native void close(long handle);
  static void spectral(long handle,android.content.res.AssetManager assets,Bitmap target,double[] cameraToEngine,double[] engineToSrgb,int stock,double exposure,double grain,double halation,boolean scanFilm,boolean full,boolean accelerated,Cancellation cancellation) throws java.io.IOException{
   spectralGraded(handle,assets,target,cameraToEngine,engineToSrgb,stock,exposure,grain,halation,scanFilm,full,accelerated,cancellation,null);

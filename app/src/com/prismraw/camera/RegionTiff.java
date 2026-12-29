@@ -15,7 +15,7 @@ final class RegionTiff {
     private final long size;
     private final ByteOrder order;
     private final long[] offsets,lengths;
-    private final int blockWidth,blockHeight,across;
+    private final int blockWidth,blockHeight,across,channels;
     private final boolean tiled,jpeg;
     final Geometry geometry;
     private final byte[][] curve;
@@ -103,6 +103,25 @@ final class RegionTiff {
                     "暂不支持此裁剪范围");
             return new int[]{(int)a[0],(int)a[1]};
         }
+        byte[] bytes(int tag,int n) throws IOException {
+            Field f=fields.get(tag);
+            require(f!=null && f.type==1 && f.count==n,BAD);
+            return f.value(1,n).array();
+        }
+        String bayer(int phase) throws IOException {
+            require(Arrays.equals(pair(33421,0,0),new int[]{2,2}) && scalar(50711,1)==1
+                    && (!has(50710) || Arrays.equals(bytes(50710,3),new byte[]{0,1,2})),BAD);
+            byte[] pattern=bytes(33422,4);
+            StringBuilder sites=new StringBuilder();
+            for (int i=0;i<4;i++) {
+                int color=pattern[i^phase];
+                require(color>=0 && color<=2,BAD);
+                sites.append("RGB".charAt(color));
+            }
+            String cfa=sites.toString();
+            require(Arrays.asList("RGGB","BGGR","GRBG","GBRG").contains(cfa),BAD);
+            return cfa;
+        }
         boolean linear() throws IOException {
             return scalar(262,0)==34892 && (scalar(254,0)&1)==0;
         }
@@ -136,11 +155,13 @@ final class RegionTiff {
             }
         }
         boolean linear=raw.linear();
-        require(linear || !dng && raw.scalar(262,0)==2 && (raw.scalar(254,0)&1)==0,
-                "只支持三通道线性 DNG 或 RGB TIFF，暂不支持马赛克原片");
+        boolean mosaic=dng && raw.scalar(262,0)==32803 && (raw.scalar(254,0)&1)==0;
+        channels=mosaic?1:3;
+        require(linear || mosaic || !dng && raw.scalar(262,0)==2 && (raw.scalar(254,0)&1)==0,
+                "不支持此 TIFF 或 DNG 像素格式");
         int w=raw.scalar(256,0),h=raw.scalar(257,0);
         require(w>=1 && h>=1 && w<=65535 && h<=65535,BAD);
-        require(raw.scalar(277,1)==3 && raw.scalar(284,1)==1 && raw.scalar(266,1)==1
+        require(raw.scalar(277,1)==channels && raw.scalar(284,1)==1 && raw.scalar(266,1)==1
                 && raw.scalar(317,1)==1,"不支持此像素排列或预测方式");
         int[] subTile=raw.pair(50974,1,1);
         require(subTile[0]==1 && subTile[1]==1 && raw.scalar(50975,1)==1,
@@ -153,9 +174,11 @@ final class RegionTiff {
                     "暂不支持此原片的线性化、黑电平或像素比例");
         }
         if (raw.has(339)) for (long format:raw.numbers(339,3)) require(format==1,"仅支持无符号整数像素");
-        long[] depths=raw.numbers(258,3);
-        require(depths.length==3 && depths[0]==depths[1] && depths[0]==depths[2],BAD);
+        long[] depths=raw.numbers(258,channels);
+        require(depths.length==channels && depths[0]==depths[channels-1] && depths[0]==depths[channels/2],BAD);
         int bits=(int)depths[0],codec=raw.scalar(259,1);
+        if (mosaic) require(codec==1 && bits==16 && !raw.has(50712)
+                && !raw.has(50715) && !raw.has(50716),"只支持未压缩的 16 位 Bayer DNG");
         jpeg=codec==7;
         require(jpeg && bits==16 && !raw.has(347) || codec==1 &&
                 (bits==8 || bits==10 || bits==12 || bits==14 || bits==16),"暂不支持此压缩方式或位深");
@@ -183,11 +206,27 @@ final class RegionTiff {
             require(offsets[i]>=8 && lengths[i]>0 && offsets[i]<=size-lengths[i],BAD);
             if (jpeg) require(lengths[i]<=MAX_SEGMENT && (long)blockWidth*rows<=MAX_PIXELS,
                     "单个压缩块过大，无法安全读取");
-            else require(lengths[i]==(long)rows*((3*bits*blockWidth+7)/8), "像素行长度不匹配");
+            else require(lengths[i]==(long)rows*((channels*bits*blockWidth+7)/8), "像素行长度不匹配");
         }
-        Domain domain=linear?(main.developed()?Domain.LINEAR:Domain.CAMERA):Domain.FILE;
+        Domain domain=mosaic?Domain.BAYER:linear?(main.developed()?Domain.LINEAR:Domain.CAMERA):Domain.FILE;
+        // DNG CFA and black repeat origins are relative to ActiveArea, not DefaultCrop.
+        int phase=(int)((active[0]&1)*2+(active[1]&1));
         geometry=new Geometry(w,h,new Box(l,t,l+dim[0],t+dim[1]),raw.scalar(274,main.scalar(274,1)),
-                bits,domain,jpeg && !tiled && blockHeight==64?64:TILE);
+                bits,domain,jpeg && !tiled && blockHeight==64?64:TILE,mosaic?raw.bayer(phase):null);
+        if (mosaic) {
+            int[] repeat=raw.pair(50713,1,1);
+            require(repeat[0]==repeat[1] && (repeat[0]==1 || repeat[0]==2),BAD);
+            double[] black=raw.levels(50714,repeat[0]*repeat[1],0);
+            double white=raw.levels(50717,1,65535)[0];
+            curve=new byte[4][65536];
+            for (int i=0;i<4;i++) {
+                double lo=black[(i^phase)%black.length];
+                require(lo<white && white<=65535,BAD);
+                for (int k=0;k<=65535;k++)
+                    curve[i][k]=(byte)Math.round(255*Math.sqrt(Math.max(0,Math.min(1,(k-lo)/(white-lo)))));
+            }
+            return;
+        }
         curve=new byte[3][1<<bits];
         int max=(1<<bits)-1;
         double[] black=raw.levels(50714,3,0),white=raw.levels(50717,3,max);
@@ -203,7 +242,11 @@ final class RegionTiff {
         }
     }
 
-    int display(short[] rgb,int p) {
+    int display(short[] rgb,int p,int x,int y) {
+        if (channels==1) {
+            int gray=curve[(y&1)*2+(x&1)][rgb[p]&65535]&255;
+            return 0xff000000 | gray*0x010101;
+        }
         return 0xff000000 | (curve[0][rgb[p]&65535]&255)<<16 |
                 (curve[1][rgb[p+1]&65535]&255)<<8 | (curve[2][rgb[p+2]&65535]&255);
     }
@@ -211,7 +254,7 @@ final class RegionTiff {
     /** A cancellation returns no partial data. A band may span several storage tiles. */
     short[] region(Box box,Cancel cancel) throws IOException {
         require(box.r<=geometry.w && box.b<=geometry.h && box.width()<=2048 && box.height()<=TILE,BAD);
-        short[] result=new short[box.width()*box.height()*3];
+        short[] result=new short[box.width()*box.height()*channels];
         int work=0;
         for (int y=box.t/blockHeight*blockHeight;y<box.b;y+=blockHeight)
             for (int x=box.l/blockWidth*blockWidth;x<box.r;x+=blockWidth) {
@@ -226,8 +269,8 @@ final class RegionTiff {
                     new RegionJpeg(segment.array()).decode(x,y,blockWidth,rows,box,result,cancel);
                 } else {
                     int begin=Math.max(x,box.l),end=Math.min(x+blockWidth,box.r);
-                    int bits=geometry.bits,first=(begin-x)*bits*3,last=(end-x)*bits*3;
-                    int stride=(blockWidth*bits*3+7)/8;
+                    int bits=geometry.bits,first=(begin-x)*bits*channels,last=(end-x)*bits*channels;
+                    int stride=(blockWidth*bits*channels+7)/8;
                     ByteBuffer buf=ByteBuffer.allocate((last+7)/8-first/8).order(order);
                     for (int j=Math.max(box.t,y);j<Math.min(box.b,y+blockHeight);j++) {
                         if (cancel.cancelled()) return null;
@@ -235,8 +278,8 @@ final class RegionTiff {
                         buf.clear();
                         while (buf.hasRemaining()) require(file.read(buf,at+buf.position())>0,BAD);
                         buf.flip();
-                        int p=3*((j-box.t)*box.width()+begin-box.l);
-                        unpack(buf,first&7,bits,result,p,(end-begin)*3);
+                        int p=channels*((j-box.t)*box.width()+begin-box.l);
+                        unpack(buf,first&7,bits,result,p,(end-begin)*channels);
                     }
                 }
             }

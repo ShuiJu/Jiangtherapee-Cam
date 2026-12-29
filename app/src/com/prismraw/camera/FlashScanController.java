@@ -37,6 +37,7 @@ final class FlashScanController implements Runnable, FlashScanPolicy.Session {
     private Speed speed;
     private String phase;
     private FlashShot base;
+    private CompletableFuture<Boolean> restoring;
     private boolean first=true;
     private long planeBytes;
     private RawLayout layoutSeen;
@@ -143,7 +144,10 @@ final class FlashScanController implements Runnable, FlashScanPolicy.Session {
             camera.disarm();
             watchdog.removeCallbacksAndMessages(null);
             boolean restored=false;
-            try { restored=camera.restore().get(3,TimeUnit.SECONDS); }
+            try {
+                if (restoring==null) restoring=camera.restore(null);
+                restored=restoring.get(3,TimeUnit.SECONDS);
+            }
             catch (Exception ex) { Log.w("JCamFlash","Preview restore",ex); }
             set(log.root,"previewRestored",restored);
             if (stopped!=null) state=stopped;
@@ -247,7 +251,16 @@ final class FlashScanController implements Runnable, FlashScanPolicy.Session {
                     if ("ambient-level".equals(s.outcome)) ambient++;
                     if (s.raw!=null && s.raw.clipped()>0) clipped++;
                 }
-                if (publish && stopped==null) camera.publish(s,f);
+                if (publish && stopped==null) {
+                    CompletableFuture<RawStore.Saved> save=camera.publish(s,f);
+                    // End the one-shot authority before allowing another press. Only the
+                    // controller waits for actual publication and preview confirmation.
+                    s.permit.cancel();
+                    gate.stop();
+                    restoring=camera.restore("USB_ERROR".equals(s.transfer.status) ? null : ()->ui.released(this,s));
+                    try { s.name=save.get(30,TimeUnit.SECONDS).name; }
+                    catch (ExecutionException failure) { throw new Stop("SAVE_FAILED",failure.getCause().toString()); }
+                }
             }
         } catch (Exception failure) {
             s.permit.cancel();

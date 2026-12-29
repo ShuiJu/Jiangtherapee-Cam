@@ -172,7 +172,7 @@ public final class RegionInspectionTest {
             short[] rgb=source.region(box,LIVE);
             ByteBuffer ref=ByteBuffer.wrap(Files.readAllBytes(Paths.get(args[1]))).order(ByteOrder.LITTLE_ENDIAN);
             for (int i=0;i<rgb.length;i++) assert rgb[i]==ref.getShort():"Mismatch at channel "+i;
-            assert !ref.hasRemaining() && (source.display(rgb,0)>>>24)==255;
+            assert !ref.hasRemaining() && (source.display(rgb,0,box.l,box.t)>>>24)==255;
             assert channel.position()==0;
             if (args.length>8) assert g.crop.equals(new Box(5,3,260,85));
         }

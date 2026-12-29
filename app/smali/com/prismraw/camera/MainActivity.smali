@@ -4896,6 +4896,7 @@
     :cond_7
     :goto_5
     invoke-virtual {v9, v2}, Landroid/widget/Button;->setEnabled(Z)V
+    invoke-static {v2}, Lcom/prismraw/camera/SingleDng;->controls(Z)V
 
     .line 692
     iget-object v2, p0, Lcom/prismraw/camera/MainActivity;->shutter:Landroid/widget/Button;
@@ -5461,6 +5462,14 @@
 
     .line 391
     :cond_0
+    iget-boolean v0, p0, Lcom/prismraw/camera/MainActivity;->whiteLocked:Z
+    if-nez v0, :select_lens
+    invoke-static {p0, p1}, Lcom/prismraw/camera/PowerPanel;->keepLens(Lcom/prismraw/camera/MainActivity;I)Z
+    move-result v0
+    if-eqz v0, :select_lens
+    return-void
+
+    :select_lens
     iput p1, p0, Lcom/prismraw/camera/MainActivity;->selectedIndex:I
 
     .line 392
@@ -7977,6 +7986,7 @@
 
     .line 775
     :cond_8
+    invoke-static {}, Lcom/prismraw/camera/SingleDng;->pressed()V
     invoke-direct {p0, p1}, Lcom/prismraw/camera/MainActivity;->shutterFeedback(Landroid/view/View;)V
 
     .line 776

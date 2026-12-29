@@ -122,6 +122,10 @@ final class Processing {
     }
 
     static void cleared(CameraEngine e) {
+        if (e.power.saveSlot!=null) {
+            e.power.saveSlot.close();
+            e.power.saveSlot=null;
+        }
         Job task=e.power.single;
         e.power.single=null;
         if (task==null) return;

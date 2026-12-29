@@ -114,14 +114,16 @@ final class DngFirst {
     static boolean deferred(File job) { return new File(job,"dng-first").isFile(); }
 
     // Single-frame RawStore has already cleared IS_PENDING. No second DNG insertion.
-    static synchronized void single(CameraEngine engine,RawStore.Saved saved) {
+    static void single(CameraEngine engine,RawStore.Saved saved) {
+        single(engine.context,engine.power.single,saved);
+    }
+
+    static synchronized void single(Context app,ProcessingModel.Job task,RawStore.Saved saved) {
         if (saved==null || saved.metadata==null || saved.name==null || !saved.name.endsWith(".dng")) return;
-        Context app=engine.context;
         int w=saved.metadata.optInt("width"),h=saved.metadata.optInt("height");
         if (!defer(app,w,h)) return;
         try {
             saved.metadata.put("jpegDeferred",true);
-            ProcessingModel.Job task=engine.power.single;
             String id=task==null?PhotoLibrary.key(saved.uri).substring(0,12):task.id;
             DngFirstStore db=store(app);
             if (!Files.exists(db.root.resolve(id)))

@@ -40,7 +40,8 @@ final class RegionReader implements Runnable {
         public int bytes(){return image.getAllocationByteCount()+(rgb==null?0:2*rgb.length);}
         int value(int x,int y,int c) {
             if (rgb==null) return (image.getPixel(x,y) >>> (16-8*c))&255;
-            return rgb[(y*image.getWidth()+x)*3+c]&65535;
+            int channels=rgb.length/(image.getWidth()*image.getHeight());
+            return rgb[(y*image.getWidth()+x)*channels+c]&65535;
         }
     }
 
@@ -95,13 +96,14 @@ final class RegionReader implements Runnable {
                         && bitmap.getColorSpace().isSrgb(),"系统无法提供此区域的 8 位 sRGB 像素");
                 patches.add(new Patch(bitmap,null));
             } else {
-                short[] rgb=new short[w*h*3];
+                int channels=tiff.geometry.domain==Domain.BAYER?1:3;
+                short[] rgb=new short[w*h*channels];
                 int[] pixels=new int[w*h];
                 for (int j=0;j<h;j++) {
                     if (req.cancelled()) return patches;
-                    int p=3*(j*band.width()+b.l-band.l);
-                    System.arraycopy(data,p,rgb,j*w*3,w*3);
-                    for (int i=0;i<w;i++) pixels[j*w+i]=tiff.display(data,p+3*i);
+                    int p=channels*(j*band.width()+b.l-band.l);
+                    System.arraycopy(data,p,rgb,j*w*channels,w*channels);
+                    for (int i=0;i<w;i++) pixels[j*w+i]=tiff.display(data,p+channels*i,b.l+i,b.t+j);
                 }
                 patches.add(new Patch(Bitmap.createBitmap(pixels,w,h,Bitmap.Config.ARGB_8888),rgb));
             }

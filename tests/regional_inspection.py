@@ -126,6 +126,14 @@ class RegionTest(unittest.TestCase):
             self.file.write_bytes(tiff(tags,packed.tobytes()))
             self.inspect(data[3:85,5:260],8,"LINEAR",5,3,True)
 
+    def test_uncompressed_camera_bayer(self):
+        data = np.random.default_rng(83).integers(0, 65536, (301, 320), dtype="u2")
+        tags = [(50706, "B", 4, (1, 4, 0, 0), False), (33421, "H", 2, (2, 2), False),
+                (33422, "B", 4, (2, 1, 1, 0), False), (50713, "H", 2, (2, 2), False),
+                (50714, "H", 4, (64, 63, 65, 62), False), (50717, "I", 1, 1023, False)]
+        tifffile.imwrite(self.file, data, photometric=32803, rowsperstrip=1, extratags=tags, metadata=None)
+        self.inspect(data[193:, 131:], domain="BAYER", left=131, top=193)
+
     def test_rgb_tiff_endian_and_tile_padding(self):
         data = np.random.default_rng(42).integers(0,65536,(97,317,3),dtype="u2")
         for order, tile in [("<",None),(">",(64,128))]:

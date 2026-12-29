@@ -1794,7 +1794,7 @@
 
     move-wide/from16 v10, v16
 
-    invoke-static/range {v3 .. v11}, Lcom/prismraw/camera/NativeRaw;->jsrPreview(IIIIII[DD)Ljava/lang/String;
+    invoke-static/range {v3 .. v11}, Lcom/prismraw/camera/NativeRaw;->streamPreview(IIIIII[DD)Ljava/lang/String;
 
     move-result-object v3
     :try_end_2

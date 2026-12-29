@@ -220,6 +220,19 @@ final class PowerPanel {
         return s.chosen==null ? refusal(s) : null;
     }
 
+    // Only an explicit tap on the live, unchanged automatic lens is redundant.
+    // Leave manual resets, retries, output changes and lifecycle opens alone.
+    static boolean keepLens(MainActivity a,int index) {
+        CameraEngine e=a.engine;
+        if (index!=a.selectedIndex || a.captureMode!=0 || !a.cameraReady || e==null ||
+                a.manualFocus || a.exposureLocks!=0 || a.evIndex!=0 || a.power.target!=null ||
+                a.power.flash.enabled() || e.power.flashPinned || e.busy || e.n7CapturePending) return false;
+        CameraPower.Opened o=e.power.opened;
+        return o!=null && o.previewSeen && o.session!=null && !o.jpeg && o.request==e.requestedOpen &&
+                o.lens==a.lens && o.output==a.sensorOutput && e.power.desired!=null &&
+                PowerInventory.matches(e.power.desired,o);
+    }
+
     static boolean reopen(MainActivity a,int next) {
         if (a.captureMode==next) return !a.cameraReady && a.power.planRefusal!=null;
         if (next!=0) a.power.flash.off();

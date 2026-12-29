@@ -32,7 +32,6 @@ final class FlashCapture {
     private volatile FlashShot active;
     private volatile boolean stopped;
     private CompletableFuture<Void> settling;
-    private final CompletableFuture<Void> published=new CompletableFuture<>();
     private final PhoneAssist assist;
     private final boolean manualFocus,autoFocus;
     private boolean holdAfLock;
@@ -41,13 +40,6 @@ final class FlashCapture {
     private float distance=Float.NaN;
     private long request;
     private int iso;
-    private boolean returning,committed;
-    static void saved(CameraEngine engine) {
-        FlashCapture active=engine.power.flash;
-        if (active!=null) active.committed=true;
-    }
-    RawStore.Saved saved;
-
     final FlashRoute route;
     final FlashArm arm;
     volatile String settleIssue="等待手动预览稳定超时";
@@ -96,6 +88,12 @@ final class FlashCapture {
         });
     }
 
+    private void claim() throws IOException {
+        if (arm!=null && !SingleDng.reserve(e,true)) throw new IOException(SingleDng.BUSY);
+        p.flash=this;
+        e.busy=true;
+    }
+
     CompletableFuture<Void> settle(long exposure,int sensitivity) {
         CompletableFuture<Void> ready=new CompletableFuture<>();
         e.worker.post(()->{
@@ -114,7 +112,7 @@ final class FlashCapture {
                                 reader.getHeight()!=owner.stream.raw.getHeight()) throw new IOException("RAW 通道不匹配");
                         if (assist.focusing()) {
                             p.snapshot=null;
-                            p.flash=this; e.busy=true;
+                            claim();
                             request=exposure; iso=sensitivity; settling=ready;
                             assist.observe(p.previewDistance);
                             startFocus();
@@ -129,8 +127,7 @@ final class FlashCapture {
                             holdAfLock=PhoneAssist.holdAfLock(arm!=null,manualFocus,autoFocus,false,d,route.minFocus);
                             distance=holdAfLock?d:route.clampFocus(d);
                         }
-                        p.flash=this;
-                        e.busy=true;
+                        claim();
                     }
                     if (!route.accepts(exposure,sensitivity)) throw new IOException("快门或 ISO 超出传感器范围");
                     settleIssue="等待手动预览稳定超时";
@@ -428,30 +425,27 @@ final class FlashCapture {
         return true;
     }
 
-    // The serial scan thread owns the leased frame until the writer returns.
-    void publish(FlashShot s,Frame frame) throws Exception {
-        CompletableFuture<Integer> orientation=new CompletableFuture<>();
-        e.worker.post(()->{
-            if (!owns(s)) { fail(orientation,"已取消保存"); return; }
-            e.captureStyle=style;
-            Processing.single(e);
-            if (Processing.writing(e)) orientation.complete(e.powerOrientation());
-            else fail(orientation,"无法开始写入");
-        });
-        int angle=orientation.get(3,java.util.concurrent.TimeUnit.SECONDS);
-        RawStore.Saved output=RawStore.write(e.context,frame.image,owner.lens.characteristics,s.result,
-                angle,CaptureStyles.instantPreset(style.style)==null,false);
-        s.name=output.name;
-        e.worker.post(()->{
-            if (p.flash!=this || !p.current(owner) || active!=s) { fail(published,"写入期间会话关闭"); return; }
-            saved=output;
-            returning=true;
-            e.pendingResult=s.result;
-            e.powerWrite();
-            if (p.single==null && p.flash==null && committed) published.complete(null);
-            else fail(published,"写入结果待确认");
-        });
-        published.get(6,java.util.concurrent.TimeUnit.SECONDS);
+    // The controller waits only for the copy here. Its evidence remains pending until commit.
+    CompletableFuture<RawStore.Saved> publish(FlashShot s,Frame frame) throws Exception {
+        CompletableFuture<CompletableFuture<RawStore.Saved>> accepted=new CompletableFuture<>();
+        if (!e.worker.post(()->{
+            // A timeout may also close the lease on the controller thread.
+            synchronized (frame) {
+                if (frame.closed || !owns(s)) { fail(accepted,"已取消保存"); return; }
+                try {
+                    e.captureStyle=style;
+                    e.pendingResult=s.result;
+                    Processing.single(e);
+                    if (!Processing.writing(e)) { fail(accepted,"无法开始写入"); return; }
+                    CompletableFuture<RawStore.Saved> save=SingleDng.enqueue(e,frame.image,null);
+                    frame.close();
+                    accepted.complete(save);
+                } catch (Exception | OutOfMemoryError error) {
+                    accepted.completeExceptionally(error);
+                }
+            }
+        })) throw new IOException("相机已关闭");
+        return accepted.get(3,java.util.concurrent.TimeUnit.SECONDS);
     }
 
     JSONObject audit() { return active.summary(); }
@@ -461,11 +455,10 @@ final class FlashCapture {
         stopAssist();
         if (settling!=null) fail(settling,"相机已关闭");
         if (active!=null) failed(active,"相机已关闭");
-        if (!returning) fail(published,"写入状态未知");
         if (p.flash==this) p.flash=null;
     }
 
-    CompletableFuture<Boolean> restore() {
+    CompletableFuture<Boolean> restore(Runnable released) {
         disarm();
         CompletableFuture<Boolean> restored=new CompletableFuture<>();
         e.worker.post(()->{
@@ -481,6 +474,7 @@ final class FlashCapture {
             p.restored=restored;
             p.restoreAfter=now();
             e.powerUpdate();
+            if (released!=null) e.main.post(released);
         });
         return restored;
     }

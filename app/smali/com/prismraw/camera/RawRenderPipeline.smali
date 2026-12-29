@@ -243,7 +243,7 @@
 
     invoke-direct/range {v1 .. v7}, Lcom/prismraw/camera/RawRenderPipeline$$ExternalSyntheticLambda10;-><init>(Lcom/prismraw/camera/RawStore$Saved;Lcom/prismraw/camera/EditRecipe;Ljava/lang/String;DLcom/prismraw/camera/RenderPipeline$Callback;)V
 
-    invoke-virtual {p0, v8}, Landroid/os/Handler;->post(Ljava/lang/Runnable;)Z
+    invoke-static {p0, v8}, Lcom/prismraw/camera/SingleDng;->postJpeg(Landroid/os/Handler;Ljava/lang/Runnable;)V
     :try_end_0
     .catchall {:try_start_0 .. :try_end_0} :catchall_0
 
@@ -444,7 +444,7 @@
 
     move-object v7, p3
 
-    invoke-static/range {v2 .. v7}, Lcom/prismraw/camera/NativeRaw;->prepareDecode(JLandroid/content/res/AssetManager;IZLcom/prismraw/camera/NativeRaw$Cancellation;)V
+    invoke-static/range {v2 .. v7}, Lcom/prismraw/camera/NativeRaw;->prepare(JLandroid/content/res/AssetManager;IZLcom/prismraw/camera/NativeRaw$Cancellation;)V
 
     .line 26
     new-instance p3, Lorg/json/JSONObject;
@@ -1188,7 +1188,7 @@
 
     move-wide/from16 v20, p4
 
-    invoke-static/range {v16 .. v21}, Lcom/prismraw/camera/NativeRaw;->renderCapture(JLandroid/graphics/Bitmap;[DD)F
+    invoke-static/range {v16 .. v21}, Lcom/prismraw/camera/NativeRaw;->capture(JLandroid/graphics/Bitmap;[DD)F
 
     move-result v9
     :try_end_1
@@ -1265,6 +1265,11 @@
     invoke-virtual {v10}, Ljava/io/OutputStream;->close()V
 
     .line 90
+    const/16 v16, 0x0
+    if-eqz p3, :recycle_export
+    invoke-static {v8}, Lcom/prismraw/camera/GalleryThumbnails;->snapshot(Landroid/graphics/Bitmap;)Landroid/graphics/Bitmap;
+    move-result-object v16
+    :recycle_export
     invoke-virtual {v8}, Landroid/graphics/Bitmap;->recycle()V
     :try_end_6
     .catch Ljava/lang/Exception; {:try_start_6 .. :try_end_6} :catch_2
@@ -1418,6 +1423,9 @@
     const/4 v3, 0x1
 
     if-ne v7, v3, :cond_10
+
+    move-object/from16 v7, v16
+    invoke-static {v8, v7}, Lcom/prismraw/camera/GalleryThumbnails;->remember(Landroid/net/Uri;Landroid/graphics/Bitmap;)V
 
     .line 110
     new-instance v3, Lorg/json/JSONObject;

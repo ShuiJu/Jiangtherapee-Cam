@@ -2,6 +2,7 @@ package com.prismraw.camera;
 
 import com.prismraw.camera.CameraTopology.DiscoverySource;
 import com.prismraw.camera.CameraTopology.OpeningBackend;
+import com.prismraw.camera.CameraTopology.Optics;
 import com.prismraw.camera.CameraTopology.Route;
 
 import java.util.ArrayList;
@@ -33,7 +34,41 @@ public final class CameraTopologyTest {
                 + Arrays.toString(expected) + ", got " + actual);
     }
 
+    private static void wideLabels() {
+        Optics owner = new Optics(9.92f, 9.805824f, 7.354368f);
+        Optics main = new Optics(9.92f, 9.805824f, 7.354368f);
+        Optics wide = new Optics(1.82f, 2.56f, 1.92f);
+        Optics tele = new Optics(13.30f, 6.492096f, 4.874688f);
+        List<Optics> rear = Arrays.asList(tele, wide, main);
+        assert owner.wideLabel(.367f, wide, rear) == 13;
+        assert owner.wideLabel(.367f, main, rear) == 0;
+        assert owner.wideLabel(.367f, tele, rear) == 0;
+        for (float min : new float[] {0, -1, 1, .5f, .25f, .70f, Float.NaN, Float.POSITIVE_INFINITY})
+            assert owner.wideLabel(min, wide, rear) == 0;
+        // Incomplete or ambiguous membership, conflicting aspect ratio or rounding.
+        assert owner.wideLabel(.367f, wide, Arrays.asList(wide, tele)) == 0;
+        assert owner.wideLabel(.367f, wide, Arrays.asList(main, wide, null)) == 0;
+        assert owner.wideLabel(.367f, wide, Arrays.asList(main, wide, owner)) == 0;
+        assert owner.wideLabel(.367f, wide, Arrays.asList(main, wide, new Optics(2, 3, 2))) == 0;
+        assert owner.wideLabel(.335f, wide, rear) == 0;
+        for (Optics unchanged : Arrays.asList(new Optics(1.82f, 5.12f, 3.84f),
+                new Optics(1.82f, 2.56f, 3.84f), new Optics(1.82f, 0, 1.92f),
+                new Optics(Float.NaN, 2.56f, 1.92f), new Optics(1.82f, Float.POSITIVE_INFINITY, 1.92f)))
+            assert owner.wideLabel(.367f, unchanged, Arrays.asList(main, unchanged, tele)) == 0;
+
+        Optics sony = new Optics(5.11f, 7.2576f, 5.4432f);
+        Optics sonyWide = new Optics(2.67f, 5.6896f, 4.6816f);
+        assert sony.wideLabel(.62864327f, sonyWide, Arrays.asList(sonyWide,
+                new Optics(5.11f, 7.344f, 5.9904f), new Optics(6.96f, 4.032f, 3.024f))) == 0;
+        // An ordinary 24/12 pair and another 2x pitch error at a different zoom.
+        Optics normal = new Optics(6, 9, 6.75f), ultra = new Optics(2, 6, 4.5f);
+        assert normal.wideLabel(.49f, ultra, Arrays.asList(normal, ultra)) == 0;
+        Optics binned = new Optics(2, 3.6f, 2.7f);
+        assert normal.wideLabel(.4167f, binned, Arrays.asList(normal, binned)) == 10;
+    }
+
     public static void main(String[] args) {
+        wideLabels();
         Map<String, Set<String>> xperia = topology("1", "2", "3", "4");
         xperia.put("0", ids("2", "3", "4"));
         expectRoutes(ids("0", "1", "2", "3", "4"), xperia,

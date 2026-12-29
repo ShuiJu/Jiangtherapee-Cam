@@ -21,7 +21,7 @@
     return-void
 .end method
 
-.method private static addNdkRawFrameMetadata(Lorg/json/JSONObject;Lcom/prismraw/camera/NdkCaptureSession$Frame;)V
+.method static addNdkRawFrameMetadata(Lorg/json/JSONObject;Lcom/prismraw/camera/NdkCaptureSession$Frame;)V
     .locals 5
     .annotation system Ldalvik/annotation/Throws;
         value = {

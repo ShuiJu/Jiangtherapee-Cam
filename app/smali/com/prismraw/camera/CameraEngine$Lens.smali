@@ -31,6 +31,8 @@
 
 .field final disableLoficForDcg:Z
 
+.field displayFocalLengthMm:I
+
 .field final equivalent:F
 
 .field final focal:F
@@ -519,7 +521,11 @@
 
     sget-object v0, Ljava/util/Locale;->US:Ljava/util/Locale;
 
+    iget v1, p0, Lcom/prismraw/camera/CameraEngine$Lens;->displayFocalLengthMm:I
+    if-gtz v1, :format_mm
     iget v1, p0, Lcom/prismraw/camera/CameraEngine$Lens;->groupFocalLengthMm:I
+
+    :format_mm
 
     invoke-static {v1}, Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;
 

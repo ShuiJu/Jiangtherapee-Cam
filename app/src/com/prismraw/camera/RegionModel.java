@@ -8,6 +8,7 @@ final class RegionModel {
     static final int TILE=256, SHORT=1024, LONG=1728, MARGIN=32;
     static final int CACHE=32*1024*1024;
     enum Domain {
+        BAYER("Bayer RAW","灰度显示，原始码值"),
         CAMERA("相机线性 RGB","近似显示，未显影"),
         LINEAR("线性 sRGB","按 sRGB 显示"),
         FILE("文件 RGB","未应用色彩配置"),
@@ -41,7 +42,12 @@ final class RegionModel {
         final Box crop;
         final boolean swap,flipX,flipY;
         final Domain domain;
+        final String bayer;
         Geometry(int w,int h,Box crop,int orientation,int bits,Domain domain,int band) throws IOException {
+            this(w,h,crop,orientation,bits,domain,band,null);
+        }
+        Geometry(int w,int h,Box crop,int orientation,int bits,Domain domain,int band,String bayer) throws IOException {
+            this.bayer=bayer;
             require(w>0 && h>0 && w<=65535 && h<=65535 && crop.r<=w && crop.b<=h
                     && orientation>=1 && orientation<=8 && (band==64 || band==TILE),"原图尺寸或方向无效");
             this.w=w;this.h=h;this.crop=crop;this.orientation=orientation;
