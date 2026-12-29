@@ -12,11 +12,9 @@ import org.json.*;
 final class FlashHistory {
     final SharedPreferences prefs;
     final File dir;
-    private final SharedPreferences camera;
 
     FlashHistory(Context context) {
         prefs=context.getSharedPreferences("flash-sync",0);
-        camera=context.getSharedPreferences("preferences",0);
         dir=context.getExternalFilesDir("flash-sync");
     }
 
@@ -37,20 +35,11 @@ final class FlashHistory {
         if (!name.equals(run.getString("runId")+".json")) throw new IOException("扫描记录编号不符");
         return run;
     }
-    private String output(String id) { return camera.getString("routeRawOutput."+id,""); }
-    String preferred(String id) {
-        String key=FlashSetup.preferred(prefs.getAll(),id);
-        return key!=null && output(id).equals(prefs.getString("output."+key,null))?key:null;
-    }
-    String enabled(String key) { return key==null?null:FlashSetup.enabled(prefs.getAll().get(key)); }
-    String history(String key) {
-        String name=key==null?null:FlashSetup.history(prefs.getAll().get(key));
-        return name==null?prefs.getString("last",null):name;
-    }
-    boolean disable(String key) {
-        String name=enabled(key);
-        return name==null || prefs.edit().putString(key,"off:"+name).commit();
-    }
+    boolean enabled() { return prefs.getBoolean("externalFlash",false); }
+    void enabled(boolean on) { prefs.edit().putBoolean("externalFlash",on).apply(); }
+    String preferred(String id) { return FlashSetup.preferred(prefs.getAll(),id); }
+    String history(String key) { return FlashSetup.history(prefs.getAll().get(key)); }
+
     void beginScan(String key,String name) {
         prefs.edit().putString("last",name).putString("pendingScan",key)
                 .putString(key,"off:"+name).putBoolean("indexed",true).commit();
@@ -61,14 +50,12 @@ final class FlashHistory {
         String key=key(r);
         String name=run.optString("runId")+".json";
         if (key==null || !FlashSetup.file(name) || !FlashRunStore.confirmed(run)) return false;
-        String owner=r.optString("logical"),sensor=r.optString("sensor");
-        String id=owner.equals(sensor)?owner:owner+"/"+sensor;
-        return prefs.edit().remove("pendingScan").putString(key,name).putString("output."+key,output(id))
+        return prefs.edit().remove("pendingScan").putString(key,name)
                 .putBoolean("indexed",true).commit();
     }
 
     // 6I had one last scan and no opt-out bit. Import once only. Never search
-    // the directory for older winners after a failure or an explicit Restore.
+    // the directory for older winners after a failure.
     void migrate() {
         String pending=prefs.getString("pendingScan",null);
         if (pending==null && prefs.getBoolean("indexed",false)) return;

@@ -77,7 +77,7 @@ final class JtlExposure {
             hint.setTextColor(0xff903b0b);
             hint.setTextIsSelectable(true);
             hint.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);
-            hint.setText("回退慢速版本JTL。不支持硬件加速；请联系姜尧耕18526239392解决");
+            hint.setText("硬件加速不可用，已切换到 CPU 处理");
             return true;
         }
         if ("stage".equals(kind)) {

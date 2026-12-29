@@ -3,7 +3,7 @@ package com.prismraw.camera;
 import java.util.Objects;
 import static com.prismraw.camera.FlashScanPolicy.*;
 
-/** One foreground Apply, automatic or explicit. Never a permission to send a packet. */
+/** Immutable timing for one live route and USB link. Never retains a frame, scene or focus. */
 final class FlashArm {
     final String runId;
     final Object owner,link;
@@ -11,20 +11,28 @@ final class FlashArm {
     final long revision,request,exposure,skew;
     final int iso,tick;
     final long duration,lead;
-    final boolean automatic;
-    private Object baseline;
 
     FlashArm(String runId,Object owner,long revision,String physical,Object link,
-             long request,int iso,int tick,long exposure,long skew,long duration,long lead,boolean automatic) {
+             long request,int iso,int tick,long exposure,long skew,long duration,long lead) {
         this.runId=runId;
         this.owner=owner; this.revision=revision; this.physical=physical; this.link=link;
         this.request=request; this.iso=iso; this.tick=tick;
         this.exposure=exposure; this.skew=skew;
-        this.duration=duration; this.lead=lead; this.automatic=automatic;
+        this.duration=duration; this.lead=lead;
     }
 
-    boolean timing(long frame,long measuredLead) {
-        return frame==duration && frame>=exposure && lead>0 && measuredLead>0 && Math.abs(lead-measuredLead)<=Q;
+    boolean valid() {
+        Bounds range=new Bounds(exposure,skew);
+        return request>0 && iso>0 && exposure>0 && Math.abs(request-exposure)<=Q &&
+                skew>=0 && duration>=exposure && lead>0 &&
+                range.skip==null && tick>=range.lo && tick<=range.hi;
+    }
+
+    // A and B are preview requests. Check cadence before dispatch, since the
+    // callback for B can arrive after the send deadline on some cameras.
+    boolean preview(long time,long readout,long frame,long spacing) {
+        return time==exposure && readout==skew && frame==duration && spacing>0 &&
+                Math.abs(lead-2*spacing)<=Q;
     }
 
     static boolean confirmed(String state,boolean restored,boolean pending,int full,double drift) {
@@ -37,16 +45,8 @@ final class FlashArm {
                 usb!=null && usb==link && time==request && sensitivity==iso && offset==tick;
     }
 
-    boolean calibrate(Object sample,int dry,long measured,long readout,long lead) {
-        Bounds range=new Bounds(measured,readout);
-        if (sample==null || dry!=3 || lead<=0 || measured!=exposure || readout!=skew ||
-                range.skip!=null || tick<range.lo || tick>range.hi) return false;
-        baseline=sample;
-        return true;
-    }
-
-    boolean ready(Object sample,int mode,boolean manual,long time,int sensitivity) {
-        return baseline!=null && sample==baseline && mode==0 && manual && time==request && sensitivity==iso;
+    boolean ready(int mode,boolean manual,long time,int sensitivity) {
+        return valid() && mode==0 && manual && time==request && sensitivity==iso;
     }
 
     static boolean cooling(long now,long last) { return last>0 && now-last<MANUAL_GAP; }

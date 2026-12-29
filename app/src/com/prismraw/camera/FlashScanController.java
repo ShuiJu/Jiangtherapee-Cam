@@ -1,6 +1,5 @@
 package com.prismraw.camera;
 
-import android.content.Context;
 import android.hardware.camera2.CameraCharacteristics;
 import android.media.Image;
 import android.os.*;
@@ -16,7 +15,7 @@ import static com.prismraw.camera.FlashCapture.now;
 
 /** Serialized orchestration, profile analysis and storage. Never wait on either camera or UI looper. */
 final class FlashScanController implements Runnable {
-    enum Mode { CAL, MATRIX, SYNC, SCAN }
+    enum Mode { SYNC, SCAN }
     final FlashPanel ui;
     final Mode mode;
     final FlashCapture camera;
@@ -29,9 +28,7 @@ final class FlashScanController implements Runnable {
     final PowerManager power;
     final int initial,iso,tick;
     final long request;
-    final boolean archive;
-    final boolean mainShutter;
-    final FlashArm applying;
+    final FlashArm arm;
     final Handler watchdog=new Handler(Looper.getMainLooper());
     private final Set<String> samples=new HashSet<>();
     private volatile String stopped;
@@ -43,46 +40,43 @@ final class FlashScanController implements Runnable {
     private long planeBytes;
     private RawLayout layoutSeen;
     String state="RUNNING",reason;
-    boolean unstable;
-    FlashShot calibration;
     private static final class Stop extends Exception {
         final String code;
         Stop(String code,String message) { super(message); this.code=code; }
     }
 
-    FlashScanController(FlashPanel ui,Mode mode,FlashArm arm,boolean mainShutter) {
-        this.ui=ui; this.mode=mode;
-        this.mainShutter=mainShutter;
-        applying=mode==Mode.CAL?arm:null;
-        usb=ui.usb; request=ui.request;
-        tick=ui.tick; archive=ui.archive;
-        if (mode==Mode.SYNC) base=ui.calibration;
+    FlashScanController(FlashPanel ui,Mode mode,FlashArm arm) {
+        this.ui=ui; this.mode=mode; this.arm=arm;
+        usb=ui.usb;
         MainActivity a=ui.a;
-        camera=new FlashCapture(a.engine,usb,a.flashStyle(),base);
+        camera=new FlashCapture(a.engine,usb,a.flashStyle(),arm);
         route=camera.route;
-        if (arm!=null && !arm.matches(route.opened,route.revision,route.physical,camera.link,request,ui.iso,tick))
-            throw new IllegalStateException("引闪通道或参数已变化");
-        if (mainShutter && (mode!=Mode.SYNC || arm==null ||
-                !arm.ready(base,a.captureMode,a.manual,a.requestedTime,a.requestedIso)))
+        request=arm==null?route.times[0]:arm.request;
+        iso=arm==null?route.minIso:arm.iso;
+        tick=arm==null?0:arm.tick;
+        if (camera.link==null || (mode==Mode.SYNC)!=(arm!=null) ||
+                arm!=null && (!arm.matches(route.opened,route.revision,route.physical,camera.link,request,iso,tick) ||
+                !arm.ready(a.captureMode,a.manual,a.requestedTime,a.requestedIso)))
             throw new IllegalStateException("主快门引闪未就绪");
         planeBytes=2L*route.opened.stream.raw.getWidth()*route.opened.stream.raw.getHeight();
-        iso=mode==Mode.SCAN || mode==Mode.MATRIX ? route.minIso:ui.iso;
         policy=new FlashScanPolicy(route.times);
         battery=a.getSystemService(BatteryManager.class);
         power=a.getSystemService(PowerManager.class);
         initial=level();
-        log=new FlashRunStore(ui.dir,gate.start,request,ui.iso,tick,usb.deviceName(),initial);
+        log=new FlashRunStore(ui.dir,gate.start,request,iso,tick,usb.deviceName(),initial);
         set(log.root.optJSONObject("config"),"iso",iso);
-        set(log.root,"mode",mode.name()); set(log.root,"allPlanes",archive);
-        set(log.root,"trigger",mainShutter?"MAIN_SHUTTER":applying!=null?"APPLY":"PANEL");
-        if (arm!=null) set(log.root,"confirmedRunId",arm.runId);
-        if (arm!=null) set(log.root,"automaticApply",arm.automatic);
+        set(log.root,"mode",mode.name()); set(log.root,"allPlanes",false);
+        if (arm!=null) {
+            set(log.root,"trigger","MAIN_SHUTTER");
+            set(log.root,"confirmedRunId",arm.runId);
+            set(log.root,"timingSource","CONFIRMED_SCAN");
+        }
         set(log.root,"original",obj("manual",a.manual,"timeNs",a.requestedTime,"iso",a.requestedIso,
                 "manualFocus",a.manualFocus,"protection",a.engine.power.options.mode,
                 "minimumIso",a.engine.power.options.forceBaseIso));
         set(log.root,"route",route.describe());
         JSONArray grid=new JSONArray();
-        for (long time:mode==Mode.MATRIX?route.matrix:route.times) grid.put(time);
+        for (long time:route.times) grid.put(time);
         set(log.root.optJSONObject("config"),"exposuresNs",grid);
     }
 
@@ -98,14 +92,14 @@ final class FlashScanController implements Runnable {
     private void check() throws Stop {
         if (stopped!=null) throw new Stop(stopped,"操作中止");
         if (!gate.armed(now()) || gate.left(now())<=0) throw new Stop("INCOMPLETE","已达时间上限");
-        if (camera.link!=usb.identity() || ((mode==Mode.SCAN || mode==Mode.SYNC) && camera.link==null))
+        if (camera.link!=usb.identity() || camera.link==null)
             throw new Stop("USB_ERROR","设备已断开");
         int level=level(),thermal=power.getCurrentThermalStatus();
         long free=log.directory.getUsableSpace();
         log.resources(level,free,thermal);
         if (initial<25 || initial>100 || level<=20 || initial-level>=5 || level>100 ||
                 thermal>=PowerManager.THERMAL_STATUS_SEVERE) throw new Stop("INCOMPLETE","电量或温度限制（开始需 ≥25%）");
-        if (free<storageFloor(planeBytes,archive,first,mode==Mode.SCAN,log.attempts.length()) || !log.directory.canWrite())
+        if (free<storageFloor(planeBytes,false,first,mode==Mode.SCAN,log.attempts.length()) || !log.directory.canWrite())
             throw new Stop("INCOMPLETE","存储空间不足");
     }
 
@@ -124,28 +118,13 @@ final class FlashScanController implements Runnable {
             check();
             checkpoint(false);
             switch (mode) {
-                case MATRIX:
-                    for (long time:route.matrix) {
-                        open(new Speed(time),"MATRIX");
-                        calibrate(5,time==route.matrix[route.matrix.length-1]);
-                        log.close("VALID",null);
-                    }
-                    break;
-                case CAL:
-                    open(new Speed(request),"CAL");
-                    calibrate(3,false);
-                    if (applying!=null && (applying.exposure!=base.exposure || applying.skew!=base.skew ||
-                            !applying.timing(base.duration,base.calibratedLead) || camera.previewExposure!=base.exposure))
-                        throw new Stop("UNSAFE_TIMING","曝光、读出或预测时序与确认值不符");
-                    calibration=base;
-                    log.close("VALID",null);
-                    break;
                 case SYNC:
-                    open(new Speed(request),"MANUAL");
-                    speed.measured(base.exposure,base.skew,base.duration);
+                    open(new Speed(request),"MAIN");
+                    speed.measured(arm.exposure,arm.skew,arm.duration);
                     log.measured(speed);
-                    set(log.visit,"baselineId",base.id);
-                    set(log.visit,"calibratedLeadNs",base.calibratedLead);
+                    set(log.visit,"calibratedLeadNs",arm.lead);
+                    set(log.visit,"previewSpacingNs",camera.previewSpacing);
+                    set(log.visit,"previewDurationNs",camera.previewDuration);
                     take("SYNC",tick,1,true);
                     log.close("VALID",null);
                     break;
@@ -184,9 +163,10 @@ final class FlashScanController implements Runnable {
     }
 
     private void progress(String detail) {
+        if (mode!=Mode.SCAN) return;
         String label="SCREEN".equals(phase)?"筛选":"CONFIRM".equals(phase)?"确认":
                 "NEIGHBORS".equals(phase)?"邻点":"REFINE".equals(phase)?"细化":
-                "MATRIX".equals(phase)?"无闪验证":"CAL".equals(phase)?"校准":"同步拍摄";
+                "扫描";
         String msg=label+" · "+FlashPanel.shutter(speed.req)+" · ISO "+iso+"\n"+detail+
                 String.format(Locale.US,"\nE %.3f ms · S %.3f ms\n完整 %d · 截断 %d · 环境 %d\n预留 %d/84 · USB %d · %d s · 电量 %d%%",
                         speed.e/1e6,speed.s/1e6,full,partial,ambient,gate.reserved,log.completed,
@@ -204,9 +184,6 @@ final class FlashScanController implements Runnable {
         try { camera.settle(speed.req,iso).get(3,TimeUnit.SECONDS); }
         catch (TimeoutException ex) { throw new Stop("UNSAFE_TIMING",camera.settleIssue); }
         set(log.visit,"previewSkewNs",camera.previewSkew);
-        if (mode==Mode.SYNC && (camera.previewSkew==null || camera.previewSkew!=base.skew ||
-                camera.previewExposure!=base.exposure))
-            throw new Stop("UNSAFE_TIMING","预览曝光或滚动快门偏斜与校准不一致");
     }
 
     private FlashShot take(String role,int delay,int trial,boolean publish) throws Exception {
@@ -214,10 +191,10 @@ final class FlashScanController implements Runnable {
         boolean sync="SYNC".equals(role);
         long gap=mode==Mode.SYNC?MANUAL_GAP:GAP;
         if (sync) {
-            if (base==null || speed.bounds.skip!=null || delay<speed.bounds.lo || delay>speed.bounds.hi)
+            if ((base==null && arm==null) || speed.bounds.skip!=null || delay<speed.bounds.lo || delay>speed.bounds.hi)
                 throw new Stop("UNSAFE_TIMING","L 超出安全范围");
             long due=usb.lastTransferNs()+gap;
-            if (mainShutter && due>now()) throw new Stop("INCOMPLETE","等待闪光灯回电，请稍后重按");
+            if (mode==Mode.SYNC && due>now()) throw new Stop("INCOMPLETE","等待闪光灯回电，请稍后重按");
             while (due>now()) {
                 Thread.sleep(Math.min(200,Math.max(1,(due-now())/1000000)));
                 check();
@@ -225,7 +202,7 @@ final class FlashScanController implements Runnable {
         }
         if (!gate.issue(now(),sync)) throw new Stop("INCOMPLETE","已达次数或时间上限");
         FlashShot reference="CAL".equals(role)?null:base;
-        FlashShot s=new FlashShot(role,speed.req,iso,delay,reference,gate.start+Gate.DISARM_SECONDS*SECOND,gap);
+        FlashShot s=new FlashShot(role,speed.req,iso,delay,reference,arm,gate.start+Gate.DISARM_SECONDS*SECOND,gap);
         log.prepare(s,trial);
         s.id=log.id+"_"+s.seq;
         set(log.pending,"shotId",s.id);
@@ -252,16 +229,16 @@ final class FlashScanController implements Runnable {
                 s.verify(reference);
                 if (speed.e!=0 && (s.exposure!=speed.e || s.skew!=speed.s || s.duration!=speed.duration))
                     throw new IOException("测量参数改变");
-                analyze(s,f.image,reference);
+                if (mode==Mode.SCAN) analyze(s,f.image,reference);
                 if (now()-start>9*SECOND) throw new Stop("INCOMPLETE","分析超时");
                 watchdog.removeCallbacks(timeout);
                 if (sync) {
                     s.outcome=decision(false,s.transfer.status,s.transfer.bytes,s.transfer.submit,
-                            s.transfer.complete,s.issue,s.profile.optical);
+                            s.transfer.complete,s.issue,mode==Mode.SCAN?s.profile.optical:"timed");
                     if ("full".equals(s.outcome)) full++;
                     if ("partial-cutoff".equals(s.outcome)) partial++;
                     if ("ambient-level".equals(s.outcome)) ambient++;
-                    if (s.raw.clipped()>0) clipped++;
+                    if (s.raw!=null && s.raw.clipped()>0) clipped++;
                 }
                 if (publish && stopped==null) camera.publish(s,f);
             }
@@ -314,21 +291,20 @@ final class FlashScanController implements Runnable {
         s.raw=FlashRawProfile.read(data,layout,Camera2Metering.black(c,s.result,cfa,layout.white),
                 ref,()->stopped!=null);
         if (ref!=null) s.profile=new FlashRawProfile.Difference(s.raw,ref,s.noise);
-        // Startup is routine. Keep its measurements, avoid writing a full
-        // extra Bayer plane on every open unless archiving was requested.
-        if (archive || (applying==null && samples.add(s.profile==null?s.role:s.profile.optical))) {
+        if (samples.add(s.profile==null?s.role:s.profile.optical)) {
             try { log.plane(s,data); }
             catch (IOException ex) { throw new Stop("SAVE_FAILED",ex.toString()); }
         }
     }
 
-    private void calibrate(int count,boolean publish) throws Exception {
+    private void calibrate() throws Exception {
+        final int count=3;
         base=null;
         List<FlashShot> cals=new ArrayList<>();
         long[] leads=new long[count];
         double noise=0;
         for (int i=0;i<count;i++) {
-            FlashShot s=take("CAL",0,i+1,publish && i==count-1);
+            FlashShot s=take("CAL",0,i+1,false);
             log.visit.optJSONArray("calIds").put(s.id);
             if (s.skew>=0) {
                 if (speed.e==0) speed.measured(s.exposure,s.skew,s.duration);
@@ -337,15 +313,13 @@ final class FlashScanController implements Runnable {
             if (s.raw.unusableRows!=0) throw new Stop("INVALID_EVIDENCE","无闪基准有整行绿色像素饱和");
             if (!cals.isEmpty() && (cals.get(0).skew!=s.skew || cals.get(0).duration!=s.duration ||
                     cals.get(0).exposure!=s.exposure)) throw new Stop("UNSAFE_TIMING","校准读出参数不稳定");
-            if (speed.skip!=null && mode==Mode.SCAN) { log.close("SKIPPED",speed.skip); return; }
+            if (speed.skip!=null) { log.close("SKIPPED",speed.skip); return; }
             leads[i]=s.start-s.lead;
             for (FlashShot other:cals) {
                 if (Math.abs(leads[i]-(other.start-other.lead))>Q) {
-                    unstable=true;
                     throw new Stop("UNSAFE_TIMING","预测提前量波动超过 0.5 ms");
                 }
                 if (!new FlashRawProfile.Difference(s.raw,other.raw,0).stable()) {
-                    unstable=true;
                     throw new Stop("INVALID_EVIDENCE","校准环境光不稳定");
                 }
                 noise=Math.max(noise,s.raw.noise(other.raw));
@@ -398,7 +372,7 @@ final class FlashScanController implements Runnable {
 
     private void visit(Speed v,String kind,Point selected) throws Exception {
         open(v,kind);
-        calibrate(3,false);
+        calibrate();
         if (v.skip!=null) { checkpoint(false); return; }
         boolean confirm="CONFIRM".equals(kind);
         List<Integer> ticks=confirm?Collections.nCopies(10,selected.tick):

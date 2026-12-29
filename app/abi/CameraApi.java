@@ -20,7 +20,8 @@ class MainActivity extends Activity {
     int selectedIndex, captureMode, focusTapVersion;
     boolean cameraReady, manual, manualFocus, resumed;
     String cameraUnavailableMessage, parameter;
-    android.widget.Button isoButton;
+    android.widget.Button isoButton,timeButton,autoButton,evButton;
+    int evIndex;
     android.widget.SeekBar slider;
     android.widget.FrameLayout finder;
     GridViewfinder grid;
@@ -35,6 +36,9 @@ class MainActivity extends Activity {
     int requestedIso;
     long requestedTime;
     native void powerStart();
+    native void singleMode();
+    native void rebuildLenses();
+    native java.util.List<CameraCatalog.Output> powerOutputs(CameraEngine.Lens lens);
     native int powerFrames(int mode);
     native int powerShotMode();
     native String powerPreferred(CameraEngine.Lens lens);
@@ -76,6 +80,7 @@ class CameraEngine {
         CameraNdkCatalog.Entry nativeOwner,nativeSensor;
         CameraCharacteristics characteristics,ownerCharacteristics;
         java.util.List<CameraCatalog.Stream> streams;
+        native <T> T sensor(CameraCharacteristics.Key<T> key);
         native String label();
         native String routeId();
         native boolean javaAvailable();
@@ -113,6 +118,7 @@ class CameraEngine {
     native void powerPreview() throws CameraAccessException;
     android.view.Surface previewSurface;
     native void flashFocus(Runnable task);
+    native void setEv(int index);
     native void manualExposure(boolean on,int iso,long time);
     native void powerUpdate();
     native void powerFail(String reason);

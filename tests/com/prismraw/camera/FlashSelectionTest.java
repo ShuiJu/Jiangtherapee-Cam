@@ -32,6 +32,27 @@ public final class FlashSelectionTest {
                 assert FlashSelection.outputs(c,owner,sensor,s->false).streams.isEmpty();
             }
         }
+        Size full=new Size(4656,3496),active=new Size(4624,3472),maximum=new Size(9248,6944);
+        assert nativeSize(full,full,active) && nativeSize(active,full,active);
+        assert !nativeSize(new Size(3840,2160),full,active);
+        assert !nativeSize(new Size(2312,1736),full,active);
+        assert nativeSize(maximum,null,maximum);
+        Route direct=new Route("3","3",DiscoverySource.CAMERA2_LIST,true,OpeningBackend.CAMERA2);
+        Stream crop=new Stream(DEFAULT,stream(3840,2160,RawLayout.Format.RAW_SENSOR),Path.REGULAR,
+                PAIR,false,EnumSet.of(Mode.SINGLE_RAW));
+        Stream nativePair=new Stream("full",stream(4624,3472,RawLayout.Format.RAW_SENSOR),Path.REGULAR,
+                PAIR,false,EnumSet.of(Mode.SINGLE_RAW));
+        Stream broken=new Stream(DEFAULT,nativePair.geometry,Path.REGULAR,new Streams(2,1,0),false,
+                EnumSet.of(Mode.SINGLE_RAW));
+        List<Stream> inputs=Arrays.asList(crop,broken,nativePair);
+        assert FlashSelection.outputs(new Capabilities(null,direct,false,false,PAIR,inputs),
+                "3","3",s->true)==null;
+        Capabilities camera=FlashSelection.outputs(new Capabilities(null,direct,true,false,PAIR,inputs),
+                "3","3",s->nativeSize(s,full,active));
+        Selection selection=new RawOutputCatalog(Collections.singletonList(camera),false)
+                .choose("3",DEFAULT,SINGLE,Target.ANY,FULL);
+        assert selection.chosen.stream==nativePair && selection.rejected.size()==1;
+        assert selection.rejected.get(0).admission.reason==Reason.STREAM_LIMIT;
         Route logical=FlashSelection.direct("4","4",true,false);
         assert logical!=null && logical.cameraId.equals("4") && logical.physicalId==null;
         assert !logical.listedOwner && !logical.allowed(true);

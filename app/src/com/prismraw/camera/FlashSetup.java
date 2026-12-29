@@ -31,7 +31,7 @@ final class FlashSetup {
     static String preferred(Map<String,?> all,String route) {
         String prefix=lens(route),key=null,last=null;
         for (String k:all.keySet()) if (k.startsWith(prefix)) {
-            String name=enabled(all.get(k));
+            String name=history(all.get(k));
             if (name!=null && (last==null || name.compareTo(last)>0)) {
                 key=k; last=name;
             }
@@ -39,15 +39,12 @@ final class FlashSetup {
         return key;
     }
 
-    // One automatic attempt per preview identity. A failed or cancelled check
-    // must not loop on UI refreshes, or rearm after a deliberate user edit.
-    private Object owner;
-    private long revision;
-    boolean disconnected;
-    void reset() { owner=null; }
-    boolean eligible(Object session,long version,int mode,boolean resumed,boolean permitted) {
-        return session!=null && mode==0 && resumed && permitted && !disconnected &&
-                (session!=owner || version!=revision);
+    enum Press { ORDINARY, BLOCK, SCAN, SYNC }
+
+    static Press press(boolean enabled,boolean available,boolean needsScan,boolean armed,boolean cooling) {
+        if (!enabled) return Press.ORDINARY;
+        if (!available || cooling) return Press.BLOCK;
+        if (armed) return Press.SYNC;
+        return needsScan ? Press.SCAN : Press.BLOCK;
     }
-    void used(Object session,long version) { owner=session; revision=version; }
 }

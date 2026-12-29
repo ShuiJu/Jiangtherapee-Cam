@@ -137,7 +137,7 @@ public final class JCamApplication extends Application implements Application.Ac
     private void showNotice() {
         Activity a=resumed;
         if(a==null || a.isFinishing() || a.isDestroyed())return;
-        if(LaunchPolicy.due(prefs.getString("support-month",""),java.time.YearMonth.now()))support(a);
+        if(!(a instanceof MainActivity) && LaunchPolicy.due(prefs.getString("support-month",""),java.time.YearMonth.now()))support(a);
         if(!checked||presented||release==null||!LaunchPolicy.update(installed,release.optString("version")))return;
         presented=true;
         if(supportPanel!=null&&supportPanel.closing){presented=false;return;}

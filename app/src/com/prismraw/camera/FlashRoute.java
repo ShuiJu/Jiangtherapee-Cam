@@ -18,11 +18,18 @@ final class FlashRoute {
     final int minIso,maxIso;
     final long minTime,maxTime,maxFrame;
     final boolean fixed,minimum;
-    final long[] times,matrix;
+    final long[] times;
 
     static String capability(CameraEngine.Lens lens) {
+        try { return probe(lens); }
+        catch (RuntimeException missing) { return "缺少 Camera2 时序参数"; }
+    }
+
+    private static String probe(CameraEngine.Lens lens) {
         CameraCharacteristics c=lens.characteristics;
-        if (c==null) return "没有 Camera2 传感器参数";
+        if (c==null || !lens.manual()) return "没有 Camera2 手动控制";
+        if (!c.getAvailableCaptureRequestKeys().contains(CaptureRequest.SENSOR_FRAME_DURATION))
+            return "无法手动设置帧时长";
         if (!Integer.valueOf(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME)
                 .equals(c.get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE)) ||
                 lens.ownerCharacteristics!=null && !Integer.valueOf(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME)
@@ -32,8 +39,6 @@ final class FlashRoute {
         if (c.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)==null) return "缺少 ISO 范围";
         Long max=c.get(CameraCharacteristics.SENSOR_INFO_MAX_FRAME_DURATION);
         if (max==null || max<=0) return "缺少最大帧时长";
-        if (!c.getAvailableCaptureRequestKeys().contains(CaptureRequest.SENSOR_FRAME_DURATION))
-            return "无法手动设置帧时长";
         try {
             MeteredCapture.Limits limits=Camera2Metering.limits(c,max);
             if (limits.minTime<=0 || limits.minIso<=0) return "无效的曝光或 ISO 范围";
@@ -80,7 +85,6 @@ final class FlashRoute {
         fixed=Float.valueOf(0).equals(sensor.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE));
         minimum=e.power.options!=null && e.power.options.forceBaseIso;
         times=exposures(minTime,maxTime,false);
-        matrix=exposures(minTime,maxTime,true);
     }
     int iso(int desired) { return sensitivity(desired,minIso,maxIso,minimum); }
     long frameNs(long time) { return frame(time,maxFrame); }

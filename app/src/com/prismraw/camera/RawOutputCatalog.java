@@ -190,7 +190,13 @@ final class RawOutputCatalog {
         return Collections.unmodifiableList(groups.getOrDefault(lensId, Collections.emptyList()));
     }
 
-    private static Decision admit(Capabilities lens, Stream s, Job job, Target target, Resources resources) {
+    static boolean nativeSize(Size raw,Size... arrays) {
+        if (raw==null || raw.width<=0 || raw.height<=0) return false;
+        for (Size array:arrays) if (array!=null && raw.matches(array)) return true;
+        return false;
+    }
+
+    static Decision admit(Capabilities lens, Stream s, Job job, Target target, Resources resources) {
         if (!target.matches(s.geometry)) return CaptureBudget.refuse(Reason.TARGET_MISMATCH);
         if (!s.required.fits(lens.max)) return CaptureBudget.refuse(Reason.STREAM_LIMIT);
         if (job.mode != Mode.SINGLE_RAW) {

@@ -285,11 +285,10 @@ class Search:
         print("faster provisional", sorted(provisional))
 
 
-def applied_shot(root, r):
-    """Verify that a main press used the winner and its own new, same-session calibration."""
+def applied_shot(root, r, saved):
+    """Verify the confirmed visit, then either 6K saved timing or the legacy dry Apply."""
     require(r["mode"] == "SYNC" and len(r["attempts"]) == 1 and len(r["visits"]) == 1, "main press")
     shot = r["attempts"][0]
-    cal = read(root/(shot["calibrationId"].rsplit("_", 1)[0]+".json"))
     scan = read(root/(r["confirmedRunId"]+".json"))
     best = scan["best"]
     require(scan["mode"] == "SCAN" and best and scan["state"] == "COMPLETED" and
@@ -306,6 +305,20 @@ def applied_shot(root, r):
     require([a["shotId"] for a in scan["attempts"] if a["visitId"] == best["visitId"] and
              a["role"] == "DRIFT" and a["valid"] and a["status"] == "NO_FLASH" and
              a["calibrationId"] == confirm["baselineId"]] == [confirm["driftId"]], "open confirmation")
+    if saved:
+        v = r["visits"][0]
+        require(all(scan["route"][k] == r["route"][k] for k in
+                    ("logical", "sensor", "physical", "format", "template", "preview", "raw")), "saved route")
+        require(shot["calibrationId"] is None and not v["calIds"] and r["budgets"]["dry"] == 0
+                and shot["dng"] and shot["latencyNs"] == best["latencyNs"] == best["tick"]*Q
+                and r["original"]["manual"] and r["original"]["timeNs"] == best["requestedExposureNs"]
+                and r["original"]["iso"] == r["config"]["iso"] == scan["config"]["iso"], "saved exposure")
+        require(all(v[k] == confirm[k] == best[k] for k in
+                    ("requestedExposureNs", "actualENs", "skewNs", "calibratedLeadNs")) and
+                v["previewDurationNs"] == v["frameDurationNs"] == confirm["frameDurationNs"] and
+                abs(2*v["previewSpacingNs"]-v["calibratedLeadNs"]) <= Q, "saved timing")
+        return
+    cal = read(root/(shot["calibrationId"].rsplit("_", 1)[0]+".json"))
     require(cal["mode"] == "CAL" and cal["trigger"] == "APPLY" and cal["state"] == "COMPLETED" and
             cal["pending"] is None and cal["previewRestored"] and cal["endNs"] <= r["startNs"] and
             cal["confirmedRunId"] == scan["runId"] == r["confirmedRunId"] and
@@ -344,8 +357,9 @@ def replay(path, all_raw=False):
     require(r["config"]["algorithm"] in ("RAW-green-v1", "RAW-green-v2", "RAW-green-v3"), "classifier")
     version = int(r["config"]["algorithm"][-1])
     print(r["runId"], mode, "v", version)
-    if r.get("trigger") == "MAIN_SHUTTER":
-        applied_shot(root, r)
+    saved = r.get("timingSource") == "CONFIRMED_SCAN"
+    if saved or r.get("trigger") == "MAIN_SHUTTER":
+        applied_shot(root, r, saved)
     require(len(r["visits"]) <= 13 and len(r["attempts"]) <= 136, "archive budgets")
     require(r["battery"]["start"] >= 25 and r["battery"]["minimum"] > 20 and
             r["battery"]["start"]-r["battery"]["minimum"] < 5 and r["thermalStatus"] < 3
@@ -383,8 +397,9 @@ def replay(path, all_raw=False):
             require((s["actualENs"], s["skewNs"], s["durationNs"]) ==
                     (v["actualENs"], v["skewNs"], v["frameDurationNs"]), "changed settings")
             require(0 <= a["reservedNs"]-r["startNs"] < 400*SEC and a["reservedNs"] <= a["savedNs"], "deadline")
-            layout = layout or geometry(s)
-            require(geometry(s) == layout and route["raw"] == f"{layout[0]}x{layout[1]}", "route layout")
+            if not saved:
+                layout = layout or geometry(s)
+                require(geometry(s) == layout and route["raw"] == f"{layout[0]}x{layout[1]}", "route layout")
             require(s["iso"] == r["config"]["iso"], "run ISO")
             if version >= 3:
                 require(s["leadDurationNs"] > 0 and s["secondDurationNs"] > 0 and s["actualENs"] > 0,
@@ -415,7 +430,16 @@ def replay(path, all_raw=False):
                 raise ValueError("missing "+str(raw_path))
             if a.get("dng"):
                 require(a["dng"] == s["dng"] and mode != "SCAN", "publication")
-                dng(root/a["dng"], s, raw)
+                if saved:
+                    import tifffile
+                    with tifffile.TiffFile(root/a["dng"]) as f:
+                        page = f.pages[0]
+                        num, den = page.tags[33434].value
+                        require(round(num*SEC/den) == s["actualENs"] and page.tags[34855].value == s["iso"]
+                                and page.asarray().shape == tuple(reversed(list(map(int, route["raw"].split("x"))))),
+                                "photograph exposure or layout")
+                else:
+                    dng(root/a["dng"], s, raw)
             if s["role"] != "SYNC":
                 require(s["status"] == "NO_FLASH" and not s["submitNs"] and not a["submitNs"], "dry submission")
             shots.append(s)
@@ -426,7 +450,9 @@ def replay(path, all_raw=False):
             policy.visit(v, [], prior, attempts[0]["reservedNs"]-r["startNs"])
             continue
         require(v["validity"] == "VALID" and all(a["valid"] for a in attempts), "invalid visit")
-        if mode == "SYNC":
+        if saved:
+            lead = v["calibratedLeadNs"]
+        elif mode == "SYNC":
             base = read(root/(v["baselineId"]+".json"))
             lead, noise = base["calibratedLeadNs"], base["noise"]
             require(len(shots) == 1 and base["role"] == "CAL" and lead > 0 and geometry(base) == layout and
@@ -452,18 +478,23 @@ def replay(path, all_raw=False):
             attempts, shots = attempts[n:-1], shots[n:-1]
         for a, s in zip(attempts, shots):
             reserved += 1
-            require(s["role"] == "SYNC" and s["baseline"] == a["calibrationId"] == base["shotId"]
-                    and s["focus"] == base["focus"] and s["requestedExposureNs"] == base["requestedExposureNs"]
-                    and s["iso"] == base["iso"], "calibration link")
+            require(s["role"] == "SYNC" and s["latencyNs"] == a["latencyNs"], "sync attempt")
             tick, remainder = divmod(s["latencyNs"], Q)
             require(not skip and lo <= tick <= hi and not remainder, "tick")
-            require((s["actualENs"], s["skewNs"], s["durationNs"]) ==
-                    (base["actualENs"], base["skewNs"], base["durationNs"]), "changed baseline timing")
+            if saved:
+                require(s["baseline"] is None and s["optical"] is None and "rowMeans" not in s,
+                        "unexpected optical baseline")
+            else:
+                require(s["baseline"] == a["calibrationId"] == base["shotId"] and s["focus"] == base["focus"]
+                        and s["requestedExposureNs"] == base["requestedExposureNs"] and s["iso"] == base["iso"],
+                        "calibration link")
+                require((s["actualENs"], s["skewNs"], s["durationNs"]) ==
+                        (base["actualENs"], base["skewNs"], base["durationNs"]), "changed baseline timing")
             ok = timing(s, lead)
             residuals.append(abs(s["targetNs"]-s["predictedNs"]))
-            optical = classify(s, base, noise, version)
-            outcome = optical if ok else "timing-failed"
-            require(ok == a["timingOK"] and optical == a["optical"] == s["optical"]
+            optical = None if saved else classify(s, base, noise, version)
+            outcome = ("timed" if saved else optical) if ok else "timing-failed"
+            require(ok == a["timingOK"] and (saved or optical == a["optical"] == s["optical"])
                     and outcome == s["outcome"] == a["outcome"], "timing or optical disagreement")
             misses = 0 if ok else misses+1
             require(misses < 2, "two timing misses")

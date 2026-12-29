@@ -32,7 +32,7 @@ public final class FlashUsb {
             if (d == null || !expected.equals(d.getDeviceName()) || !intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)) {
                 current.status.accept("USB 授权被拒绝");
             } else {
-                current.claim(d);
+                current.available.run();
             }
         }
     }
@@ -71,6 +71,10 @@ public final class FlashUsb {
             if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(i.getAction())) {
                 if (d!=null && hid(d)!=null && !ready()) available.run();
                 return;
+            }
+            if (d!=null && d.getDeviceName().equals(waiting)) {
+                waiting=null;
+                status.accept("等待连接 X3-C");
             }
             Link old = link;
             if (old != null && d != null && d.equals(old.device)) {
@@ -137,24 +141,26 @@ public final class FlashUsb {
         } catch (RuntimeException ex) { return null; }
     }
     static boolean available(Context context) { return permitted(context)!=null; }
-    boolean connectPermitted() {
-        UsbDevice d=permitted(context);
-        if (d==null || waiting()) return false;
-        if (link==null) claim(d);
-        return link!=null && link.device.equals(d);
+    boolean attached() {
+        try {
+            if (manager!=null) for (UsbDevice d:manager.getDeviceList().values())
+                if (hid(d)!=null) return true;
+        } catch (RuntimeException ignored) {}
+        return false;
     }
 
     // Main thread only. Never send anything while opening or claiming the interface.
     void connect() {
         release();
         try {
+            if (manager==null) { status.accept("设备不支持 USB 主机"); return; }
             UsbDevice found = null;
             for (UsbDevice d : manager.getDeviceList().values()) {
                 if (hid(d) == null) continue;
                 if (found != null) { status.accept("只能连接一个 X3-C"); return; }
                 found = d;
             }
-            if (found == null) { status.accept("未找到设备，请唤醒 X3-C"); return; }
+            if (found == null) { status.accept("等待连接 X3-C"); return; }
             if (manager.hasPermission(found)) { claim(found); return; }
             waiting=found.getDeviceName();
             ticket=new java.security.SecureRandom().nextInt();
@@ -180,8 +186,7 @@ public final class FlashUsb {
                 status.accept("USB 忙，请关闭其他引闪应用"); return;
             }
             link = new Link(attached, c, intf, endpoint(intf, 1));
-            status.accept("X3-C 已连接 · 0483:572B");
-            available.run();
+            status.accept("X3-C 已连接");
             Log.i("JCamFlash", "Claimed HID 0, INT OUT 01 / IN 81, 64 B");
         } catch (RuntimeException e) {
             status.accept("无法独占 USB 接口"); Log.e("JCamFlash", "Claim", e);

@@ -30,14 +30,15 @@ final class FlashShot {
     FlashUsb.Transfer transfer=new FlashUsb.Transfer("NO_FLASH","");
     CaptureResult result;
 
-    FlashShot(String role,long request,int iso,int tick,FlashShot cal,long expiry,long gap) {
+    FlashShot(String role,long request,int iso,int tick,FlashShot cal,FlashArm arm,long expiry,long gap) {
         this.role=role;
         requestedE=request;
         this.iso=iso;
         latency=tick*FlashScanPolicy.Q;
         sync="SYNC".equals(role);
         baseline=cal==null?null:cal.id;
-        if (sync && cal==null) throw new IllegalArgumentException("必须先校准");
+        if (sync && cal==null && arm==null) throw new IllegalArgumentException("缺少引闪时序");
+        if (arm!=null) calibratedLead=arm.lead;
         if (cal!=null) { calibratedLead=cal.calibratedLead; noise=cal.noise; }
         permit=new FlashGate(expiry,gap);
         if (!sync) tx.complete(transfer);

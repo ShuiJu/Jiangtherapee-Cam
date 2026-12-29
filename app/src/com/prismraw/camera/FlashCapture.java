@@ -44,16 +44,14 @@ final class FlashCapture {
     RawStore.Saved saved;
 
     final FlashRoute route;
+    final FlashArm arm;
     volatile String settleIssue="等待手动预览稳定超时";
     volatile Long previewSkew;
-    volatile long previewExposure;
+    volatile long previewExposure,previewSpacing,previewDuration;
 
-    FlashCapture(CameraEngine engine,FlashUsb transport,CaptureStyles.Shot style,FlashShot calibration) {
+    FlashCapture(CameraEngine engine,FlashUsb transport,CaptureStyles.Shot style,FlashArm arm) {
         e=engine; p=e.power; route=new FlashRoute(e); owner=route.opened; usb=transport; link=usb.identity(); this.style=style;
-        if (calibration!=null) {
-            if (!route.same(calibration) || calibration.link!=link) throw new IllegalStateException("请重新校准");
-            distance=calibration.focus;
-        }
+        this.arm=arm;
     }
 
     static long now() { return SystemClock.elapsedRealtimeNanos(); }
@@ -114,13 +112,13 @@ final class FlashCapture {
                     request=exposure; iso=sensitivity; settling=ready;
                     CaptureRequest preview=build(ready,false);
                     owner.session.setRepeatingRequest(preview,new CameraCaptureSession.CaptureCallback() {
-                        long prev=-1; Long skew;
+                        long prev=-1,previousStart,previousFrame; Long skew;
                         @Override public void onCaptureCompleted(CameraCaptureSession session,CaptureRequest r,
                                                                   TotalCaptureResult result) {
                             if (settling!=ready || !current() || session!=owner.session || r!=preview) return;
                             CaptureResult sensor=e.powerPhysical(result);
                             if (!route.matches(result,sensor)) {
-                                fail(ready,"活动镜头改变或缺少所选物理镜头的结果，请重新校准"); disarm(); return;
+                                fail(ready,"活动镜头改变或缺少物理镜头结果"); disarm(); return;
                             }
                             Long time=sensor.get(CaptureResult.SENSOR_EXPOSURE_TIME);
                             Integer actual=sensor.get(CaptureResult.SENSOR_SENSITIVITY);
@@ -137,14 +135,31 @@ final class FlashCapture {
                             }
                             // Some HALs omit keys from the catalog or preview. Probe only with dry RAW.
                             if (ready.isDone()) {
-                                if (time!=prev || !java.util.Objects.equals(readout,skew)) disarm();
+                                if (time!=prev || !java.util.Objects.equals(readout,skew) ||
+                                        arm!=null && !Long.valueOf(arm.duration).equals(sensor.get(CaptureResult.SENSOR_FRAME_DURATION)))
+                                    disarm();
                                 return;
                             }
+                            Long start=sensor.get(CaptureResult.SENSOR_TIMESTAMP);
+                            Long duration=sensor.get(CaptureResult.SENSOR_FRAME_DURATION);
                             if (prev==time && java.util.Objects.equals(skew,readout)) {
+                                if (arm!=null) {
+                                    if (start==null || duration==null || readout==null || previousStart<=0 ||
+                                            result.getFrameNumber()!=previousFrame+1 ||
+                                            !arm.preview(time,readout,duration,start-previousStart)) {
+                                        settleIssue="预览时序与确认值不符";
+                                        prev=-1;
+                                        return;
+                                    }
+                                    previewSpacing=start-previousStart;
+                                    previewDuration=duration;
+                                }
                                 previewExposure=time;
                                 previewSkew=readout;
                                 ready.complete(null);
                             }
+                            previousStart=start==null?0:start;
+                            previousFrame=result.getFrameNumber();
                             prev=time; skew=readout;
                         }
                     },e.worker);
@@ -180,11 +195,19 @@ final class FlashCapture {
     void capture(FlashShot s,FlashShot base) {
         e.worker.post(()->{
             try {
-                if (!current() || s.requestedE!=request || s.iso!=iso || !s.permit.active(now()) ||
-                        (s.sync && (base==null || base.link!=link || !route.same(base) || link==null ||
-                        previewSkew==null || previewSkew!=base.skew ||
-                        base.iso!=iso || base.requestedE!=request || distance!=base.focus)))
-                    throw new IOException("校准或会话失效");
+                if (!current() || s.requestedE!=request || s.iso!=iso || !s.permit.active(now()))
+                    throw new IOException("会话失效");
+                if (s.sync) {
+                    if (link==null || link!=usb.identity() || previewSkew==null)
+                        throw new IOException("引闪连接或时序无效");
+                    if (arm!=null) {
+                        if (!arm.matches(owner,route.revision,route.physical,link,request,iso,(int)(s.latency/FlashScanPolicy.Q)) ||
+                                !arm.preview(previewExposure,previewSkew,previewDuration,previewSpacing))
+                            throw new IOException("引闪参数已变化");
+                    } else if (base==null || base.link!=link || !route.same(base) || previewSkew!=base.skew ||
+                            base.iso!=iso || base.requestedE!=request || distance!=base.focus)
+                        throw new IOException("扫描基准失效");
+                }
                 active=s; s.sequence=++e.captureSequence;
                 s.focus=distance; s.owner=owner; s.link=link; s.physical=route.physical;
                 s.revision=route.revision;
@@ -210,12 +233,15 @@ final class FlashCapture {
             if (r==a && s.lead==0) {
                 s.lead=ns; s.leadArrival=arrival; s.leadFrame=frame;
                 if (!s.sync) return;
-                s.predicted=ns+cal.calibratedLead;
-                s.plan=new FlashTiming(s.predicted,cal.exposure,cal.skew,s.latency);
+                s.predicted=ns+s.calibratedLead;
+                s.plan=new FlashTiming(s.predicted,arm==null?cal.exposure:arm.exposure,
+                        arm==null?cal.skew:arm.skew,s.latency);
                 s.scheduled=true;
                 usb.send(s.plan,s.permit,()->owns(s) && link==usb.identity() && s.permit.active(now()),s.tx::complete);
             } else if (r==b && s.second==0 && frame==s.leadFrame+1 && ns>s.lead) {
                 s.second=ns; s.secondArrival=arrival;
+                if (arm!=null && Math.abs(2*(ns-s.lead)-arm.lead)>FlashScanPolicy.Q)
+                    s.permit.cancel();
             } else if (r==target && s.start==0 && frame==s.leadFrame+2 && s.second>0 && ns>s.second) {
                 s.start=ns; s.arrival=arrival; s.frameNumber=frame;
                 e.latestCaptureTimestamp=Math.max(e.latestCaptureTimestamp,ns);

@@ -23,7 +23,7 @@ public final class FlashSetupTest {
                 key("0","0","2",raw,"1920x1080"))) assert enabled(reopened.get(other))==null;
         assert !key("3","3",null,raw,preview).equals(key("3","3","null",raw,preview));
         reopened.put(x,"off:"+winner);
-        assert preferred(new HashMap<>(reopened),"0")==null;
+        assert x.equals(preferred(new HashMap<>(reopened),"0")); // explicit ON reuses a 6J Restore
         assert enabled(reopened.get(x))==null && winner.equals(history(reopened.get(x)));
         assert n.equals(preferred(reopened,"4"));
         for (String bad:Arrays.asList("../"+winner,"run_1_2_3.json","run_1_2Xjson","",null)) {

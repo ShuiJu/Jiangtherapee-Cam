@@ -32,6 +32,7 @@ final class PowerInventory {
     final RawOutputCatalog catalog;
     final Map<Route,Lens> lenses=new HashMap<>();
     final IdentityHashMap<Stream,CameraCatalog.Output> outputs=new IdentityHashMap<>();
+    private final Set<Stream> failed=new HashSet<>(),flashFailed=new HashSet<>();
 
     PowerInventory(MainActivity activity,SharedPreferences prefs) {
         a=activity;
@@ -52,12 +53,30 @@ final class PowerInventory {
             Route nativeRoute=new Route(lens.id,lens.openId,DiscoverySource.NDK_SCAN,
                     listed.contains(lens.openId),OpeningBackend.NDK);
             Route cam=java.get(new Route(lens.id,lens.openId,DiscoverySource.CAMERA2_LIST,true,OpeningBackend.CAMERA2));
+            if (cam==null) cam=FlashSelection.direct(lens.openId,lens.id,lens.javaAvailable(),e.safeModeLensEnumeration);
             if (cam!=null && lens.javaAvailable() && cam.allowed(e.safeModeLensEnumeration))
                 all.add(capabilities(lens,cam));
             if (!e.safeModeLensEnumeration && !lens.requiresJavaBackend && lens.nativeOwner!=null && lens.nativeSensor!=null)
                 all.add(capabilities(lens,nativeRoute));
         }
         catalog=new RawOutputCatalog(all,e.safeModeLensEnumeration);
+    }
+
+    // Lens.sensor reads Camera2 metadata or its NDK equivalent. Only exact
+    // sensor/active arrays establish native geometry, never aspect ratio or MP.
+    private static Size area(Rect r) { return r==null?null:new Size(r.width(),r.height()); }
+    static boolean nativeRaw(Lens lens,CameraCatalog.Stream s) {
+        Size raw=size(s.raw);
+        if (android.os.Build.VERSION.SDK_INT>=31 && (s.maximumResolution || s.remosaic || s.highResolution())) {
+            Size full=size(lens.sensor(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE_MAXIMUM_RESOLUTION));
+            Size pre=area(lens.sensor(CameraCharacteristics.SENSOR_INFO_PRE_CORRECTION_ACTIVE_ARRAY_SIZE_MAXIMUM_RESOLUTION));
+            Size active=area(lens.sensor(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE_MAXIMUM_RESOLUTION));
+            if (nativeSize(raw,full,pre,active)) return true;
+            if (s.maximumResolution && (full.width>0 || pre!=null || active!=null)) return false;
+        }
+        return nativeSize(raw,size(lens.sensor(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)),
+                area(lens.sensor(CameraCharacteristics.SENSOR_INFO_PRE_CORRECTION_ACTIVE_ARRAY_SIZE)),
+                area(lens.sensor(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)));
     }
 
     static Path path(CameraCatalog.Stream s,CameraCatalog.Output output) {
@@ -81,10 +100,12 @@ final class PowerInventory {
                 limit(lens,CameraCharacteristics.REQUEST_MAX_NUM_OUTPUT_PROC),
                 limit(lens,CameraCharacteristics.REQUEST_MAX_NUM_OUTPUT_PROC_STALLING)) : new Streams(1,1,0);
         List<Stream> supported=new ArrayList<>();
-        for (CameraCatalog.Output out:CameraCatalog.outputs(lens)) {
-            if (out.dcg!=null || out.profile!=null) continue;
-            for (CameraCatalog.Stream s:lens.streams) {
-                if (s.preview==null || !(out.rawId.equals(s.outputId()) || out.rawId.equals(s.exactId()))) continue;
+        List<CameraCatalog.Output> choices=a.powerOutputs(lens);
+        for (CameraCatalog.Stream s:lens.streams) {
+            if (!nativeRaw(lens,s) || (!java && (s.highResolution() || s.remosaic))) continue;
+            for (CameraCatalog.Output out:choices) {
+                if (!java && (out.dcg!=null || out.profile!=null)) continue;
+                if (out.profile==null && !(out.rawId.equals(s.outputId()) || out.rawId.equals(s.exactId()))) continue;
                 boolean single=CameraCatalog.supportsSessionStream(lens,s,out,false);
                 boolean burst=java && CameraCatalog.supportsSessionStream(lens,s,out,true);
                 if (!single && !burst) continue;
@@ -97,7 +118,9 @@ final class PowerInventory {
                 Geometry g=geometry(lens,s,s.highResolution()&&!s.remosaic ? 1 : 2,0);
                 if (g.format==null) continue;
                 // The 11.3 catalog has no positive large-burst proof. Preserve that guard.
-                Stream recipe=new Stream(out.id,g,path(s,out),new Streams(1,1,0),false,modes);
+                Streams required=new Streams(out.dcg==null?1:2,1,0);
+                if (!required.fits(max) || modes.isEmpty()) continue;
+                Stream recipe=new Stream(out.id,g,path(s,out),required,false,modes);
                 supported.add(recipe);
                 outputs.put(recipe,out);
             }
@@ -118,7 +141,8 @@ final class PowerInventory {
                 stream.format==ImageFormat.RAW10 ? RawLayout.Format.RAW10 :
                 stream.format==ImageFormat.RAW12 ? RawLayout.Format.RAW12 : null;
         if (stride==0 && format!=null) stride=(raw.width*format.bits+7)/8;
-        return new Geometry(format,raw,decoded,size(stream.preview),stride,depth);
+        // A RAW-only finder displays the RAW itself.
+        return new Geometry(format,raw,decoded,stream.rawViewfinder()?raw:size(stream.preview),stride,depth);
     }
 
     private static Size size(android.util.Size s) {
@@ -144,7 +168,7 @@ final class PowerInventory {
         Lens main=null;
         for (String id:catalog.lensIds()) for (Capabilities c:catalog.routes(id)) {
             Lens lens=lenses.get(c.route);
-            if (lens.frontFacing || c.streams.isEmpty()) continue;
+            if (lens.frontFacing || c.streams.isEmpty() || !a.engine.lenses.contains(lens)) continue;
             if (main==null || preferMain(c.route.listedOwner,lens.equivalent,main.listedOwner,main.equivalent))
                 main=lens;
         }
@@ -157,46 +181,72 @@ final class PowerInventory {
         return null;
     }
 
-    private final Map<Lens,Capabilities> explicitFlash=new IdentityHashMap<>();
-
-    Capabilities flashEntry(Lens lens) {
-        Capabilities existing=route(lens,OpeningBackend.CAMERA2);
-        if (existing!=null) return existing;
-        Route direct=FlashSelection.direct(lens.openId,lens.id,lens.javaAvailable(),a.engine.safeModeLensEnumeration);
-        if (direct==null || lenses.containsKey(direct) && lenses.get(direct)!=lens) return null;
-        return explicitFlash.computeIfAbsent(lens,l->capabilities(l,direct));
-    }
-
-    private final class Store implements Preferences {
-        final SharedPreferences.Editor edit=prefs.edit();
-        public String get(String key) { return prefs.getString(key,null); }
-        public void put(String key,String id) { edit.putString(key,id); }
-    }
-
-    String preferred(Lens lens,Mode mode) {
-        Capabilities c=route(lens,null);
-        if (c==null) return a.powerPreferred(lens);
-        String saved=prefs.getString(c.preferenceKey(mode),null);
-        if (saved==null) saved=prefs.getString(c.lensKey(mode),null);
-        return saved!=null ? saved : a.powerPreferred(lens);
-    }
-
-    Selection pick(Lens lens,Job job,Capabilities explicit,String wanted,Resources available) {
-        if (explicit!=null)
-            return new RawOutputCatalog(Collections.singletonList(explicit),a.engine.safeModeLensEnumeration)
-                    .choose(explicit.lensId,wanted,job,Target.ANY,available);
-        return catalog.choose(lens.id,wanted==null ? preferred(lens,job.mode) : wanted,job,Target.ANY,available);
-    }
-
-    void remember(Selection selection,boolean single) {
-        Store store=new Store();
-        selection.remember(store);
-        // Keep the original picker in sync, including a switch away from a profile.
-        if (single) {
-            Lens lens=lenses.get(selection.chosen.lens.route);
-            store.put("routeRawOutput."+lens.routeId(),selection.chosen.stream.outputId);
+    private Capabilities usable(Capabilities c,boolean flash) {
+        Lens lens=lenses.get(c.route);
+        if (flash) {
+            if (c.route.openingBackend!=OpeningBackend.CAMERA2 || FlashRoute.capability(lens)!=null) return null;
+            c=FlashSelection.outputs(c,lens.openId,lens.id,s->FlashRoute.maps(lens,s.width,s.height));
+            if (c==null) return null;
         }
-        store.edit.apply();
+        if (failed.isEmpty() && (!flash || flashFailed.isEmpty())) return c;
+        List<Stream> remaining=new ArrayList<>(c.streams);
+        remaining.removeAll(failed);
+        if (flash) remaining.removeAll(flashFailed);
+        return new Capabilities(c.lensId,c.route,c.manual,c.front,c.max,remaining);
+    }
+
+    boolean visible(Lens lens,Job job,Resources resources) {
+        for (Capabilities c:catalog.routes(lens.id)) if (lenses.get(c.route)==lens)
+            for (Stream s:c.streams)
+                if (!failed.contains(s) && admit(c,s,job,Target.ANY,resources).accepted()) return true;
+        return false;
+    }
+
+    void filter(Lens lens,List<CameraCatalog.Output> choices,Job job) {
+        Resources resources=resources(a);
+        Set<String> ids=new HashSet<>();
+        for (Capabilities c:catalog.routes(lens.id)) if (lenses.get(c.route)==lens)
+            for (Stream s:c.streams)
+                if (!failed.contains(s) && admit(c,s,job,Target.ANY,resources).accepted()) ids.add(s.outputId);
+        choices.removeIf(out->!ids.contains(out.id));
+    }
+
+    void reject(Candidate candidate,boolean flashOnly) {
+        // The default and exact output IDs can describe the very same failed pair.
+        Stream bad=candidate.stream;
+        for (Capabilities c:catalog.routes(candidate.lens.lensId)) if (c.route.equals(candidate.lens.route))
+            for (Stream s:c.streams) if (s.path==bad.path && s.geometry.format==bad.geometry.format &&
+                    s.geometry.raw.matches(bad.geometry.raw) && s.geometry.preview.matches(bad.geometry.preview))
+                (flashOnly?flashFailed:failed).add(s);
+    }
+
+    Selection pick(Lens lens,Job job,boolean flash,Resources resources) {
+        // Prefer the selected owner. Fallback is confined to the same sensor ID.
+        List<Capabilities> entries=new ArrayList<>();
+        for (Capabilities route:catalog.routes(lens.id)) {
+            Capabilities c=usable(route,flash);
+            if (c!=null && !c.streams.isEmpty()) entries.add(c);
+        }
+        String wanted=flash?DEFAULT:a.powerPreferred(lens);
+        for (Capabilities c:entries) {
+            if (lenses.get(c.route)!=lens) continue;
+            RawOutputCatalog local=new RawOutputCatalog(Collections.singletonList(c),a.engine.safeModeLensEnumeration);
+            if (flash) {
+                String key=a.power.history.preferred(lens.routeId());
+                if (key!=null) for (Stream s:c.streams) {
+                    Geometry g=s.geometry;
+                    if (!key.startsWith(FlashSetup.lens(lens.routeId())+g.raw+"."+g.preview+".")) continue;
+                    Selection exact=local.choose(lens.id,s.outputId,job,new Target(g.format,g.raw,g.preview,null),resources);
+                    if (exact.chosen!=null) return exact;
+                }
+            } else if (job.mode!=Mode.SINGLE_RAW) {
+                wanted=prefs.getString(c.preferenceKey(job.mode),prefs.getString(c.lensKey(job.mode),wanted));
+            }
+            Selection choice=local.choose(lens.id,wanted,job,Target.ANY,resources);
+            if (choice.chosen!=null) return choice;
+        }
+        return new RawOutputCatalog(entries,a.engine.safeModeLensEnumeration)
+                .choose(lens.id,wanted,job,Target.ANY,resources);
     }
 
     static boolean matches(Candidate c,CameraPower.Opened o) {
@@ -206,17 +256,21 @@ final class PowerInventory {
                 && (o.session!=null)==(c.lens.route.openingBackend==OpeningBackend.CAMERA2)
                 && o.output.id.equals(c.stream.outputId) && c.stream.path==path(o.stream,o.output)
                 && g.raw.matches(size(o.stream.raw))
-                && g.preview.matches(size(o.stream.preview)) && g.format==geometry(o.lens,o.stream,o.depth,0).format;
+                && g.preview.matches(size(o.stream.rawViewfinder()?o.stream.raw:o.stream.preview)) && g.format==geometry(o.lens,o.stream,o.depth,0).format;
     }
 
     // Preserve the engine's device-specific ordering among identical recipes.
     static List<CameraCatalog.Stream> streams(CameraEngine e,List<CameraCatalog.Stream> all) {
         Candidate chosen=e.power.desired;
-        if (chosen==null || !chosen.lens.route.cameraId.equals(e.lens.id)) return all;
+        if (chosen==null || !chosen.lens.route.cameraId.equals(e.lens.id)) {
+            ArrayList<CameraCatalog.Stream> nativeOnly=new ArrayList<>(all);
+            nativeOnly.removeIf(s->!nativeRaw(e.lens,s));
+            return nativeOnly;
+        }
         ArrayList<CameraCatalog.Stream> matches=new ArrayList<>();
         Geometry need=chosen.stream.geometry;
         for (CameraCatalog.Stream s:all) if (need.raw.matches(size(s.raw)) &&
-                need.preview.matches(size(s.preview)) && need.format==geometry(e.lens,s,2,0).format
+                nativeRaw(e.lens,s) && need.preview.matches(size(s.rawViewfinder()?s.raw:s.preview)) && need.format==geometry(e.lens,s,2,0).format
                 && chosen.stream.path==path(s,e.output)) matches.add(s);
         return matches;
     }
