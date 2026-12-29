@@ -9,7 +9,7 @@ public final class FlashGeometryTest {
     static void check(RawLayout.Cfa cfa) throws Exception {
         int w=36,h=31,stride=96;
         RawLayout r=new RawLayout(RawLayout.Format.RAW_SENSOR,cfa,w,h,stride,2,3,1,34,30,4095,null);
-        ByteBuffer bytes=ByteBuffer.allocate(r.requiredBytes).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer bytes=ByteBuffer.allocateDirect(r.requiredBytes).order(ByteOrder.LITTLE_ENDIAN);
         float[] levels={40,50,60,70};
         RawClipping.Black black=RawClipping.Black.from(cfa,4095,levels,true);
         for (int y=0;y<h;y++) for (int x=0;x<w;x++)
@@ -47,7 +47,7 @@ public final class FlashGeometryTest {
         assert Arrays.equals(exposures(20_000_000,45_000_000,false),
                 new long[]{45_000_000,ns(24),ns(30),ns(40),20_000_000});
         FlashScanPolicy narrow=new FlashScanPolicy(exposures(10_000_000,10_000_000,false));
-        assert narrow.grid.size()==1 && narrow.challenger(0)==null;
+        assert narrow.grid.size()==1 && narrow.fastest(false)==null;
         long mib=1024L*1024;
         assert storageFloor(32109056,true,true,true,0)==256*mib+136L*32109056;
         assert storageFloor(32109056,false,true,true,0)==1024*mib;

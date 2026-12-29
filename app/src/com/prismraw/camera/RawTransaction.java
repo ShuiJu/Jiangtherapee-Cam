@@ -61,7 +61,7 @@ final class RawTransaction implements MeteredCapture.Listener {
         CameraPower power=e.power;
         ExposureMetering.Options o=power.shotOptions;
         if (o==null || !CameraAdvice.active(o)) return false;
-        String refusal=problem(power.opened,o,count==0 ? 0 : e.night602 ? 11 : 10,e.manual);
+        String refusal=problem(power.opened,o,count==0 ? 0 : e.night602 ? 11 : 10,e.exposureLocks==ExposurePriority.MANUAL);
         if (refusal!=null || !power.current(power.opened)) {
             e.powerFail(refusal!=null ? refusal : "拍摄会话已更换");
             return true;
@@ -75,7 +75,7 @@ final class RawTransaction implements MeteredCapture.Listener {
             e.busy=true;
             e.powerStatus(o.mode==ExposureMetering.STANDARD ? "正在验证最低 ISO" : "正在检查 RAW 高光",false);
             shot.search.start(count==0 ? MeteredCapture.Output.SINGLE_RAW : MeteredCapture.Output.NANO,
-                    o,limits,seed,power.snapshot,ProcessingPolicy.MAX_METER_MS,power.shotPolicy);
+                    o,limits,seed,power.snapshot,ProcessingPolicy.MAX_METER_MS,power.shotPolicy,e.exposureLocks);
         } catch (RuntimeException error) { e.powerFail("无法启动 RAW 测光，请检查曝光范围"); }
         return true;
     }

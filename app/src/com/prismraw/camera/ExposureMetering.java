@@ -181,8 +181,9 @@ enum ExposureMetering {
 
         boolean observe(long actualTime, int actualIso, boolean allowed) {
             if (pending == null) throw new IllegalStateException("No outstanding probe");
-            if (actualTime <= 0 || actualIso <= 0 || (minIso == maxIso && actualIso != minIso))
-                throw new IllegalArgumentException("Missing exposure or mismatched fixed ISO");
+            // MeteredCapture validates the native ISO lock. User ISO requests may be quantized.
+            if (actualTime <= 0 || actualIso <= 0)
+                throw new IllegalArgumentException("Missing exposure");
             AutoExposure requested = pending;
             pending = null;
             frames++;

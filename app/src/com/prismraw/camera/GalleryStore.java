@@ -8,14 +8,15 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.MediaStore;
-import java.text.*;
+import java.time.*;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
 
 /** Scoped MediaStore metadata. Original media is never rewritten by this index. */
 final class GalleryStore {
  static final class Item {
   final Uri uri;final String name,mime,folder,bucket,path;final long bytes,time,duration;final int width,height;final boolean video,raw,color;final String dayCaption,searchText;final float aspect;
-  Item(Uri u,String n,String m,String f,String b,String p,long s,long t,long d,int w,int h,boolean v){uri=u;name=n==null?"":n;mime=m==null?(v?"video/*":"image/*"):m;folder=f==null?"未分类":f;bucket=b==null?folder:b;path=p==null?"":p;bytes=s;time=t;duration=d;width=w;height=h;video=v;raw=!v&&(name.toLowerCase(Locale.ROOT).endsWith(".dng")||mime.equals("image/x-adobe-dng"));color=raw&&(path.contains("/ToLeica/")||path.contains("/Leica/"));dayCaption=day(t);aspect=GalleryPacking.aspect(w,h);searchText=(name+" "+folder+" "+mime+" "+path+" "+(video?"视频":"照片 图片")+" "+(raw?"raw dng 原片":"")+" "+new SimpleDateFormat("yyyy年M月d日 yyyy-MM-dd",Locale.ROOT).format(new Date(t))).toLowerCase(Locale.ROOT);}
+  Item(Uri u,String n,String m,String f,String b,String p,long s,long t,long d,int w,int h,boolean v,Dates dates){uri=u;name=n==null?"":n;mime=m==null?(v?"video/*":"image/*"):m;folder=f==null?"未分类":f;bucket=b==null?folder:b;path=p==null?"":p;bytes=s;time=t;duration=d;width=w;height=h;video=v;raw=!v&&(name.toLowerCase(Locale.ROOT).endsWith(".dng")||mime.equals("image/x-adobe-dng"));color=raw&&(path.contains("/ToLeica/")||path.contains("/Leica/"));dates.at(t);dayCaption=dates.caption;aspect=GalleryPacking.aspect(w,h);searchText=(name+" "+folder+" "+mime+" "+path+" "+(video?"视频":"照片 图片")+" "+(raw?"raw dng 原片":"")+" "+dates.search).toLowerCase(Locale.ROOT);}
   String key(){return uri.toString();}
   String size(){return bytes<1048576?String.format(Locale.ROOT,"%.0f KB",bytes/1024.):String.format(Locale.ROOT,"%.1f MB",bytes/1048576.);}
   String duration(){long seconds=duration/1000;return String.format(Locale.ROOT,"%d:%02d",seconds/60,seconds%60);}
@@ -24,21 +25,50 @@ final class GalleryStore {
  static boolean videos(Context c){return Build.VERSION.SDK_INT>=33?c.checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO)==PackageManager.PERMISSION_GRANTED:images(c);}
  static boolean partial(Context c){return Build.VERSION.SDK_INT>=34&&!images(c)&&c.checkSelfPermission("android.permission.READ_MEDIA_VISUAL_USER_SELECTED")==PackageManager.PERMISSION_GRANTED;}
  static void request(Activity a){if(Build.VERSION.SDK_INT>=34)a.requestPermissions(new String[]{Manifest.permission.READ_MEDIA_IMAGES,Manifest.permission.READ_MEDIA_VIDEO,"android.permission.READ_MEDIA_VISUAL_USER_SELECTED"},810);else if(Build.VERSION.SDK_INT>=33)a.requestPermissions(new String[]{Manifest.permission.READ_MEDIA_IMAGES,Manifest.permission.READ_MEDIA_VIDEO},810);else a.requestPermissions(new String[]{Manifest.permission.READ_EXTERNAL_STORAGE},810);}
- static List<Item> load(Context c){ArrayList<Item> rows=new ArrayList<>();read(c,false,rows);read(c,true,rows);rows.sort((a,b)->{int n=Long.compare(b.time,a.time);return n!=0?n:b.key().compareTo(a.key());});return rows;}
- private static void read(Context c,boolean video,List<Item> rows){
+ private static final class Dates {
+  static final DateTimeFormatter FULL=DateTimeFormatter.ofPattern("yyyy年M月d日 EEEE",Locale.CHINA),
+    SHORT=DateTimeFormatter.ofPattern("M月d日 EEEE",Locale.CHINA),
+    SEARCH=DateTimeFormatter.ofPattern("yyyy年M月d日 yyyy-MM-dd",Locale.ROOT);
+  final ZoneId zone=ZoneId.systemDefault();
+  final LocalDate today=LocalDate.now(zone),yesterday=today.minusDays(1);
+  String caption,search;
+  long start,end;
+  void at(long time){
+   if(time>=start && time<end)return;
+   LocalDate d=Instant.ofEpochMilli(time).atZone(zone).toLocalDate();
+   start=d.atStartOfDay(zone).toInstant().toEpochMilli();
+   end=d.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli();
+   caption=d.equals(today)?"今天":d.equals(yesterday)?"昨天":d.format(d.getYear()==today.getYear()?SHORT:FULL);
+   search=d.format(SEARCH);
+  }
+ }
+ static List<Item> load(Context c){return load(c,0);}
+ static List<Item> load(Context c,int limit){
+  ArrayList<Item> rows=new ArrayList<>();
+  read(c,false,rows,limit);
+  read(c,true,rows,limit);
+  rows.sort((a,b)->{int n=Long.compare(b.time,a.time);return n!=0?n:b.key().compareTo(a.key());});
+  return rows;
+ }
+ private static void read(Context c,boolean video,List<Item> rows,int limit){
+  Dates dates=new Dates();
   Uri collection=video?MediaStore.Video.Media.EXTERNAL_CONTENT_URI:MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
   String[]cols={"_id","_display_name","mime_type","_size","datetaken","date_added","width","height","bucket_display_name","bucket_id","relative_path",video?"duration":"orientation"};
   String selection="is_pending=0"+(Build.VERSION.SDK_INT>=30?" AND is_trashed=0":"");
-  try(Cursor cursor=c.getContentResolver().query(collection,cols,selection,null,"date_added DESC, _id DESC")){
-   while(cursor!=null&&cursor.moveToNext()){
+  android.os.Bundle args=new android.os.Bundle();
+  args.putString(ContentResolver.QUERY_ARG_SQL_SELECTION,selection);
+  args.putString(ContentResolver.QUERY_ARG_SQL_SORT_ORDER,"date_added DESC, _id DESC");
+  if(limit>0)args.putInt(ContentResolver.QUERY_ARG_LIMIT,limit);
+  int start=rows.size();
+  try(Cursor cursor=c.getContentResolver().query(collection,cols,args,null)){
+   while(cursor!=null&&(limit==0||rows.size()-start<limit)&&cursor.moveToNext()){
     long date=cursor.getLong(4);if(date<=0)date=cursor.getLong(5)*1000;String relative=cursor.getString(10),folder=cursor.getString(8);if(folder==null||folder.isEmpty()){String[]pieces=(relative==null?"":relative).split("/");folder=pieces.length==0?"未分类":pieces[pieces.length-1];}
-    rows.add(new Item(ContentUris.withAppendedId(collection,cursor.getLong(0)),cursor.getString(1),cursor.getString(2),folder,cursor.getString(9),relative,cursor.getLong(3),date,video?cursor.getLong(11):0,!video&&(cursor.getInt(11)==90||cursor.getInt(11)==270)?cursor.getInt(7):cursor.getInt(6),!video&&(cursor.getInt(11)==90||cursor.getInt(11)==270)?cursor.getInt(6):cursor.getInt(7),video));
+    rows.add(new Item(ContentUris.withAppendedId(collection,cursor.getLong(0)),cursor.getString(1),cursor.getString(2),folder,cursor.getString(9),relative,cursor.getLong(3),date,video?cursor.getLong(11):0,!video&&(cursor.getInt(11)==90||cursor.getInt(11)==270)?cursor.getInt(7):cursor.getInt(6),!video&&(cursor.getInt(11)==90||cursor.getInt(11)==270)?cursor.getInt(6):cursor.getInt(7),video,dates));
    }
   }catch(SecurityException ignored){/* Partial access and no-video permission are independent states. */}
  }
  static boolean favorite(Context c,Item item){return PhotoLibrary.favorite(c,item.uri);}
  static void favorite(Context c,Item item,boolean value){PhotoLibrary.favorite(c,item.uri,value);}
- static String day(long time){Calendar d=Calendar.getInstance();d.setTimeInMillis(time);Calendar now=Calendar.getInstance();if(d.get(Calendar.YEAR)==now.get(Calendar.YEAR)&&d.get(Calendar.DAY_OF_YEAR)==now.get(Calendar.DAY_OF_YEAR))return"今天";now.add(Calendar.DAY_OF_YEAR,-1);if(d.get(Calendar.YEAR)==now.get(Calendar.YEAR)&&d.get(Calendar.DAY_OF_YEAR)==now.get(Calendar.DAY_OF_YEAR))return"昨天";return new SimpleDateFormat(d.get(Calendar.YEAR)==Calendar.getInstance().get(Calendar.YEAR)?"M月d日 EEEE":"yyyy年M月d日 EEEE",Locale.CHINA).format(new Date(time));}
  static boolean matches(Item item,String text){
   String query=text.trim().toLowerCase(Locale.ROOT);if(query.isEmpty())return true;String plain=item.searchText;
   Calendar now=Calendar.getInstance(),date=Calendar.getInstance();date.setTimeInMillis(item.time);int year=now.get(Calendar.YEAR);

@@ -74,6 +74,10 @@ final class N7DngPreview {
         options.inSampleSize = 1;
         while (longest / (2 * options.inSampleSize) >= Math.max(1, edge)) options.inSampleSize *= 2;
         Bitmap preview = BitmapFactory.decodeByteArray(data, 0, data.length, options);
+        return orient(preview, orientation);
+    }
+
+    static Bitmap orient(Bitmap preview, int orientation) {
         if (preview == null || orientation < 2 || orientation > 8) return preview;
         Matrix transform = new Matrix();
         switch (orientation) {

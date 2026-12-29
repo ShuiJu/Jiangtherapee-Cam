@@ -28,8 +28,9 @@ public final class FlashStartupTest {
         // optical outcome participates in the next press, even beyond 84 shots.
         long last=0;
         for (int i=0;i<100;i++) {
-            long now=(10+5L*i)*SECOND;
+            long now=(10+i)*SECOND;
             assert cold.preview(66504000,8448000,d,91760677);
+            assert !FlashArm.cooling(now,last);
             assert FlashSetup.press(true,true,false,cold.ready(0,true,ns(15),64),
                     FlashArm.cooling(now,last))==FlashSetup.Press.SYNC;
             FlashTiming plan=new FlashTiming(now+cold.lead,cold.exposure,cold.skew,cold.tick*Q);

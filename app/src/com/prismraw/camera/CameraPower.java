@@ -40,6 +40,7 @@ final class CameraPower {
     }
 
     final CameraEngine e;
+    final LiveExposure live=new LiveExposure();
     final PointAfController focus=new PointAfController();
     volatile Opened opened;
     volatile PowerPanel ui;
@@ -149,6 +150,11 @@ final class CameraPower {
             o.previewSeen=true;
             PowerPanel panel=p.ui;
             if (panel!=null) e.main.post(panel::physicalChanged);
+        }
+        if (e.manual) {
+            Integer gain=result.get(CaptureResult.SENSOR_SENSITIVITY);
+            Long time=result.get(CaptureResult.SENSOR_EXPOSURE_TIME);
+            if (gain!=null && time!=null) LiveExposure.observe(e,gain,time);
         }
         Integer af=result.get(CaptureResult.CONTROL_AF_STATE);
         if (af==null || af==0 || af==2 || af==4) p.previewDistance=result.get(CaptureResult.LENS_FOCUS_DISTANCE);

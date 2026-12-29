@@ -47,4 +47,8 @@ final class FlashSetup {
         if (armed) return Press.SYNC;
         return needsScan ? Press.SCAN : Press.BLOCK;
     }
+
+    static boolean rescanVisible(boolean enabled,boolean calibrated,boolean current,boolean busy) {
+        return enabled && calibrated && current && !busy;
+    }
 }

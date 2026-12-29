@@ -89,7 +89,7 @@ final class FlashRunStore {
                 "marginNs",FlashTiming.MARGIN,"transferReserveNs",3500000,"stepNs",FlashScanPolicy.Q,
                 "minRowExclusive",0,"minBandExclusive",FlashRawProfile.SIGNAL,"stepFloor",FlashRawProfile.STEP_FLOOR,
                 "weakerRowStepDivisor",FlashRawProfile.STEP_DIVISOR,"samePhaseStepDivisor",4,"driftMax",FlashRawProfile.DRIFT,
-                "screenTrials",2,"confirmationTrials",10,"maxBlocks",3);
+                "screenTrials",2,"confirmationTrials",FlashScanPolicy.TRIALS,"maxBlocks",FlashScanPolicy.BLOCKS);
         root=obj("schemaVersion",2,"runId",id,"startEpochMs",epoch,"startNs",start,"endNs",null,
                 "config",config,"manualBefore",obj("requestedExposureNs",request,"iso",iso,"tick",tick),
                 "battery",battery,"visits",visits,"attempts",attempts,"best",null,"unresolved",new JSONArray());
@@ -110,10 +110,12 @@ final class FlashRunStore {
         set(visit,"actualENs",v.e); set(visit,"skewNs",v.s); set(visit,"frameDurationNs",v.duration);
         set(visit,"loTick",v.bounds.lo); set(visit,"hiTick",v.bounds.hi);
     }
-    void prepare(FlashShot s,int trial) {
+    long prepare(FlashShot s,int trial) {
+        long reserved=SystemClock.elapsedRealtimeNanos();
         s.runId=id; s.seq=attempts.length()+1;
         pending=obj("seq",s.seq,"visitId",visits.length(),"role",s.role,"latencyNs",s.latency,
-                "trial",trial,"calibrationId",s.baseline,"reservedNs",SystemClock.elapsedRealtimeNanos());
+                "trial",trial,"calibrationId",s.baseline,"reservedNs",reserved);
+        return reserved;
     }
     void record(FlashShot s,String issue) {
         if (s.transfer.submit>0) submissions++;

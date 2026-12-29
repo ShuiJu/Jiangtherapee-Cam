@@ -33,6 +33,11 @@ final class FlashCapture {
     private volatile boolean stopped;
     private CompletableFuture<Void> settling;
     private final CompletableFuture<Void> published=new CompletableFuture<>();
+    private final PhoneAssist assist;
+    private final boolean manualFocus,autoFocus;
+    private boolean holdAfLock;
+    private final Runnable focusTimeout=this::finishFocus;
+    private CaptureRequest cleanup;
     private float distance=Float.NaN;
     private long request;
     private int iso;
@@ -49,9 +54,20 @@ final class FlashCapture {
     volatile Long previewSkew;
     volatile long previewExposure,previewSpacing,previewDuration;
 
-    FlashCapture(CameraEngine engine,FlashUsb transport,CaptureStyles.Shot style,FlashArm arm) {
+    FlashCapture(CameraEngine engine,FlashUsb transport,CaptureStyles.Shot style,FlashArm arm,boolean manualFocus) {
         e=engine; p=e.power; route=new FlashRoute(e); owner=route.opened; usb=transport; link=usb.identity(); this.style=style;
         this.arm=arm;
+        this.manualFocus=manualFocus;
+        CameraCharacteristics camera=owner.lens.ownerCharacteristics;
+        if (camera==null) camera=route.sensor;
+        int[] modes=route.sensor.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES);
+        boolean hasAuto=!route.fixed && modes!=null &&
+                Arrays.stream(modes).anyMatch(m->m==CaptureRequest.CONTROL_AF_MODE_AUTO);
+        this.autoFocus=hasAuto;
+        boolean auto=hasAuto && owner.af!=null && owner.af.trigger;
+        boolean allowAssist=e.context.getSharedPreferences("preferences",0).getBoolean(PhoneAssist.PREF,true);
+        assist=new PhoneAssist(arm!=null && allowAssist,manualFocus,
+                Boolean.TRUE.equals(camera.get(CameraCharacteristics.FLASH_INFO_AVAILABLE)),auto);
     }
 
     static long now() { return SystemClock.elapsedRealtimeNanos(); }
@@ -74,6 +90,7 @@ final class FlashCapture {
     void cancel() {
         disarm();
         e.worker.post(()->{
+            stopAssist();
             if (settling!=null) fail(settling,"已取消");
             if (active!=null) failed(active,"已取消");
         });
@@ -95,13 +112,22 @@ final class FlashCapture {
                         reader=e.reader;
                         if (reader.getImageFormat()!=ImageFormat.RAW_SENSOR || reader.getWidth()!=owner.stream.raw.getWidth() ||
                                 reader.getHeight()!=owner.stream.raw.getHeight()) throw new IOException("RAW 通道不匹配");
+                        if (assist.focusing()) {
+                            p.snapshot=null;
+                            p.flash=this; e.busy=true;
+                            request=exposure; iso=sensitivity; settling=ready;
+                            assist.observe(p.previewDistance);
+                            startFocus();
+                            return;
+                        }
                         if (route.fixed) distance=0;
                         if (!Float.isFinite(distance)) {
                             Float d=e.repeating.get(CaptureRequest.LENS_FOCUS_DISTANCE);
                             if (!Integer.valueOf(0).equals(e.repeating.get(CaptureRequest.CONTROL_AF_MODE))
                                     || d==null) d=p.previewDistance;
                             if (d==null || !Float.isFinite(d) || d<0) throw new IOException("请先合焦");
-                            distance=d;
+                            holdAfLock=PhoneAssist.holdAfLock(arm!=null,manualFocus,autoFocus,false,d,route.minFocus);
+                            distance=holdAfLock?d:route.clampFocus(d);
                         }
                         p.flash=this;
                         e.busy=true;
@@ -110,64 +136,163 @@ final class FlashCapture {
                     settleIssue="等待手动预览稳定超时";
                     previewSkew=null;
                     request=exposure; iso=sensitivity; settling=ready;
-                    CaptureRequest preview=build(ready,false);
-                    owner.session.setRepeatingRequest(preview,new CameraCaptureSession.CaptureCallback() {
-                        long prev=-1,previousStart,previousFrame; Long skew;
-                        @Override public void onCaptureCompleted(CameraCaptureSession session,CaptureRequest r,
-                                                                  TotalCaptureResult result) {
-                            if (settling!=ready || !current() || session!=owner.session || r!=preview) return;
-                            CaptureResult sensor=e.powerPhysical(result);
-                            if (!route.matches(result,sensor)) {
-                                fail(ready,"活动镜头改变或缺少物理镜头结果"); disarm(); return;
-                            }
-                            Long time=sensor.get(CaptureResult.SENSOR_EXPOSURE_TIME);
-                            Integer actual=sensor.get(CaptureResult.SENSOR_SENSITIVITY);
-                            Long readout=sensor.get(CaptureResult.SENSOR_ROLLING_SHUTTER_SKEW);
-                            String why=time==null?"预览缺少传感器曝光时间":
-                                    actual==null?"预览缺少传感器 ISO":
-                                    Math.abs(time-request)>FlashScanPolicy.Q?"预览曝光时间与请求不符："+time+" ns":
-                                    actual!=iso?"预览 ISO 与请求不符："+actual:
-                                    readout!=null && readout<0?"预览滚动快门偏斜无效":null;
-                            if (why!=null) {
-                                settleIssue=why; prev=-1;
-                                if (ready.isDone()) disarm();
-                                return;
-                            }
-                            // Some HALs omit keys from the catalog or preview. Probe only with dry RAW.
-                            if (ready.isDone()) {
-                                if (time!=prev || !java.util.Objects.equals(readout,skew) ||
-                                        arm!=null && !Long.valueOf(arm.duration).equals(sensor.get(CaptureResult.SENSOR_FRAME_DURATION)))
-                                    disarm();
-                                return;
-                            }
-                            Long start=sensor.get(CaptureResult.SENSOR_TIMESTAMP);
-                            Long duration=sensor.get(CaptureResult.SENSOR_FRAME_DURATION);
-                            if (prev==time && java.util.Objects.equals(skew,readout)) {
-                                if (arm!=null) {
-                                    if (start==null || duration==null || readout==null || previousStart<=0 ||
-                                            result.getFrameNumber()!=previousFrame+1 ||
-                                            !arm.preview(time,readout,duration,start-previousStart)) {
-                                        settleIssue="预览时序与确认值不符";
-                                        prev=-1;
-                                        return;
-                                    }
-                                    previewSpacing=start-previousStart;
-                                    previewDuration=duration;
-                                }
-                                previewExposure=time;
-                                previewSkew=readout;
-                                ready.complete(null);
-                            }
-                            previousStart=start==null?0:start;
-                            previousFrame=result.getFrameNumber();
-                            prev=time; skew=readout;
-                        }
-                    },e.worker);
-                } catch (Exception ex) { ready.completeExceptionally(ex); }
+                    startPreview(ready);
+                } catch (Exception ex) { stopAssist(); ready.completeExceptionally(ex); }
             };
-            if (p.flash==this) begin.run(); else e.flashFocus(begin);
+            if (p.flash==this || assist.focusing()) begin.run(); else e.flashFocus(begin);
         });
         return ready;
+    }
+
+    private void startFocus() throws CameraAccessException,IOException {
+        if (!route.accepts(request,iso)) throw new IOException("快门或 ISO 超出传感器范围");
+        // Never mutate the normal repeating builder. Prepare the escape request before enabling TORCH.
+        CaptureRequest.Builder b=e.powerRequest(CameraDevice.TEMPLATE_PREVIEW);
+        b.addTarget(e.previewSurface);
+        e.powerApply(b);
+        b.set(CaptureRequest.CONTROL_MODE,CaptureRequest.CONTROL_MODE_AUTO);
+        b.set(CaptureRequest.CONTROL_AE_MODE,CaptureRequest.CONTROL_AE_MODE_ON);
+        b.set(CaptureRequest.CONTROL_AF_MODE,CaptureRequest.CONTROL_AF_MODE_AUTO);
+        if (p.focus.selection()!=null)
+            b.set(CaptureRequest.CONTROL_AF_REGIONS,e.repeating.get(CaptureRequest.CONTROL_AF_REGIONS));
+        b.set(CaptureRequest.FLASH_MODE,CaptureRequest.FLASH_MODE_OFF);
+        b.set(CaptureRequest.CONTROL_AF_TRIGGER,CaptureRequest.CONTROL_AF_TRIGGER_IDLE);
+        cleanup=b.build();
+        b.set(CaptureRequest.FLASH_MODE,CaptureRequest.FLASH_MODE_TORCH);
+        CaptureRequest lit=b.build();
+        b.set(CaptureRequest.CONTROL_AF_TRIGGER,CaptureRequest.CONTROL_AF_TRIGGER_START);
+        CaptureRequest trigger=b.build();
+        CameraCaptureSession.CaptureCallback callback=new CameraCaptureSession.CaptureCallback() {
+            long start=Long.MAX_VALUE;
+            int litFrames;
+            boolean triggered,sawActive;
+            @Override public void onCaptureStarted(CameraCaptureSession session,CaptureRequest r,long ns,long frame) {
+                if (r==trigger) start=frame;
+            }
+            @Override public void onCaptureCompleted(CameraCaptureSession session,CaptureRequest r,TotalCaptureResult result) {
+                if (!current() || !assist.focusing() || session!=owner.session) return;
+                CaptureResult sensor=e.powerPhysical(result);
+                if (!route.matches(result,sensor)) {
+                    stopAssist(); fail(settling,"对焦期间活动镜头改变"); return;
+                }
+                if (!triggered) {
+                    if (r==lit) litFrames++;
+                    if (litFrames>=2) {
+                        triggered=true;
+                        try { owner.session.capture(trigger,this,e.worker); }
+                        catch (Exception ex) { stopAssist(); settling.completeExceptionally(ex); }
+                    }
+                    return;
+                }
+                if (result.getFrameNumber()<start) return;
+                Float d=sensor.get(CaptureResult.LENS_FOCUS_DISTANCE);
+                Integer af=sensor.get(CaptureResult.CONTROL_AF_STATE);
+                if (af==null) af=result.get(CaptureResult.CONTROL_AF_STATE);
+                if (Integer.valueOf(CaptureResult.CONTROL_AF_STATE_ACTIVE_SCAN).equals(af)) sawActive=true;
+                boolean locked=Integer.valueOf(CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED).equals(af) ||
+                        Integer.valueOf(CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED).equals(af);
+                if (!Integer.valueOf(CaptureResult.LENS_STATE_MOVING).equals(sensor.get(CaptureResult.LENS_STATE))) {
+                    assist.observe(d);
+                    if (locked && (sawActive || result.getFrameNumber()>=start+2)
+                            && d!=null && Float.isFinite(d) && d>=0) finishFocus();
+                }
+            }
+        };
+        e.worker.postDelayed(focusTimeout,PhoneAssist.TIMEOUT_MS);
+        owner.session.setRepeatingRequest(lit,callback,e.worker);
+    }
+
+    private void finishFocus() {
+        if (!assist.focusing()) return;
+        e.worker.removeCallbacks(focusTimeout);
+        float rawDistance=assist.finish();
+        if (!current() || !Float.isFinite(rawDistance)) {
+            stopAssist(); fail(settling,"未获得有效对焦距离"); return;
+        }
+        holdAfLock=PhoneAssist.holdAfLock(arm!=null,manualFocus,autoFocus,true,rawDistance,route.minFocus);
+        distance=holdAfLock?rawDistance:route.clampFocus(rawDistance);
+        try {
+            settleIssue="未确认手机闪光灯关闭";
+            startPreview(settling);
+        } catch (Exception failure) { stopAssist(); settling.completeExceptionally(failure); }
+    }
+
+    private void stopAssist() {
+        e.worker.removeCallbacks(focusTimeout);
+        if (!assist.cancel() || cleanup==null || p.flash!=this) return;
+        try { owner.session.setRepeatingRequest(cleanup,null,e.worker); }
+        catch (Exception closed) {
+            try { owner.session.stopRepeating(); } catch (Exception ignored) { /* session closing */ }
+        }
+    }
+
+    private void startPreview(CompletableFuture<Void> ready) throws CameraAccessException {
+        CaptureRequest preview=build(ready,false);
+        owner.session.setRepeatingRequest(preview,new CameraCaptureSession.CaptureCallback() {
+            long prev=-1,previousStart,previousFrame; Long skew;
+            @Override public void onCaptureCompleted(CameraCaptureSession session,CaptureRequest r,
+                                                      TotalCaptureResult result) {
+                if (settling!=ready || !current() || session!=owner.session || r!=preview) return;
+                CaptureResult sensor=e.powerPhysical(result);
+                if (!route.matches(result,sensor)) {
+                    fail(ready,"活动镜头改变或缺少物理镜头结果"); disarm(); return;
+                }
+                if (arm!=null && cleanup!=null) {
+                    Integer mode=result.get(CaptureResult.FLASH_MODE);
+                    Integer state=result.get(CaptureResult.FLASH_STATE);
+                    boolean off=Integer.valueOf(CaptureResult.FLASH_MODE_OFF).equals(mode);
+                    boolean idle=state==null || state==CaptureResult.FLASH_STATE_READY ||
+                            state==CaptureResult.FLASH_STATE_UNAVAILABLE;
+                    if (!off || !idle) {
+                        if (assist.permitsBurst()) disarm();
+                        assist.offFrame(false,false); prev=-1; return;
+                    }
+                    assist.offFrame(off,idle);
+                    settleIssue="等待手动预览稳定超时";
+                }
+                Long time=sensor.get(CaptureResult.SENSOR_EXPOSURE_TIME);
+                Integer actual=sensor.get(CaptureResult.SENSOR_SENSITIVITY);
+                Long readout=sensor.get(CaptureResult.SENSOR_ROLLING_SHUTTER_SKEW);
+                String why=time==null?"预览缺少传感器曝光时间":
+                        actual==null?"预览缺少传感器 ISO":
+                        Math.abs(time-request)>FlashScanPolicy.Q?"预览曝光时间与请求不符："+time+" ns":
+                        actual!=iso?"预览 ISO 与请求不符："+actual:
+                        readout!=null && readout<0?"预览滚动快门偏斜无效":null;
+                if (why!=null) {
+                    settleIssue=why; prev=-1;
+                    if (ready.isDone()) disarm();
+                    return;
+                }
+                // Some HALs omit keys from the catalog or preview. Probe only with dry RAW.
+                if (ready.isDone()) {
+                    if (time!=prev || !java.util.Objects.equals(readout,skew) ||
+                            arm!=null && !Long.valueOf(arm.duration).equals(sensor.get(CaptureResult.SENSOR_FRAME_DURATION)))
+                        disarm();
+                    return;
+                }
+                Long start=sensor.get(CaptureResult.SENSOR_TIMESTAMP);
+                Long duration=sensor.get(CaptureResult.SENSOR_FRAME_DURATION);
+                if (assist.permitsBurst() && prev==time && java.util.Objects.equals(skew,readout)) {
+                    if (arm!=null) {
+                        if (start==null || duration==null || readout==null || previousStart<=0 ||
+                                result.getFrameNumber()!=previousFrame+1 ||
+                                !arm.preview(time,readout,duration,start-previousStart)) {
+                            settleIssue="预览时序与确认值不符";
+                            prev=-1;
+                            return;
+                        }
+                        previewSpacing=start-previousStart;
+                        previewDuration=duration;
+                    }
+                    previewExposure=time;
+                    previewSkew=readout;
+                    ready.complete(null);
+                }
+                previousStart=start==null?0:start;
+                previousFrame=result.getFrameNumber();
+                prev=time; skew=readout;
+            }
+        },e.worker);
     }
 
     private CaptureRequest build(Object tag,boolean raw) throws CameraAccessException {
@@ -181,8 +306,15 @@ final class FlashCapture {
         b.set(CaptureRequest.SENSOR_EXPOSURE_TIME,request);
         b.set(CaptureRequest.SENSOR_SENSITIVITY,iso);
         b.set(CaptureRequest.SENSOR_FRAME_DURATION,route.frameNs(request));
-        b.set(CaptureRequest.CONTROL_AF_MODE,CaptureRequest.CONTROL_AF_MODE_OFF);
-        if (!route.fixed) b.set(CaptureRequest.LENS_FOCUS_DISTANCE,distance);
+        if (holdAfLock) {
+            b.set(CaptureRequest.CONTROL_AF_MODE,CaptureRequest.CONTROL_AF_MODE_AUTO);
+            b.set(CaptureRequest.CONTROL_AF_TRIGGER,CaptureRequest.CONTROL_AF_TRIGGER_IDLE);
+            if (p.focus.selection()!=null)
+                b.set(CaptureRequest.CONTROL_AF_REGIONS,e.repeating.get(CaptureRequest.CONTROL_AF_REGIONS));
+        } else {
+            b.set(CaptureRequest.CONTROL_AF_MODE,CaptureRequest.CONTROL_AF_MODE_OFF);
+            if (!route.fixed) b.set(CaptureRequest.LENS_FOCUS_DISTANCE,route.clampFocus(distance));
+        }
         if (android.os.Build.VERSION.SDK_INT>=30 &&
                 route.sensor.getAvailableCaptureRequestKeys().contains(CaptureRequest.CONTROL_ZOOM_RATIO))
             b.set(CaptureRequest.CONTROL_ZOOM_RATIO,1f);
@@ -195,7 +327,7 @@ final class FlashCapture {
     void capture(FlashShot s,FlashShot base) {
         e.worker.post(()->{
             try {
-                if (!current() || s.requestedE!=request || s.iso!=iso || !s.permit.active(now()))
+                if (!current() || !assist.permitsBurst() || s.requestedE!=request || s.iso!=iso || !s.permit.active(now()))
                     throw new IOException("会话失效");
                 if (s.sync) {
                     if (link==null || link!=usb.identity() || previewSkew==null)
@@ -326,6 +458,7 @@ final class FlashCapture {
 
     void retire() {
         disarm();
+        stopAssist();
         if (settling!=null) fail(settling,"相机已关闭");
         if (active!=null) failed(active,"相机已关闭");
         if (!returning) fail(published,"写入状态未知");

@@ -20,13 +20,14 @@ final class FlashPanel {
     private final Handler main=new Handler(Looper.getMainLooper());
     private final Switch toggle;
     private final TextView status;
+    private final Button rescan;
     private AlertDialog progress;
     private FlashScanController running;
     private FlashArm arm;
     private FlashRoute checked;
     private boolean enabled,connectionAttempted;
     private String beforeLens;
-    private boolean beforeManual;
+    private int beforeLocks;
     private long beforeTime;
     private int beforeIso,beforeEv;
 
@@ -60,8 +61,9 @@ final class FlashPanel {
         if (new FlashHistory(a).enabled()) a.captureMode=0;
     }
 
-    FlashPanel(MainActivity activity,PowerPanel panel,Switch toggle,TextView status) {
+    FlashPanel(MainActivity activity,PowerPanel panel,Switch toggle,TextView status,Button rescan) {
         a=activity; power=panel; this.toggle=toggle; this.status=status;
+        this.rescan=rescan;
         history=panel.history; dir=history.dir;
         enabled=history.enabled() && a.captureMode==0;
         toggle.setChecked(enabled);
@@ -77,12 +79,18 @@ final class FlashPanel {
     boolean busy() { return running!=null; }
     boolean armed() { return arm!=null && current() && arm.matches(checked.opened,checked.revision,
             checked.physical,usb.identity(),a.requestedTime,a.requestedIso,arm.tick) &&
-            arm.ready(a.captureMode,a.manual,a.requestedTime,a.requestedIso); }
+            arm.ready(a.captureMode,a.exposureLocks==ExposurePriority.MANUAL,a.requestedTime,a.requestedIso); }
 
     private void show(String text) {
         toggle.setTextColor(enabled?0xffffd272:Ui.FOREGROUND);
         status.setVisibility(enabled?View.VISIBLE:View.GONE);
         status.setText(text);
+        refreshRescan();
+    }
+    void refreshRescan() {
+        boolean visible=FlashSetup.rescanVisible(enabled,arm!=null,current(),busy());
+        rescan.setVisibility(visible?View.VISIBLE:View.GONE);
+        rescan.setEnabled(visible);
     }
     private void toast(String text) { Toast.makeText(a,text,Toast.LENGTH_SHORT).show(); }
 
@@ -111,14 +119,16 @@ final class FlashPanel {
     }
 
     private void remember() {
-        beforeLens=a.lens.id; beforeManual=a.manual;
-        beforeTime=a.requestedTime; beforeIso=a.requestedIso; beforeEv=a.evIndex;
+        beforeLens=a.lens.id; beforeLocks=a.exposureLocks;
+        beforeTime=beforeLocks==ExposurePriority.ISO ? a.currentTime : a.requestedTime;
+        beforeIso=beforeLocks==ExposurePriority.SHUTTER ? a.currentIso : a.requestedIso;
+        beforeEv=a.evIndex;
     }
 
-    private void manual(boolean on,long time,int iso) {
-        a.manual=on; a.requestedTime=time; a.requestedIso=iso;
+    private void manual(int locks,long time,int iso) {
+        a.exposureLocks=locks; a.requestedTime=time; a.requestedIso=iso;
         a.engine.power.appliedNs=arm==null?0:time;
-        a.engine.manualExposure(on,iso,time);
+        LiveExposure.submit(a,false);
         a.flashRefresh();
     }
 
@@ -128,7 +138,7 @@ final class FlashPanel {
         if (beforeLens!=null && a.engine!=null && a.lens!=null && beforeLens.equals(a.lens.id)) {
             a.evIndex=beforeEv;
             a.engine.setEv(beforeEv);
-            manual(beforeManual,beforeTime,beforeIso);
+            manual(beforeLocks,beforeTime,beforeIso);
         }
         beforeLens=null;
     }
@@ -221,7 +231,7 @@ final class FlashPanel {
         if (!current()) { configureSoon(); return true; }
         if (beforeLens==null) remember();
         arm=saved;
-        manual(true,arm.request,arm.iso);
+        manual(ExposurePriority.MANUAL,arm.request,arm.iso);
         if (a.getIntent().hasCategory(android.content.Intent.CATEGORY_LAUNCHER)) {
             long launch=a.getSharedPreferences("preferences",0).getLong("lastNormalCameraLaunchElapsed",-1);
             history.prefs.edit().putLong("verifiedLaunch",launch).putInt("verifiedPid",android.os.Process.myPid()).apply();
@@ -257,7 +267,7 @@ final class FlashPanel {
 
     static void settingsChanged(MainActivity a) {
         FlashPanel f=a.power.flash;
-        if (f.arm!=null && !f.armed()) f.manual(true,f.arm.request,f.arm.iso);
+        if (f.arm!=null && !f.armed()) f.manual(ExposurePriority.MANUAL,f.arm.request,f.arm.iso);
     }
 
     // A press is consumed whenever the switch is on. No ordinary fallback,
@@ -285,11 +295,12 @@ final class FlashPanel {
 
     private void start(Mode mode) {
         FlashScanController op;
-        try { op=new FlashScanController(this,mode,arm); }
+        try { op=new FlashScanController(this,mode,mode==Mode.SCAN?null:arm); }
         catch (RuntimeException ex) { toast(ex.getMessage()); configureSoon(); return; }
         if (!current() || op.route.opened!=checked.opened || op.route.revision!=checked.revision ||
                 !Objects.equals(op.route.physical,checked.physical)) { configureSoon(); return; }
         running=op;
+        refreshRescan();
         if (mode==Mode.SCAN) {
             history.beginScan(op.route.key(),op.log.file.getName());
             progress=new AlertDialog.Builder(a).setTitle("自动校准 · 最多 84 闪")
@@ -305,6 +316,14 @@ final class FlashPanel {
         new Thread(op,"JCam-flash-run").start();
     }
 
+    void rescan() {
+        if (!FlashSetup.rescanVisible(enabled,arm!=null,current(),busy())) {
+            configureSoon();
+            return;
+        }
+        start(Mode.SCAN);
+    }
+
     void progress(FlashScanController sender,String msg) {
         if (running==sender && progress!=null) progress.setMessage(msg);
     }
@@ -312,6 +331,7 @@ final class FlashPanel {
     void finished(FlashScanController sender) {
         if (sender!=running) return;
         running=null;
+        refreshRescan();
         if (progress!=null) { progress.dismiss(); progress=null; }
         boolean ok="COMPLETED".equals(sender.state) && !sender.cancelled();
         if (sender.mode==Mode.SCAN) {
@@ -329,7 +349,7 @@ final class FlashPanel {
                 power.flashUnavailable(sender.route.opened.flashRefusal);
             else toast(sender.cancelled()?"已取消":sender.reason==null?"未完成，请重试":sender.reason);
         } else if (sender.mode==Mode.SYNC && !sender.log.attempts.optJSONObject(0).optBoolean("timingOK"))
-            toast("引闪时序未命中，已保存 DNG");
+            toast("引闪时序未命中");
         if (armed()) show("X3-C 引闪就绪");
         configureSoon();
         PowerPanel.refresh(a);

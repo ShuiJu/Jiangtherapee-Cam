@@ -3,6 +3,7 @@ package com.prismraw.camera;
 import android.content.*;
 import android.graphics.*;
 import android.os.*;
+import android.net.Uri;
 import android.util.*;
 import android.view.View;
 import java.io.IOException;
@@ -12,17 +13,48 @@ import org.json.JSONObject;
 /** Decode only the covers Android is drawing. Cards share a bounded bitmap cache. */
 final class GalleryThumbnails {
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
-    private static final LruCache<android.net.Uri,Bitmap> cache=new LruCache<android.net.Uri,Bitmap>(8*1024*1024){
-        @Override protected int sizeOf(android.net.Uri key,Bitmap bitmap){return bitmap.getAllocationByteCount();}
+    private static final class Preview {
+        final Bitmap bitmap;
+        final boolean rendered;
+        Preview(Bitmap bitmap,boolean rendered){this.bitmap=bitmap;this.rendered=rendered;}
+    }
+    private static final LruCache<Uri,Preview> cache=new LruCache<Uri,Preview>(40*1024*1024){
+        @Override protected int sizeOf(Uri key,Preview p){return p.bitmap.getAllocationByteCount();}
     };
+    private static final Object[] locks=new Object[32];
+    static { for(int i=0;i<locks.length;i++)locks[i]=new Object(); }
+
+    static Bitmap cached(Uri uri){
+        Preview p=cache.get(uri);
+        return p==null ? null : p.bitmap;
+    }
+    static void remember(Uri uri,Bitmap bitmap){
+        if(bitmap!=null)cache.put(uri,new Preview(bitmap,false));
+    }
+
+    // Only background callers wait on a decoder. UI binds cached() immediately.
+    // RawDecoder already limits its output to 1024px. Retain that render once,
+    // even if the camera icon or the viewer filmstrip was its first consumer.
+    static Bitmap shared(Context c,Uri uri,boolean raw,boolean color,int edge,CancellationSignal signal)throws Exception{
+        synchronized(locks[uri.hashCode() & (locks.length-1)]){
+            signal.throwIfCanceled();
+            Preview p=cache.get(uri);
+            if(p!=null && (p.rendered || Math.max(p.bitmap.getWidth(),p.bitmap.getHeight())>=edge*.85f))return p.bitmap;
+            try{
+                Bitmap b=thumbnail(c,uri,raw,color,Math.max(400,edge),signal,true);
+                if(b!=null && b!=cached(uri))remember(uri,b);
+                return b;
+            }catch(OutOfMemoryError unavailable){throw new IOException("预览内存不足",unavailable);}
+        }
+    }
+
     private final Context context;
     GalleryThumbnails(Context context){this.context=context.getApplicationContext();}
     void close(){worker.shutdownNow();}
-    static Bitmap cached(android.net.Uri uri){return cache.get(uri);}
     static void handoff(android.net.Uri uri,Bitmap image){
         if(image==null||image.isRecycled())return;int w=image.getWidth(),h=image.getHeight();float scale=Math.min(1f,512f/Math.max(w,h));
         Bitmap copy=Bitmap.createScaledBitmap(image,Math.max(1,Math.round(w*scale)),Math.max(1,Math.round(h*scale)),true);
-        if(copy==image)copy=image.copy(Bitmap.Config.ARGB_8888,false);if(copy!=null)cache.put(uri,copy);
+        if(copy==image)copy=image.copy(Bitmap.Config.ARGB_8888,false);if(copy!=null)remember(uri,copy);
     }
 
     final class Cover extends View {
@@ -40,7 +72,7 @@ final class GalleryThumbnails {
             super.onDetachedFromWindow();
         }
         @Override protected void onDraw(Canvas canvas){
-            Bitmap image=cache.get(photo.uri);
+            Bitmap image=cached(photo.uri);
             if(image!=null){
                 int w=image.getWidth(),h=image.getHeight();
                 float scale=Math.max(getWidth()/(float)w,getHeight()/(float)h);
@@ -53,15 +85,14 @@ final class GalleryThumbnails {
                 worker.execute(()->{
                     if(signal.isCanceled())return;
                     Bitmap bitmap=null;
-                    try{bitmap=decode(context,photo.uri,photo.raw,photo.color,320,signal);}catch(Exception|LinkageError ex){
+                    try{bitmap=shared(context,photo.uri,photo.raw,photo.color,320,signal);}catch(Exception|LinkageError ex){
                         if(!signal.isCanceled())Log.w("PrismThumbnail",photo.name,ex);
                     }
                     Bitmap result=bitmap;
                     new Handler(Looper.getMainLooper()).post(()->{
                         if(request!=signal||signal.isCanceled())return;
                         request=null;
-                        if(result!=null)cache.put(photo.uri,result);
-                        else failed=true;
+                        if(result==null)failed=true;
                         invalidate();
                     });
                 });
@@ -70,11 +101,11 @@ final class GalleryThumbnails {
     }
 
     static Bitmap decode(Context context,android.net.Uri uri,boolean raw,boolean color,int edge,CancellationSignal signal)throws Exception{
-        try { return thumbnail(context,uri,raw,color,edge,signal); }
+        try { return thumbnail(context,uri,raw,color,edge,signal,false); }
         catch (OutOfMemoryError unavailable) { throw new IOException("预览内存不足",unavailable); }
     }
 
-    private static Bitmap thumbnail(Context context,android.net.Uri uri,boolean raw,boolean color,int edge,CancellationSignal signal)throws Exception{
+    private static Bitmap thumbnail(Context context,Uri uri,boolean raw,boolean color,int edge,CancellationSignal signal,boolean share)throws Exception{
         if(color)return ColorDng.preview(context,uri,edge);
         try{
             Bitmap thumb=!raw?null:context.getContentResolver().loadThumbnail(uri,new Size(edge,edge),signal);
@@ -109,6 +140,12 @@ final class GalleryThumbnails {
                     signal.throwIfCanceled();
                     NativeRaw.render(handle,preview,DngColor.cameraToProphoto(meta,new EditRecipe()),
                         new double[6],0,null,DngColor.toSrgb(),false);
+                    if(share){
+                        Bitmap rendered=preview;
+                        cache.put(uri,new Preview(rendered,true));
+                        preview=null;
+                        return rendered;
+                    }
                     float scale=Math.min(1f,edge/(float)Math.max(w,h));
                     Bitmap out=Bitmap.createScaledBitmap(preview,Math.max(1,Math.round(preview.getWidth()*scale)),
                         Math.max(1,Math.round(preview.getHeight()*scale)),true);

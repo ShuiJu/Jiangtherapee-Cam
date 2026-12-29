@@ -17,6 +17,7 @@ final class FlashRoute {
     final long revision;
     final int minIso,maxIso;
     final long minTime,maxTime,maxFrame;
+    final float minFocus;
     final boolean fixed,minimum;
     final long[] times;
 
@@ -82,10 +83,13 @@ final class FlashRoute {
         MeteredCapture.Limits limits=Camera2Metering.limits(sensor,maxFrame);
         minIso=limits.minIso; maxIso=limits.maxIso;
         minTime=limits.minTime; maxTime=limits.maxTime;
-        fixed=Float.valueOf(0).equals(sensor.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE));
+        Float focus=sensor.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE);
+        minFocus=focus!=null && Float.isFinite(focus) && focus>0f ? focus : 0f;
+        fixed=focus!=null && focus==0f;
         minimum=e.power.options!=null && e.power.options.forceBaseIso;
         times=exposures(minTime,maxTime,false);
     }
+    float clampFocus(float d) { return PhoneAssist.clampFocus(d,minFocus); }
     int iso(int desired) { return sensitivity(desired,minIso,maxIso,minimum); }
     long frameNs(long time) { return frame(time,maxFrame); }
     boolean accepts(long time,int value) {

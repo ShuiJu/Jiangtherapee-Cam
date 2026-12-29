@@ -69,8 +69,17 @@ final class PowerPanel {
         status.setGravity(Gravity.CENTER);
         status.setMinHeight(dp(26));
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        bottom.addView(status,1);
-        flash=new FlashPanel(a,this,toggle,status);
+        Button rescan=Ui.button(a,"重新扫描",false,true,null);
+        rescan.setTextSize(12);
+        rescan.setSingleLine(true);
+        rescan.setPadding(dp(9),0,dp(9),0);
+        LinearLayout statusRow=Ui.row(a);
+        statusRow.setPadding(dp(6),0,dp(6),0);
+        statusRow.addView(status,new LinearLayout.LayoutParams(0,dp(48),1));
+        statusRow.addView(rescan,new LinearLayout.LayoutParams(-2,dp(42)));
+        bottom.addView(statusRow,1);
+        flash=new FlashPanel(a,this,toggle,status,rescan);
+        rescan.setOnClickListener(v->flash.rescan());
         focus=Ui.text(a,"",13,Ui.FOREGROUND);
         focus.setGravity(Gravity.CENTER);
         focus.setMinHeight(dp(32));
@@ -99,11 +108,12 @@ final class PowerPanel {
             a.isoButton.setEnabled(adjustable && !options.forceBaseIso);
             a.timeButton.setEnabled(adjustable);
             a.autoButton.setEnabled(!locked);
-            a.evButton.setEnabled(!locked);
+            a.evButton.setEnabled(!locked && !LiveExposure.fixed(a));
             a.isoButton.setAlpha(locked || options.forceBaseIso ? .45f : 1f);
             if ("ISO".equals(a.parameter)) a.slider.setEnabled(adjustable && !options.forceBaseIso);
             else if (locked && !"FOCUS".equals(a.parameter)) a.slider.setEnabled(false);
         }
+        if (flash!=null) flash.refreshRescan();
     }
 
     static void refresh(MainActivity a) { if (a.power!=null) a.power.update(); }
@@ -300,7 +310,7 @@ final class PowerPanel {
         int mode=a.powerShotMode();
         // Applied flash requests explicitly set sensor exposure and suspend ambient metering.
         if (p.flash.enabled()) return false;
-        String why=RawTransaction.problem(power.opened,p.options,mode,a.manual);
+        String why=RawTransaction.problem(power.opened,p.options,mode,a.exposureLocks==ExposurePriority.MANUAL);
         if (why==null && (mode==10 || mode==11)) why=problem(a);
         if (why!=null) { p.toast(why+"。请在拍摄设置中调整"); return true; }
         return false;
@@ -378,12 +388,25 @@ final class PowerPanel {
         iso.setTextColor(0xfff2f5fa);
         iso.setChecked(options.forceBaseIso);
         body.addView(iso);
+        Switch assist=new Switch(a);
+        assist.setText("闪光灯辅助对焦");
+        assist.setMinHeight(dp(48));
+        assist.setTextColor(0xfff2f5fa);
+        assist.setChecked(prefs.getBoolean(PhoneAssist.PREF,true));
+        assist.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean(PhoneAssist.PREF,on).apply());
+        body.addView(assist);
         Runnable change=()->{
             RadioButton b=group.findViewById(group.getCheckedRadioButtonId());
             if (b==null) return;
+            boolean nativeChanged=options.forceBaseIso!=iso.isChecked();
             options=new ExposureMetering.Options(((ExposureMetering)b.getTag()).name(),iso.isChecked());
             options.save(Camera2Metering.preferences(prefs));
             update();
+            if (nativeChanged && !flash.enabled() && a.cameraReady && a.engine!=null) {
+                if (options.forceBaseIso) a.exposureLocks&=~ExposurePriority.ISO;
+                LiveExposure.submit(a,true);
+                a.flashRefresh();
+            }
         };
         group.setOnCheckedChangeListener((g,id)->change.run());
         iso.setOnCheckedChangeListener((v,on)->change.run());

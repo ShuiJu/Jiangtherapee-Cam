@@ -1,7 +1,6 @@
 package com.prismraw.camera;
 
 import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.util.BitSet;
 import java.util.function.BooleanSupplier;
 import java.io.IOException;
@@ -35,7 +34,7 @@ final class FlashRawProfile {
 
     static FlashRawProfile read(ByteBuffer plane,RawLayout r,RawClipping.Black levels,
                                 FlashRawProfile base,BooleanSupplier cancelled) throws IOException {
-        ByteBuffer b=plane.slice().order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer b=plane.slice();
         if (levels==null || r.format!=RawLayout.Format.RAW_SENSOR || b.remaining()<r.requiredBytes ||
                 r.right-r.left<2 || r.bottom-r.top<BANDS || r.white<255)
             throw new IOException("RAW 几何或黑白电平不可用");
@@ -43,17 +42,23 @@ final class FlashRawProfile {
         p.black=levels.levels.clone();
         p.white=r.white; p.stride=r.rowStride; p.cfa=r.cfa.name();
         if (base!=null && !p.compatible(base)) throw new IOException("RAW 格式改变");
+        // Bulk-read one active row from the camera's direct buffer. Keep
+        // every photosite, including odd crops and a final unpadded row.
+        byte[] line=new byte[2*p.width];
+        int nearWhite=(r.white*98+99)/100;
         for (int y=0;y<p.height;y++) {
             if ((y&63)==0 && cancelled.getAsBoolean()) throw new IOException("已取消分析");
             int row=(y+r.top)*r.rowStride+2*r.left;
+            b.position(row);
+            b.get(line);
             int phase=(((y+r.top)&1)<<1)^r.cfa.redPhase^(r.left&1);
             int green=(phase&2)==0?1:2;
             long sum=0;
             int before=p.clipped(),greens=p.clips[green];
             for (int x=0;x<p.width;x++) {
-                int v=b.getShort(row+2*x)&65535, channel=phase^(x&1);
+                int v=(line[2*x]&255) | ((line[2*x+1]&255)<<8), channel=phase^(x&1);
                 if (channel==green) sum+=v;
-                if (v*100>=r.white*98) p.near[channel]++;
+                if (v>=nearWhite) p.near[channel]++;
                 if (v>=r.white) {
                     p.clips[channel]++;
                     int index=y*p.width+x;

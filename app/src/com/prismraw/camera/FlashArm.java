@@ -49,5 +49,5 @@ final class FlashArm {
         return valid() && mode==0 && manual && time==request && sensitivity==iso;
     }
 
-    static boolean cooling(long now,long last) { return last>0 && now-last<MANUAL_GAP; }
+    static boolean cooling(long now,long last) { return MANUAL_GAP>0 && last>0 && now-last<MANUAL_GAP; }
 }

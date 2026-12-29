@@ -186,6 +186,11 @@ final class MeteredCapture {
 
     void start(Output output, ExposureMetering.Options options, Limits limits, AutoExposure seed,
                PointAfController.Capture focus, long budgetMs, ProcessingPolicy policy) {
+        start(output,options,limits,seed,focus,budgetMs,policy,ExposurePriority.AUTO);
+    }
+
+    void start(Output output, ExposureMetering.Options options, Limits limits, AutoExposure seed,
+               PointAfController.Capture focus, long budgetMs, ProcessingPolicy policy, int locks) {
         checkOwner();
         if (this.options != null) throw new IllegalStateException("Capture already started");
         if (output == null || options == null || limits == null || seed == null || budgetMs <= 0)
@@ -205,8 +210,11 @@ final class MeteredCapture {
         try {
             initial = limits.plan(seed, options.forceBaseIso);
             if (options.mode != ExposureMetering.STANDARD) {
-                search = new ExposureMetering.Search(limits.minTime, limits.maxTime, limits.minIso,
-                        options.forceBaseIso ? limits.minIso : limits.maxIso,
+                // Request bounds are narrower than the physical bounds used by validate().
+                // The HAL rounds shutter times to sensor lines and ISO to gain steps.
+                Limits range=ExposurePriority.constrain(locks,initial.requested,limits);
+                search = new ExposureMetering.Search(range.minTime, range.maxTime, range.minIso,
+                        options.forceBaseIso ? range.minIso : range.maxIso,
                         TimeUnit.MILLISECONDS.toNanos(budgetMs), clock, policy);
             }
         } catch (IllegalArgumentException invalid) {

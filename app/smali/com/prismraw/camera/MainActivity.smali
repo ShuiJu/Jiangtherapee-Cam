@@ -74,9 +74,9 @@
 
 .field private currentFocus:F
 
-.field private currentIso:I
+.field currentIso:I
 
-.field private currentTime:J
+.field currentTime:J
 
 .field private deviceDegrees:I
 
@@ -120,7 +120,7 @@
 
 .field private lensRow:Landroid/widget/LinearLayout;
 
-.field manual:Z
+.field exposureLocks:I
 
 .field manualFocus:Z
 
@@ -2852,38 +2852,6 @@
 
     .line 553
     :cond_4
-    iget-boolean v0, p0, Lcom/prismraw/camera/MainActivity;->manual:Z
-
-    if-nez v0, :cond_5
-
-    iget v0, p0, Lcom/prismraw/camera/MainActivity;->currentIso:I
-
-    iput v0, p0, Lcom/prismraw/camera/MainActivity;->requestedIso:I
-
-    iget-wide v2, p0, Lcom/prismraw/camera/MainActivity;->currentTime:J
-
-    iget-object v0, p0, Lcom/prismraw/camera/MainActivity;->lens:Lcom/prismraw/camera/CameraEngine$Lens;
-
-    invoke-static {p0, v0}, Lcom/prismraw/camera/FlashPanel;->manualLimit(Lcom/prismraw/camera/MainActivity;Lcom/prismraw/camera/CameraEngine$Lens;)J
-
-    move-result-wide v4
-
-    invoke-static {v2, v3, v4, v5}, Ljava/lang/Math;->min(JJ)J
-
-    move-result-wide v2
-
-    iput-wide v2, p0, Lcom/prismraw/camera/MainActivity;->requestedTime:J
-
-    :cond_5
-    iput-boolean v1, p0, Lcom/prismraw/camera/MainActivity;->manual:Z
-
-    iget-object v0, p0, Lcom/prismraw/camera/MainActivity;->autoButton:Landroid/widget/Button;
-
-    const-string v2, "\u6062\u590d\u81ea\u52a8"
-
-    invoke-virtual {v0, v2}, Landroid/widget/Button;->setText(Ljava/lang/CharSequence;)V
-
-    .line 554
     iget-object v0, p0, Lcom/prismraw/camera/MainActivity;->parameter:Ljava/lang/String;
 
     const-string v2, "ISO"
@@ -3028,13 +2996,8 @@
 
     .line 556
     :goto_2
-    iget-object p1, p0, Lcom/prismraw/camera/MainActivity;->engine:Lcom/prismraw/camera/CameraEngine;
+    invoke-static {p0}, Lcom/prismraw/camera/LiveExposure;->changed(Lcom/prismraw/camera/MainActivity;)V
 
-    iget v0, p0, Lcom/prismraw/camera/MainActivity;->requestedIso:I
-
-    iget-wide v2, p0, Lcom/prismraw/camera/MainActivity;->requestedTime:J
-
-    invoke-virtual {p1, v1, v0, v2, v3}, Lcom/prismraw/camera/CameraEngine;->manualExposure(ZIJ)V
     invoke-static {p0}, Lcom/prismraw/camera/FlashPanel;->settingsChanged(Lcom/prismraw/camera/MainActivity;)V
 
     .line 558
@@ -3309,6 +3272,7 @@
 
     .line 1018
     iput p1, p0, Lcom/prismraw/camera/MainActivity;->captureMode:I
+    invoke-static {p0, p1}, Lcom/prismraw/camera/FirstRun;->select(Landroid/app/Activity;I)V
 
     .line 1019
     invoke-direct {p0}, Lcom/prismraw/camera/MainActivity;->updateMode()V
@@ -5195,6 +5159,14 @@
     invoke-direct {v0}, Landroid/os/CancellationSignal;-><init>()V
 
     iput-object v0, p0, Lcom/prismraw/camera/MainActivity;->thumbnailRequest:Landroid/os/CancellationSignal;
+    if-eqz p1, :cold
+    invoke-static {p1}, Lcom/prismraw/camera/GalleryThumbnails;->cached(Landroid/net/Uri;)Landroid/graphics/Bitmap;
+    move-result-object v1
+    if-eqz v1, :cold
+    invoke-virtual {p0, v0, v1, p1}, Lcom/prismraw/camera/MainActivity;->lambda$refreshThumbnail$44$com-prismraw-camera-MainActivity(Landroid/os/CancellationSignal;Landroid/graphics/Bitmap;Landroid/net/Uri;)V
+    return-void
+
+    :cold
 
     .line 1073
     const/high16 v1, 0x42900000    # 72.0f
@@ -5239,7 +5211,7 @@
 
     const/4 v0, 0x0
 
-    iput-boolean v0, p0, Lcom/prismraw/camera/MainActivity;->manual:Z
+    iput v0, p0, Lcom/prismraw/camera/MainActivity;->exposureLocks:I
 
     iput-boolean v0, p0, Lcom/prismraw/camera/MainActivity;->manualFocus:Z
 
@@ -5253,7 +5225,7 @@
 
     iget-wide v3, p0, Lcom/prismraw/camera/MainActivity;->currentTime:J
 
-    invoke-virtual {v1, v0, v2, v3, v4}, Lcom/prismraw/camera/CameraEngine;->manualExposure(ZIJ)V
+    invoke-virtual {v1, v0, v2, v3, v4}, Lcom/prismraw/camera/CameraEngine;->manualExposure(IIJ)V
     invoke-static {p0}, Lcom/prismraw/camera/FlashPanel;->settingsChanged(Lcom/prismraw/camera/MainActivity;)V
 
     iget-object v1, p0, Lcom/prismraw/camera/MainActivity;->engine:Lcom/prismraw/camera/CameraEngine;
@@ -5576,7 +5548,8 @@
 
     iget-object p1, p0, Lcom/prismraw/camera/MainActivity;->parameterTitle:Landroid/widget/TextView;
 
-    iget-boolean v1, p0, Lcom/prismraw/camera/MainActivity;->manual:Z
+    invoke-static {p0}, Lcom/prismraw/camera/LiveExposure;->fixed(Lcom/prismraw/camera/MainActivity;)Z
+    move-result v1
 
     if-eqz v1, :cond_2
 
@@ -5660,7 +5633,8 @@
 
     if-eqz v4, :cond_5
 
-    iget-boolean v4, p0, Lcom/prismraw/camera/MainActivity;->manual:Z
+    invoke-static {p0}, Lcom/prismraw/camera/LiveExposure;->fixed(Lcom/prismraw/camera/MainActivity;)Z
+    move-result v4
 
     if-nez v4, :cond_5
 
@@ -5702,7 +5676,7 @@
 
     iget-object p1, p0, Lcom/prismraw/camera/MainActivity;->parameterTitle:Landroid/widget/TextView;
 
-    const-string v0, "\u611f\u5149\u5ea6 \u00b7 \u8c03\u8282\u540e\u5207\u6362\u624b\u52a8\u66dd\u5149"
+    const-string v0, "感光度 · 调节锁定 ISO"
 
     invoke-virtual {p1, v0}, Landroid/widget/TextView;->setText(Ljava/lang/CharSequence;)V
 
@@ -5718,7 +5692,8 @@
 
     if-eqz p1, :cond_c
 
-    iget-boolean v0, p0, Lcom/prismraw/camera/MainActivity;->manual:Z
+    iget v0, p0, Lcom/prismraw/camera/MainActivity;->exposureLocks:I
+    and-int/lit8 v0, v0, 1
 
     if-eqz v0, :cond_7
 
@@ -5810,7 +5785,7 @@
 
     invoke-direct {v0}, Ljava/lang/StringBuilder;-><init>()V
 
-    const-string v1, "\u624b\u52a8\u5feb\u95e8 \u00b7 \u6700\u6162 "
+    const-string v1, "快门 · 调节锁定 · 最慢 "
 
     invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
 
@@ -5854,7 +5829,8 @@
 
     move-result-wide v0
 
-    iget-boolean v3, p0, Lcom/prismraw/camera/MainActivity;->manual:Z
+    iget v3, p0, Lcom/prismraw/camera/MainActivity;->exposureLocks:I
+    and-int/lit8 v3, v3, 2
 
     if-eqz v3, :cond_9
 
@@ -6184,7 +6160,7 @@
     nop
 
     .line 108
-    const/16 v0, 0xa
+    const/4 v0, 0x0
 
     if-nez p0, :cond_0
 
@@ -10107,10 +10083,6 @@
     .line 1085
     :cond_2
     :goto_0
-    if-eqz p2, :cond_3
-
-    invoke-virtual {p2}, Landroid/graphics/Bitmap;->recycle()V
-
     :cond_3
     return-void
 .end method
@@ -10128,7 +10100,7 @@
 
     .line 1078
     :try_start_0
-    invoke-static {p0}, Lcom/prismraw/camera/PhotoLibrary;->load(Landroid/content/Context;)Ljava/util/List;
+    invoke-static {p0}, Lcom/prismraw/camera/PhotoLibrary;->latest(Landroid/content/Context;)Ljava/util/List;
 
     move-result-object p1
 
@@ -10184,7 +10156,7 @@
 
     move-object v7, p3
 
-    invoke-static/range {v2 .. v7}, Lcom/prismraw/camera/GalleryThumbnails;->decode(Landroid/content/Context;Landroid/net/Uri;ZZILandroid/os/CancellationSignal;)Landroid/graphics/Bitmap;
+    invoke-static/range {v2 .. v7}, Lcom/prismraw/camera/GalleryThumbnails;->shared(Landroid/content/Context;Landroid/net/Uri;ZZILandroid/os/CancellationSignal;)Landroid/graphics/Bitmap;
 
     move-result-object p2
 
@@ -10847,18 +10819,9 @@
 
     move-result-object p1
 
-    iget-boolean p2, p0, Lcom/prismraw/camera/MainActivity;->manual:Z
+    invoke-static {p0}, Lcom/prismraw/camera/LiveExposure;->indicator(Lcom/prismraw/camera/MainActivity;)Ljava/lang/String;
+    move-result-object p2
 
-    if-eqz p2, :cond_0
-
-    const-string p2, "    M"
-
-    goto :goto_0
-
-    :cond_0
-    const-string p2, "    A"
-
-    :goto_0
     invoke-virtual {p1, p2}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
 
     move-result-object p1
@@ -11640,8 +11603,6 @@
 
     iput-boolean v0, p0, Lcom/prismraw/camera/MainActivity;->resumed:Z
 
-    invoke-static {p0}, Lcom/prismraw/camera/FirstRun;->attach(Landroid/app/Activity;)V
-
     invoke-direct {p0}, Lcom/prismraw/camera/MainActivity;->showN7Fallback()V
 
     iget-object v1, p0, Lcom/prismraw/camera/MainActivity;->instantPerf:Lcom/prismraw/camera/InstantPerformance;
@@ -11899,7 +11860,7 @@
 
     const/4 p2, 0x0
 
-    iput-boolean p2, p0, Lcom/prismraw/camera/MainActivity;->manual:Z
+    iput p2, p0, Lcom/prismraw/camera/MainActivity;->exposureLocks:I
 
     iput-boolean p2, p0, Lcom/prismraw/camera/MainActivity;->manualFocus:Z
     invoke-static {p0}, Lcom/prismraw/camera/PowerPanel;->configured(Lcom/prismraw/camera/MainActivity;)V
@@ -12493,24 +12454,7 @@
 
     .line 748
     :cond_1
-    new-instance v0, Ljava/lang/StringBuilder;
-
-    invoke-direct {v0}, Ljava/lang/StringBuilder;-><init>()V
-
-    const-string v1, "\u5df2\u4fdd\u5b58 "
-
-    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    move-result-object v0
-
-    iget-object p1, p1, Lcom/prismraw/camera/RawStore$Saved;->name:Ljava/lang/String;
-
-    invoke-virtual {v0, p1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    move-result-object p1
-
-    invoke-virtual {p1}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
-
+    invoke-static {p1}, Lcom/prismraw/camera/SavedRaw;->message(Lcom/prismraw/camera/RawStore$Saved;)Ljava/lang/String;
     move-result-object p1
 
     const/4 v0, 0x0
@@ -12659,7 +12603,8 @@
 
     if-eqz v2, :cond_3
 
-    iget-boolean v2, p0, Lcom/prismraw/camera/MainActivity;->manual:Z
+    invoke-static {p0}, Lcom/prismraw/camera/LiveExposure;->fixed(Lcom/prismraw/camera/MainActivity;)Z
+    move-result v2
 
     if-nez v2, :cond_4
 

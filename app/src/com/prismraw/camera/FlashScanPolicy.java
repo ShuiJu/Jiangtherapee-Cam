@@ -4,7 +4,7 @@ import java.util.*;
 
 /** Deterministic search. A visit updates this model only after the closing dark frame passes. */
 final class FlashScanPolicy {
-    static final long Q=500_000L, SECOND=1_000_000_000L, GAP=2*SECOND, MANUAL_GAP=4_650_000_000L;
+    static final long Q=500_000L, SECOND=1_000_000_000L, GAP=2*SECOND, MANUAL_GAP=0L;
     static final int MAX=84;
     static final int[] GRID={8,15,20,24,30,40,60,125};
     static long ns(int divisor) { return SECOND/divisor; }
@@ -63,17 +63,14 @@ final class FlashScanPolicy {
             skip=e<=s+2*FlashTiming.MARGIN ? (e<=s ? "NO_COMMON_INTERVAL" : "NO_SAFE_OVERLAP") :
                     lo>hi ? "NO_TRANSPORT_SLOT" : null;
         }
-        List<Integer> ticks(long req) {
-            TreeSet<Integer> result=new TreeSet<>();
-            if (skip!=null) return new ArrayList<>();
-            int[] desired=req==ns(8) ? new int[]{lo,6,hi} : req==ns(15) ? new int[]{6,36,55} :
-                    req==ns(30) ? new int[]{lo,6,22} : new int[]{lo,(lo+hi+1)/2,hi};
-            for (int t:desired) result.add(Math.max(lo,Math.min(hi,t)));
-            if (result.size()<3) result.add(lo);
-            if (result.size()<3) result.add(hi);
-            if (result.size()==2 && hi-lo>1) result.add((lo+hi+1)/2);
-            return new ArrayList<>(result);
-        }
+        int clamp(int tick) { return Math.max(lo,Math.min(hi,tick)); }
+    }
+
+    // Overlap camera preparation only. Estimate reservation-to-submit at L=0
+    // from the quickest timed burst in this visit, leaving two frames and
+    // the whole USB scheduling window for jitter. FlashGate still enforces GAP.
+    static long preRoll(long pipeline,long frame,long latency) {
+        return Math.min(GAP/2,Math.max(0,pipeline-latency-2*frame-FlashTiming.MARGIN));
     }
 
     static String timing(FlashTiming plan,long t,long e,long s,long l,long submit,long end) {
@@ -98,7 +95,7 @@ final class FlashScanPolicy {
         final List<String> ids=new ArrayList<>();
         Point(int t) { tick=t; }
         boolean eligible() { return screen==2 && n==0; }
-        boolean confirmed() { return n==10 && full==10; }
+        boolean confirmed() { return n==TRIALS && full==TRIALS; }
         boolean passing() { return eligible() || confirmed(); }
     }
 
@@ -114,10 +111,6 @@ final class FlashScanPolicy {
             bounds=new Bounds(e,s);
             skip=bounds.skip;
         }
-        boolean tried() {
-            for (Point p:points.values()) if (p.n>0) return true;
-            return false;
-        }
         List<List<Integer>> runs(boolean adjacent) {
             List<List<Integer>> out=new ArrayList<>();
             List<Integer> run=null;
@@ -132,23 +125,9 @@ final class FlashScanPolicy {
             return out;
         }
         Point pick(boolean confirmed) {
-            int seed=req==ns(8)?6:req==ns(15)?55:req==ns(30)?22:-1;
-            Point best=null;
-            int score=-1;
-            for (List<Integer> run:runs(false)) for (int t:run) {
-                Point p=points.get(t);
-                if (confirmed!=p.confirmed()) continue;
-                int dist=Math.abs(2*t-run.get(0)-run.get(run.size()-1));
-                int value=(t==seed ? 10_000_000:0)+run.size()*30_000+(200-dist)*101+t;
-                if (value>score) { best=p; score=value; }
-            }
-            return best;
-        }
-        List<Integer> neighbors(int winner) {
-            List<Integer> out=new ArrayList<>();
-            for (int t:new int[]{winner-1,winner+1})
-                if (bounds.lo<=t && t<=bounds.hi && !points.containsKey(t)) out.add(t);
-            return out;
+            // Screening stops on the first 2/2 pair.
+            for (Point p:points.values()) if (confirmed?p.confirmed():p.eligible()) return p;
+            return null;
         }
     }
 
@@ -163,32 +142,105 @@ final class FlashScanPolicy {
         for (Speed v:grid) if (v.pick(confirmed)!=null && faster(v,result)) result=v;
         return result;
     }
-    Speed refine() {
-        Speed fast=fastest(false), next=null;
-        if (fast==null) return null;
-        for (Speed v:grid) if (v.e>0 && v.e<fast.e && v.pick(false)==null &&
-                (next==null || v.e>next.e)) next=v;
-        if (next==null) return null;
-        long req=fast.req==ns(60) && next.req==ns(125) ? ns(72) : (fast.req+next.req)/2;
-        for (Speed v:grid) if (v.req==req) return null;
-        Speed extra=new Speed(req);
-        grid.add(extra);
-        return extra;
+    static final int BLOCKS=3, TRIALS=10;
+    static int dryCount(boolean confirm) { return confirm?3:2; }
+    static final String SEARCH="stop-ladder-v1";
+
+    interface Session {
+        void begin(Speed v,boolean confirm) throws Exception;
+        Result fire(int tick,int trial) throws Exception;
+        int closeVisit() throws Exception; // returns the visit ID only after a stable dark frame
     }
-    Speed challenger(int blocks) {
-        if (blocks>=3) return null;
-        Speed winner=fastest(true), slow=grid.get(0);
-        if (blocks==0) {
-            if (grid.size()>1 && grid.get(1).pick(false)!=null) return grid.get(1);
-            if (slow.pick(false)!=null) return slow;
+    static final class Result {
+        final String id;
+        final boolean full;
+        Result(String id,boolean full) { this.id=id; this.full=full; }
+    }
+
+    private boolean illuminated;
+    private int blocks;
+
+    private void screen(Session session,Speed v,int... seeds) throws Exception {
+        session.begin(v,false);
+        if (v.skip!=null) return;
+        Map<Integer,Point> pending=new LinkedHashMap<>();
+        for (int seed:seeds) {
+            int tick=v.bounds.clamp(seed);
+            if (pending.containsKey(tick) || v.points.containsKey(tick)) continue;
+            Point p=new Point(tick);
+            pending.put(tick,p);
+            for (int trial=1;trial<=2;trial++) {
+                if (!session.fire(tick,trial).full) break;
+                p.screen++;
+            }
+            if (p.eligible()) break;
         }
-        if (blocks==2 && winner==null && slow.pick(false)!=null && !slow.tried()) return slow;
-        for (boolean tried:new boolean[]{false,true}) {
-            Speed best=null;
-            for (Speed v:grid) if (v.tried()==tried && v.pick(false)!=null &&
-                    (winner==null || v.e<winner.e) && faster(v,best)) best=v;
-            if (best!=null) return best;
+        session.closeVisit();
+        v.points.putAll(pending);
+        for (Point p:pending.values()) if (p.screen>0) illuminated=true;
+    }
+
+    private boolean confirm(Session session,Speed v) throws Exception {
+        Point p=v.pick(false);
+        session.begin(v,true);
+        List<String> ids=new ArrayList<>();
+        int full=0;
+        for (int trial=1;trial<=TRIALS;trial++) {
+            Result shot=session.fire(p.tick,trial);
+            ids.add(shot.id);
+            if (!shot.full) break;
+            full++;
         }
-        return winner!=null && winner.pick(false)!=null ? winner:null;
+        p.visit=session.closeVisit();
+        p.ids.addAll(ids);
+        p.n=ids.size();
+        p.full=full;
+        blocks++;
+        return p.confirmed();
+    }
+
+    // Aim one stop faster. Near the geometric limit use the fastest
+    // remaining plausible request. Q allows for Camera2 exposure rounding.
+    Speed fasterProbe(Speed from) {
+        Speed next=null;
+        for (Speed v:grid) {
+            if (v.req>=from.req || new Bounds(v.req+Q,from.s).skip!=null) continue;
+            if (next==null || Math.abs(2*v.req-from.req)<Math.abs(2*next.req-from.req)) next=v;
+        }
+        return next;
+    }
+
+    String scan(Session session) throws Exception {
+        Speed slow=grid.get(0);
+        Speed anchor=grid.get(Math.min(1,grid.size()-1));
+        // Legacy 27.5 ms and 3 ms controls are hypotheses, never evidence.
+        // Project only a passing delay into a faster shutter's measured range.
+        if (anchor!=slow) {
+            screen(session,anchor,55,6);
+            Speed v=anchor;
+            while (v.pick(false)!=null) {
+                Speed next=fasterProbe(v);
+                if (next==null) break;
+                screen(session,next,v.pick(false).tick);
+                v=next;
+            }
+            Speed candidate;
+            while (blocks<BLOCKS-1 && (candidate=fastest(false))!=null)
+                if (confirm(session,candidate)) return "COMPLETED";
+        }
+
+        // Reserve a block for the widest window. Try a different delay after
+        // a failed block, without ever retrying a rejected point.
+        int[] seeds=anchor==slow ? new int[]{55,6,100,0} : new int[]{6,100,0};
+        while (blocks<BLOCKS) {
+            screen(session,slow,seeds);
+            if (slow.pick(false)==null) break;
+            if (confirm(session,slow)) return "COMPLETED";
+            boolean remaining=false;
+            for (int seed:seeds) if (!slow.points.containsKey(slow.bounds.clamp(seed))) remaining=true;
+            if (!remaining) break;
+        }
+        if (!illuminated) return anchor.skip!=null && slow.skip!=null ? "UNSAFE_TIMING" : "CONTROL_FAILED";
+        return "NO_CONFIRMED_POINT";
     }
 }

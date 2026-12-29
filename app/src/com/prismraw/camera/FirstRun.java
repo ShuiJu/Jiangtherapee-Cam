@@ -22,17 +22,28 @@ final class FirstRun {
     private static volatile String error;
     private static volatile ProcessingModel.Job task;
     private static volatile String failure;
+    private static volatile int activeMode;
+    private static volatile int queuedMode;
     private static WeakReference<Panel> current=new WeakReference<>(null);
 
     private static synchronized void start(Context context,boolean retry) {
         Context app=context.getApplicationContext();
         if(!state.begin(retry))return;
+        startTask(app,0);
+    }
+    private static synchronized void start(Context context,int mode,boolean retry) {
+        Context app=context.getApplicationContext();
+        if(!state.beginMode(mode,retry))return;
+        startTask(app,mode);
+    }
+    private static void startTask(Context app,int mode) {
+        activeMode=mode;
         since=SystemClock.elapsedRealtime();
         finished=false;
         error=null;
         failure=null;
         task=Processing.begin(app,ProcessingModel.Kind.SETUP,ProcessingModel.Stage.QUEUE);
-        BoundedWait.daemon("jcam-setup",()->prepare(app)).start();
+        BoundedWait.daemon("jcam-setup",()->prepare(app,mode)).start();
     }
     static void frame() {
         state.frame();
@@ -46,7 +57,16 @@ final class FirstRun {
     }
     private static long elapsed(){return SystemClock.elapsedRealtime()-since;}
 
-    private static void prepare(Context app) {
+    static void select(Activity activity,int mode) {
+        if(mode!=10 && mode!=11 || state.ready(mode))return;
+        if(state.running()) {
+            queuedMode=mode;
+            return;
+        }
+        queuedMode=0;
+        start(activity,mode,finished && error!=null);
+    }
+    private static void prepare(Context app,int mode) {
         ProcessingModel.Job owner=task;
         owner.allow(Thread.currentThread()::interrupt);
         File seen=null;
@@ -56,7 +76,7 @@ final class FirstRun {
         }catch(RuntimeException ignored){cached=false;}
         Log.i(TAG,"0/3 start cached="+cached);
         try {
-            state.prepare(new FirstRunState.Setup(){
+            FirstRunState.Setup setup=new FirstRunState.Setup(){
                 public String nano()throws Exception{
                     owner.stage(ProcessingModel.Stage.NANO);
                     String backend=N7Htp.prepareLaunch(app);
@@ -77,18 +97,25 @@ final class FirstRun {
                     FirstRun.failure=Processing.reason(failure,"准备失败");
                     Log.w(TAG,backend+" setup",failure);
                 }
-            });
-            if(state.nanoReady()&&state.nightReady()&&seen!=null&&!cached)try{seen.createNewFile();}
+            };
+            if(mode==0) state.prepare(setup);
+            else state.prepare(setup,mode);
+            if(mode==0 && state.nanoReady()&&state.nightReady()&&seen!=null&&!cached)try{seen.createNewFile();}
             catch(Exception e){Log.w(TAG,"setup marker",e);}
         }finally{
-            if(!state.nanoReady())error=state.nightReady()?"Nano":"Nano 和 Night";
-            else if(!state.nightReady())error="Night";
+            if(mode==10 && !state.nanoReady())error="Nano";
+            else if(mode==11 && !state.nightReady())error="Night";
+            else if(mode==0 && !state.nanoReady())error=state.nightReady()?"Nano":"Nano 和 Night";
+            else if(mode==0 && !state.nightReady())error="Night";
             end=SystemClock.elapsedRealtime();
             owner.finish(error==null ? ProcessingModel.State.DONE :
                     owner.stopping() ? ProcessingModel.State.CANCELLED : ProcessingModel.State.FAILED,
                     error==null ? "" : Processing.clean(error)+"准备未完成"+(failure==null ? "" : " · "+failure));
             finished=true;
             Log.i(TAG,"finished ms="+elapsed()+" nano="+state.nanoReady()+" night="+state.nightReady()+" cpu="+state.cpu());
+            int next=queuedMode;
+            queuedMode=0;
+            if(next!=0 && !state.ready(next))start(app,next,true);
         }
     }
     static boolean cpuInUse(int mode) {
@@ -97,14 +124,15 @@ final class FirstRun {
     }
     static boolean waiting(int mode) {return state.waiting(mode);}
     static boolean hold(Activity activity,int mode){
-        if(!waiting(mode))return false;
+        if(mode!=10 && mode!=11 || state.ready(mode))return false;
+        select(activity,mode);
+        if(!waiting(mode))return true;
         attach(activity);
         Panel p=current.get();
         if(p!=null)p.force=true;
         return true;
     }
     static void attach(Activity activity){
-        start(activity,false);
         Panel old=current.get();
         if(old!=null&&old.getContext()==activity)return;
         if(old!=null)old.remove();
@@ -120,7 +148,7 @@ final class FirstRun {
             current.clear();
         }
     }
-    private static long displayTime(){return error!=null||state.cpu()?4500:950;}
+    private static long displayTime(){return error==null?0:1800;}
     static final class Panel extends LinearLayout implements Runnable {
         final TextView title,detail;
         final ProgressBar bar;
@@ -131,7 +159,8 @@ final class FirstRun {
             setOnClickListener(v->{
                 if(finished&&error!=null){
                     force=true;
-                    start(a,true);
+                    if(activeMode==10 || activeMode==11) start(a,activeMode,true);
+                    else start(a,true);
                     handler.removeCallbacks(this);
                     run();
                 }

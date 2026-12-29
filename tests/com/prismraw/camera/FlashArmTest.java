@@ -41,13 +41,14 @@ public final class FlashArmTest {
         assert direct.ready(0,true,ns(8),100);
 
         FlashTiming plan=new FlashTiming(10*SECOND,measured,skew,55*Q);
-        long last=plan.send-MANUAL_GAP;
-        assert FlashArm.cooling(plan.send-1,last);
+        long last=plan.send-1_000_000L;
         assert !FlashArm.cooling(plan.send,last);
         FlashGate permit=new FlashGate(12*SECOND,MANUAL_GAP);
-        assert !permit.consume(plan,plan.send,last+1);
         assert permit.consume(plan,plan.send,last);
         assert !permit.consume(plan,plan.send,last);
+        FlashGate scanPermit=new FlashGate(12*SECOND,GAP);
+        assert !scanPermit.consume(plan,plan.send,plan.send-GAP+1);
+        assert scanPermit.consume(plan,plan.send,plan.send-GAP);
         FlashGate cancelled=new FlashGate(12*SECOND,MANUAL_GAP);
         cancelled.cancel();
         assert !cancelled.consume(plan,plan.send,last);

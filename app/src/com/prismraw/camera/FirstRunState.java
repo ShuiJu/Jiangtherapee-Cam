@@ -31,6 +31,10 @@ final class FirstRunState {
     }
     synchronized boolean nanoCpu() { return nanoCpu; }
     synchronized boolean cpu() { return nanoCpu || state(Backend.NIGHT_CPU)==State.READY; }
+    synchronized boolean ready(int mode) {
+        return mode==10 ? nanoReady() : mode==11 && nightReady();
+    }
+    synchronized boolean running() { return running; }
     synchronized boolean waiting(int mode) {
         return (mode==10 && nanoPending) || (mode==11 && nightPending);
     }
@@ -52,10 +56,37 @@ final class FirstRunState {
         return true;
     }
 
+    // Mode selection owns preparation. A selected mode never starts the other
+    // backend lane as incidental launch work.
+    synchronized boolean beginMode(int mode, boolean retry) {
+        if (mode!=10 && mode!=11 || running || ready(mode)) return false;
+        started=true;
+        running=true;
+        nanoPending=mode==10 && !nanoReady();
+        nightPending=mode==11 && !nightReady();
+        frameCheck=false;
+        return nanoPending || nightPending;
+    }
+
     void prepare(Setup setup) {
         try {
             if (waiting(10)) attempt(Backend.NANO,setup);
             if (waiting(11) && !Thread.currentThread().isInterrupted()) {
+                boolean qnn=false;
+                try { qnn=setup.supportsHtp(); }
+                catch (RuntimeException | LinkageError failure) { setup.failed(Backend.NIGHT_HTP,failure); }
+                if (qnn) attempt(Backend.NIGHT_HTP,setup);
+                if (!nightReady() && !Thread.currentThread().isInterrupted()) attempt(Backend.NIGHT_CPU,setup);
+            }
+        } finally {
+            synchronized (this) { running=nanoPending=nightPending=false; }
+        }
+    }
+
+    void prepare(Setup setup, int mode) {
+        try {
+            if (mode==10 && waiting(10)) attempt(Backend.NANO,setup);
+            else if (mode==11 && waiting(11) && !Thread.currentThread().isInterrupted()) {
                 boolean qnn=false;
                 try { qnn=setup.supportsHtp(); }
                 catch (RuntimeException | LinkageError failure) { setup.failed(Backend.NIGHT_HTP,failure); }

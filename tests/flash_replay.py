@@ -162,6 +162,7 @@ class Search:
     def __init__(self, grid):
         self.grid = grid
         self.e = {}
+        self.skew = {}
         self.points = collections.defaultdict(dict)
         self.tested = {}
         self.refined = False
@@ -226,7 +227,10 @@ class Search:
         req = v["requestedExposureNs"]
         expected = self.next_visit(84-reserved, 400*SEC-elapsed)
         require(expected and expected[:2] == (v["phase"], req), ("visit order", expected, v["phase"], req))
+        require(self.e.get(req, v["actualENs"]) == v["actualENs"] and
+                self.skew.get(req, v["skewNs"]) == v["skewNs"], "changed visit geometry")
         self.e[req] = v["actualENs"]
+        self.skew[req] = v["skewNs"]
         if v["validity"] == "SKIPPED":
             require(not trials and v["skipReason"], "unsafe skip")
             return
@@ -239,20 +243,25 @@ class Search:
             require((req, focus) not in self.tested, "duplicate block")
             self.tested[req, focus] = [(sid, ok) for _, ok, sid in trials]
         else:
-            order = (screen_ticks(req, lo, hi) if focus is None else
-                     [t for t in (focus-1, focus+1) if lo <= t <= hi and t not in self.points[req]])
-            require(ticks == order+order[::-1], ("screen", ticks, order))
+            self.check_screen(req, lo, hi, focus, trials)
             for tick, ok, _ in trials:
                 self.points[req][tick] = self.points[req].get(tick, 0) + int(ok)
                 if len(self.e) <= 2 and ok:
                     self.controls += 1
 
+    def check_screen(self, req, lo, hi, focus, trials):
+        order = (screen_ticks(req, lo, hi) if focus is None else
+                 [t for t in (focus-1, focus+1) if lo <= t <= hi and t not in self.points[req]])
+        ticks = [t for t, _, _ in trials]
+        require(ticks == order+order[::-1], ("screen", ticks, order))
+
     def finish(self, r, reserved):
         next_visit = self.next_visit(84-reserved, 400*SEC-(r["endNs"]-r["startNs"]))
         if next_visit:
             kind, q, focus = next_visit
+            require(kind == "NEIGHBORS", ("missing visit", next_visit))
             lo, hi, _ = bounds(self.e[q], next(v["skewNs"] for v in r["visits"] if v["requestedExposureNs"] == q))
-            require(kind == "NEIGHBORS" and not any(lo <= t <= hi and t not in self.points[q]
+            require(not any(lo <= t <= hi and t not in self.points[q]
                     for t in (focus-1, focus+1)), "missing visit")
         win = self.fastest(True)
         provisional = set()
@@ -279,10 +288,62 @@ class Search:
         tick = self.pick(win, True)
         best = r["best"]
         ids = [sid for sid, ok in self.tested[win, tick] if ok]
-        require(len(ids) == 10 and ids == best["ids"] and win == best["requestedExposureNs"]
+        require(r["state"] == "COMPLETED" and len(ids) == 10 and ids == best["ids"] and win == best["requestedExposureNs"]
                 and tick == best["tick"] and best["actualENs"] == self.e[win], "winner")
         print("winner", win, "actual", self.e[win], "tick", tick, "10/10", ids)
         print("faster provisional", sorted(provisional))
+
+
+class Ladder(Search):
+    """Independent order and stopping checks for the adaptive search."""
+    def __init__(self, grid):
+        super().__init__(grid)
+        self.plan = self.schedule()
+
+    def next_visit(self, budget, remaining):
+        return next(self.plan, None)
+
+    def schedule(self):
+        slow = self.grid[0]
+        if len(self.grid) > 1:
+            q = self.grid[1]
+            yield "SCREEN", q, (55, 6)
+            while self.pick(q, False) is not None:
+                faster = [n for n in self.grid if n < q and not bounds(n+Q, self.skew[q])[2]]
+                if not faster:
+                    break
+                seed = self.pick(q, False)
+                q = min(faster, key=lambda n: abs(2*n-q))
+                yield "SCREEN", q, (seed,)
+            while len(self.tested) < 2 and self.fastest(False) is not None:
+                q = self.fastest(False)
+                yield "CONFIRM", q, self.pick(q, False)
+                if self.fastest(True) is not None:
+                    return
+        seeds = (55, 6, 100, 0) if len(self.grid) == 1 else (6, 100, 0)
+        while len(self.tested) < 3:
+            yield "SCREEN", slow, seeds
+            tick = self.pick(slow, False)
+            if tick is None:
+                return
+            yield "CONFIRM", slow, tick
+            lo, hi, _ = bounds(self.e[slow], self.skew[slow])
+            if self.fastest(True) is not None or all(min(hi, max(lo, t)) in self.points[slow] for t in seeds):
+                return
+
+    def check_screen(self, req, lo, hi, seeds, trials):
+        i = 0
+        for tick in dict.fromkeys(min(hi, max(lo, t)) for t in seeds):
+            if tick in self.points[req]:
+                continue
+            for _ in range(2):
+                require(i < len(trials) and trials[i][0] == tick, "missing or misdirected probe")
+                i += 1
+                if not trials[i-1][1]:
+                    break
+            else:
+                break
+        require(i == len(trials), "redundant probe")
 
 
 def applied_shot(root, r, saved):
@@ -375,7 +436,9 @@ def replay(path, all_raw=False):
             require(r["config"]["iso"] == route["minIso"], "sensor minimum")
     if mode == "MATRIX":
         require([v["requestedExposureNs"] for v in r["visits"]] == grid, "matrix")
-    policy = Search(grid)
+    search = r["config"].get("search")
+    require(search in (None, "stop-ladder-v1"), "unknown search")
+    policy = Ladder(grid) if search else Search(grid)
     layout = None
     counters = collections.Counter()
     total = reserved = submitted = completed = last = misses = retained = 0
@@ -462,7 +525,7 @@ def replay(path, all_raw=False):
                 require(prior_run["route"] == route and prior_run["state"] == "COMPLETED"
                         and prior_run["visits"][-1]["baselineId"] == base["shotId"], "manual route")
         else:
-            n = 5 if mode == "MATRIX" else 3
+            n = 5 if mode == "MATRIX" else 2 if search and v["phase"] == "SCREEN" else 3
             require(all(s["role"] == "CAL" for s in shots[:n]) and len(shots) >= n, "calibration")
             base = shots[n-1]
             lead, noise = calibration(shots[:n], v)

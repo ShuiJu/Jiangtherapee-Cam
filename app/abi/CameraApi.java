@@ -18,7 +18,9 @@ class MainActivity extends Activity {
     CameraEngine.Lens lens;
     CameraCatalog.Output sensorOutput;
     int selectedIndex, captureMode, focusTapVersion;
-    boolean cameraReady, manual, manualFocus, resumed;
+    boolean cameraReady, manualFocus, resumed;
+    int exposureLocks,currentIso;
+    long currentTime;
     String cameraUnavailableMessage, parameter;
     android.widget.Button isoButton,timeButton,autoButton,evButton;
     int evIndex;
@@ -44,6 +46,7 @@ class MainActivity extends Activity {
     native String powerPreferred(CameraEngine.Lens lens);
     public native void state(String value,boolean ready);
 }
+class NdkCaptureSession { static class Frame { int whiteLevel; float[] blackLevels; } }
 class CameraNdkCatalog { static class Entry {} }
 class DualGainProfile {}
 class CameraProfile { DualGainProfile dualGain; }
@@ -106,7 +109,7 @@ class CameraEngine {
     volatile boolean busy,n7CapturePending,burstWriting,jpegMode,night602;
     volatile int requestedOpen;
     volatile String n7StreamProblem;
-    int generation,currentOpen,iso;
+    int generation,currentOpen,iso,ev,exposureLocks;
     long exposure,captureSequence,latestCaptureTimestamp;
     android.media.ImageReader reader,discardedYuv;
     android.media.Image pendingImage;
@@ -119,7 +122,7 @@ class CameraEngine {
     android.view.Surface previewSurface;
     native void flashFocus(Runnable task);
     native void setEv(int index);
-    native void manualExposure(boolean on,int iso,long time);
+    native void manualExposure(int locks,int iso,long time);
     native void powerUpdate();
     native void powerFail(String reason);
     native void powerFailN7(String reason);

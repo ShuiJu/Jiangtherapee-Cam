@@ -1985,7 +1985,7 @@
 .end method
 
 .method private static write(Landroid/content/Context;Landroid/media/Image;Landroid/hardware/camera2/CameraCharacteristics;Landroid/hardware/camera2/CaptureResult;Lcom/prismraw/camera/CameraEngine$Lens;Lcom/prismraw/camera/NdkCaptureSession$Frame;IZZ)Lcom/prismraw/camera/RawStore$Saved;
-    .locals 39
+    .locals 40
     .annotation system Ldalvik/annotation/Throws;
         value = {
             Ljava/lang/Exception;
@@ -2362,6 +2362,8 @@
     .line 105
     :cond_d
     :goto_7
+    invoke-static/range {p1 .. p6}, Lcom/prismraw/camera/SavedRaw;->begin(Landroid/media/Image;Landroid/hardware/camera2/CameraCharacteristics;Landroid/hardware/camera2/CaptureResult;Lcom/prismraw/camera/CameraEngine$Lens;Lcom/prismraw/camera/NdkCaptureSession$Frame;I)Lcom/prismraw/camera/SavedRaw;
+    move-result-object v39
     invoke-virtual {v0}, Ljava/nio/ByteBuffer;->asReadOnlyBuffer()Ljava/nio/ByteBuffer;
 
     move-result-object v10
@@ -2394,6 +2396,9 @@
     invoke-virtual {v10, v5}, Ljava/nio/ByteBuffer;->position(I)Ljava/nio/ByteBuffer;
 
     invoke-virtual {v10, v9}, Ljava/nio/ByteBuffer;->get([B)Ljava/nio/ByteBuffer;
+
+    move-object/from16 v5, v39
+    invoke-static {v5, v9, v3}, Lcom/prismraw/camera/SavedRaw;->row(Lcom/prismraw/camera/SavedRaw;[BI)V
 
     invoke-virtual {v8, v9}, Ljava/util/zip/CRC32;->update([B)V
 
@@ -3714,6 +3719,8 @@
     new-instance v0, Lcom/prismraw/camera/RawStore$Saved;
 
     invoke-direct {v0, v9, v11, v3}, Lcom/prismraw/camera/RawStore$Saved;-><init>(Landroid/net/Uri;Ljava/lang/String;Lorg/json/JSONObject;)V
+    move-object/from16 v3, v39
+    invoke-static {v3, v0}, Lcom/prismraw/camera/SavedRaw;->published(Lcom/prismraw/camera/SavedRaw;Lcom/prismraw/camera/RawStore$Saved;)V
     :try_end_1e
     .catchall {:try_start_1e .. :try_end_1e} :catchall_c
 

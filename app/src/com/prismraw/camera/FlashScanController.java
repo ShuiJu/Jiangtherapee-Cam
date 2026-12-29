@@ -14,7 +14,7 @@ import static com.prismraw.camera.FlashRunStore.*;
 import static com.prismraw.camera.FlashCapture.now;
 
 /** Serialized orchestration, profile analysis and storage. Never wait on either camera or UI looper. */
-final class FlashScanController implements Runnable {
+final class FlashScanController implements Runnable, FlashScanPolicy.Session {
     enum Mode { SYNC, SCAN }
     final FlashPanel ui;
     final Mode mode;
@@ -32,7 +32,8 @@ final class FlashScanController implements Runnable {
     final Handler watchdog=new Handler(Looper.getMainLooper());
     private final Set<String> samples=new HashSet<>();
     private volatile String stopped;
-    private int misses,controls,full,partial,ambient,clipped;
+    private int misses,full,partial,ambient,clipped;
+    private long pipeline;
     private Speed speed;
     private String phase;
     private FlashShot base;
@@ -49,14 +50,14 @@ final class FlashScanController implements Runnable {
         this.ui=ui; this.mode=mode; this.arm=arm;
         usb=ui.usb;
         MainActivity a=ui.a;
-        camera=new FlashCapture(a.engine,usb,a.flashStyle(),arm);
+        camera=new FlashCapture(a.engine,usb,a.flashStyle(),arm,a.manualFocus);
         route=camera.route;
         request=arm==null?route.times[0]:arm.request;
         iso=arm==null?route.minIso:arm.iso;
         tick=arm==null?0:arm.tick;
         if (camera.link==null || (mode==Mode.SYNC)!=(arm!=null) ||
                 arm!=null && (!arm.matches(route.opened,route.revision,route.physical,camera.link,request,iso,tick) ||
-                !arm.ready(a.captureMode,a.manual,a.requestedTime,a.requestedIso)))
+                !arm.ready(a.captureMode,a.exposureLocks==ExposurePriority.MANUAL,a.requestedTime,a.requestedIso)))
             throw new IllegalStateException("主快门引闪未就绪");
         planeBytes=2L*route.opened.stream.raw.getWidth()*route.opened.stream.raw.getHeight();
         policy=new FlashScanPolicy(route.times);
@@ -66,12 +67,13 @@ final class FlashScanController implements Runnable {
         log=new FlashRunStore(ui.dir,gate.start,request,iso,tick,usb.deviceName(),initial);
         set(log.root.optJSONObject("config"),"iso",iso);
         set(log.root,"mode",mode.name()); set(log.root,"allPlanes",false);
+        if (mode==Mode.SCAN) set(log.root.optJSONObject("config"),"search",SEARCH);
         if (arm!=null) {
             set(log.root,"trigger","MAIN_SHUTTER");
             set(log.root,"confirmedRunId",arm.runId);
             set(log.root,"timingSource","CONFIRMED_SCAN");
         }
-        set(log.root,"original",obj("manual",a.manual,"timeNs",a.requestedTime,"iso",a.requestedIso,
+        set(log.root,"original",obj("manual",a.exposureLocks==ExposurePriority.MANUAL,"exposureLocks",a.exposureLocks,"timeNs",a.requestedTime,"iso",a.requestedIso,
                 "manualFocus",a.manualFocus,"protection",a.engine.power.options.mode,
                 "minimumIso",a.engine.power.options.forceBaseIso));
         set(log.root,"route",route.describe());
@@ -164,9 +166,7 @@ final class FlashScanController implements Runnable {
 
     private void progress(String detail) {
         if (mode!=Mode.SCAN) return;
-        String label="SCREEN".equals(phase)?"筛选":"CONFIRM".equals(phase)?"确认":
-                "NEIGHBORS".equals(phase)?"邻点":"REFINE".equals(phase)?"细化":
-                "扫描";
+        String label="SCREEN".equals(phase)?"筛选":"确认";
         String msg=label+" · "+FlashPanel.shutter(speed.req)+" · ISO "+iso+"\n"+detail+
                 String.format(Locale.US,"\nE %.3f ms · S %.3f ms\n完整 %d · 截断 %d · 环境 %d\n预留 %d/84 · USB %d · %d s · 电量 %d%%",
                         speed.e/1e6,speed.s/1e6,full,partial,ambient,gate.reserved,log.completed,
@@ -177,33 +177,39 @@ final class FlashScanController implements Runnable {
     private void open(Speed v,String kind) throws Exception {
         check();
         if (log.visits.length()>=13) throw new Stop("INCOMPLETE","访问次数上限");
-        phase=kind; speed=v;
+        phase=kind; speed=v; pipeline=0;
         log.open(speed,phase,route.frameNs(speed.req));
 
         progress("等待预览稳定");
-        try { camera.settle(speed.req,iso).get(3,TimeUnit.SECONDS); }
+        long start=now();
+        try { camera.settle(speed.req,iso).get(mode==Mode.SYNC?6:3,TimeUnit.SECONDS); }
         catch (TimeoutException ex) { throw new Stop("UNSAFE_TIMING",camera.settleIssue); }
+        set(log.visit,"settleNs",now()-start);
         set(log.visit,"previewSkewNs",camera.previewSkew);
     }
 
     private FlashShot take(String role,int delay,int trial,boolean publish) throws Exception {
         check();
         boolean sync="SYNC".equals(role);
+        long waiting=now();
         long gap=mode==Mode.SYNC?MANUAL_GAP:GAP;
         if (sync) {
             if ((base==null && arm==null) || speed.bounds.skip!=null || delay<speed.bounds.lo || delay>speed.bounds.hi)
                 throw new Stop("UNSAFE_TIMING","L 超出安全范围");
             long due=usb.lastTransferNs()+gap;
+            if (mode==Mode.SCAN) due-=preRoll(pipeline,speed.duration,delay*Q);
             if (mode==Mode.SYNC && due>now()) throw new Stop("INCOMPLETE","等待闪光灯回电，请稍后重按");
             while (due>now()) {
                 Thread.sleep(Math.min(200,Math.max(1,(due-now())/1000000)));
                 check();
             }
         }
+        long waited=now()-waiting;
         if (!gate.issue(now(),sync)) throw new Stop("INCOMPLETE","已达次数或时间上限");
         FlashShot reference="CAL".equals(role)?null:base;
         FlashShot s=new FlashShot(role,speed.req,iso,delay,reference,arm,gate.start+Gate.DISARM_SECONDS*SECOND,gap);
-        log.prepare(s,trial);
+        long reserved=log.prepare(s,trial);
+        if (sync) set(log.pending,"recycleWaitNs",waited);
         s.id=log.id+"_"+s.seq;
         set(log.pending,"shotId",s.id);
         set(log.pending,"outcome",sync?"RESERVED_SUBMISSION_UNKNOWN":"NO_FLASH");
@@ -212,6 +218,7 @@ final class FlashScanController implements Runnable {
         long start;
         try {
             checkpoint(false);
+            set(log.pending,"preCheckpointNs",now()-checkpointStart);
             check();
             start=now();
             if (!gate.dispatchable(token,start,checkpointStart)) throw new Stop("INCOMPLETE","提交授权过期");
@@ -262,17 +269,25 @@ final class FlashScanController implements Runnable {
         if ("unknown".equals(s.outcome)) throw new Stop("INVALID_EVIDENCE","饱和导致覆盖不可判定");
         if (sync) {
             misses="timing-failed".equals(s.outcome)?misses+1:0;
+            if (mode==Mode.SCAN && misses==0) {
+                long observed=s.transfer.submit-reserved+s.latency;
+                pipeline=pipeline==0?observed:Math.min(pipeline,observed);
+            }
             if (misses>=2) throw new Stop("UNSAFE_TIMING","连续两次时序错误");
         }
         return s;
     }
 
     private void record(FlashShot s) throws Exception {
-
+        JSONObject attempt=log.pending;
         log.record(s,s.issue);
+        long start=now();
         try { log.evidence(s); }
         catch (Exception ex) { throw new Stop("SAVE_FAILED",ex.toString()); }
+        set(attempt,"evidenceNs",now()-start);
+        start=now();
         checkpoint(false);
+        set(attempt,"postCheckpointNs",now()-start);
     }
 
     private void analyze(FlashShot s,Image image,FlashShot reference) throws Exception {
@@ -288,17 +303,19 @@ final class FlashScanController implements Runnable {
         layoutSeen=layout;
         planeBytes=Math.max(planeBytes,data.remaining());
         FlashRawProfile ref=reference==null?null:reference.raw;
+        long start=now();
         s.raw=FlashRawProfile.read(data,layout,Camera2Metering.black(c,s.result,cfa,layout.white),
                 ref,()->stopped!=null);
         if (ref!=null) s.profile=new FlashRawProfile.Difference(s.raw,ref,s.noise);
+        set(log.pending,"profileNs",now()-start);
         if (samples.add(s.profile==null?s.role:s.profile.optical)) {
-            try { log.plane(s,data); }
+            start=now();
+            try { log.plane(s,data); set(log.pending,"planeWriteNs",now()-start); }
             catch (IOException ex) { throw new Stop("SAVE_FAILED",ex.toString()); }
         }
     }
 
-    private void calibrate() throws Exception {
-        final int count=3;
+    private void calibrate(int count) throws Exception {
         base=null;
         List<FlashShot> cals=new ArrayList<>();
         long[] leads=new long[count];
@@ -329,7 +346,7 @@ final class FlashScanController implements Runnable {
         Arrays.sort(leads);
         base=cals.get(count-1);
         base.noise=noise;
-        base.calibratedLead=leads[count/2];
+        base.calibratedLead=count==3?leads[1]:leads[0]+(leads[1]-leads[0])/2;
         set(log.visit,"baselineId",base.id);
         set(log.visit,"calibratedLeadNs",base.calibratedLead);
         set(log.visit,"noise",noise);
@@ -349,61 +366,31 @@ final class FlashScanController implements Runnable {
     }
 
     private void scan() throws Exception {
-        for (int i=0;i<route.times.length;i++) {
-            visit(policy.grid.get(i),"SCREEN",null);
-            if (i+1==Math.min(2,route.times.length) && controls==0) {
-                if (gate.reserved==0) throw new Stop("UNSAFE_TIMING","对照快门均无安全引闪区间");
-                throw new Stop("CONTROL_FAILED","对照未完整照亮，请检查灯、功率与场景");
-            }
-        }
-        Speed extra=policy.refine();
-        if (extra!=null) visit(extra,"REFINE",null);
-        for (int block=0;block<3;block++) {
-            Speed v=policy.challenger(block);
-            if (v==null) break;
-            visit(v,"CONFIRM",v.pick(false));
-        }
-        Speed winner=policy.fastest(true);
-        if (winner==null) throw new Stop("NO_CONFIRMED_POINT","没有通过 10/10 的样本");
-        Point best=winner.pick(true);
-        if (MAX-gate.reserved>=4 && gate.left(now())>=20*SECOND && !winner.neighbors(best.tick).isEmpty())
-            visit(winner,"NEIGHBORS",best);
+        String result=policy.scan(this);
+        if ("COMPLETED".equals(result)) return;
+        if ("UNSAFE_TIMING".equals(result)) throw new Stop(result,"对照快门均无安全引闪区间");
+        if ("CONTROL_FAILED".equals(result)) throw new Stop(result,"对照未完整照亮，请检查灯、功率与场景");
+        throw new Stop(result,"没有通过 10/10 的样本");
     }
 
-    private void visit(Speed v,String kind,Point selected) throws Exception {
-        open(v,kind);
-        calibrate();
-        if (v.skip!=null) { checkpoint(false); return; }
-        boolean confirm="CONFIRM".equals(kind);
-        List<Integer> ticks=confirm?Collections.nCopies(10,selected.tick):
-                selected!=null?v.neighbors(selected.tick):v.bounds.ticks(v.req);
-        List<Integer> order=new ArrayList<>(ticks);
-        if (!confirm) { Collections.reverse(ticks); order.addAll(ticks); }
-        List<FlashShot> results=new ArrayList<>();
-        for (int i=0;i<order.size();i++) {
-            FlashShot s=take("SYNC",order.get(i),confirm?i+1:i/ticks.size()+1,false);
-            results.add(s);
-            if (confirm && !"full".equals(s.outcome)) break;
-        }
+    @Override public void begin(Speed v,boolean confirm) throws Exception {
+        open(v,confirm?"CONFIRM":"SCREEN");
+        calibrate(dryCount(confirm));
+        if (v.skip!=null) checkpoint(false);
+    }
+
+    @Override public Result fire(int tick,int trial) throws Exception {
+        FlashShot shot=take("SYNC",tick,trial,false);
+        return new Result(shot.id,"full".equals(shot.outcome));
+    }
+
+    @Override public int closeVisit() throws Exception {
         FlashShot drift=take("DRIFT",0,1,false);
         set(log.visit,"driftId",drift.id); set(log.visit,"maxBandDrift",drift.profile.drift);
         if (!drift.profile.stable()) throw new Stop("INVALID_EVIDENCE","环境光漂移");
         check();
-        for (FlashShot s:results) {
-            boolean pass="full".equals(s.outcome);
-            if (confirm) {
-                selected.n++; selected.ids.add(s.id); selected.visit=log.visits.length();
-                if (pass) selected.full++;
-            } else {
-                Point p=v.points.computeIfAbsent((int)(s.latency/Q),Point::new);
-                if (pass) {
-                    p.screen++;
-                    if (log.visits.length()<=2) controls++;
-                }
-            }
-        }
         log.close("VALID",null);
-        log.summarize(policy,null,null);
         checkpoint(false);
+        return log.visits.length();
     }
 }

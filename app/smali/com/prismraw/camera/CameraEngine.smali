@@ -78,7 +78,9 @@
 
 .field discardedYuv:Landroid/media/ImageReader;
 
-.field private ev:I
+.field ev:I
+
+.field exposureLocks:I
 
 .field exposure:J
 
@@ -9513,6 +9515,7 @@
 
     .line 1143
     iput v5, v0, Lcom/prismraw/camera/CameraEngine;->observedIso:I
+    invoke-static {v0, v5, v3, v4}, Lcom/prismraw/camera/LiveExposure;->observe(Lcom/prismraw/camera/CameraEngine;IJ)V
 
     .line 1145
     :cond_4
@@ -10714,6 +10717,7 @@
     iput-object v1, p0, Lcom/prismraw/camera/CameraEngine;->fixedWhite:Lcom/prismraw/camera/InstantWhiteBalance;
 
     iput-boolean v0, p0, Lcom/prismraw/camera/CameraEngine;->manual:Z
+    iput v0, p0, Lcom/prismraw/camera/CameraEngine;->exposureLocks:I
 
     iput-boolean v0, p0, Lcom/prismraw/camera/CameraEngine;->awbLock:Z
 
@@ -19489,7 +19493,7 @@
     return-void
 .end method
 
-.method synthetic lambda$manualExposure$30$com-prismraw-camera-CameraEngine(ZIJ)V
+.method synthetic lambda$manualExposure$30$com-prismraw-camera-CameraEngine(IIJ)V
     .locals 2
 
     .line 1336
@@ -19511,6 +19515,8 @@
     iput-boolean v1, p0, Lcom/prismraw/camera/CameraEngine;->metered:Z
 
     :cond_1
+    invoke-static {p0, p1}, Lcom/prismraw/camera/LiveExposure;->begin(Lcom/prismraw/camera/CameraEngine;I)V
+    iput p1, p0, Lcom/prismraw/camera/CameraEngine;->exposureLocks:I
     if-eqz p1, :cond_2
 
     iget-object p1, p0, Lcom/prismraw/camera/CameraEngine;->lens:Lcom/prismraw/camera/CameraEngine$Lens;
@@ -20307,6 +20313,7 @@
     iput-boolean v1, p0, Lcom/prismraw/camera/CameraEngine;->metered:Z
 
     :cond_2
+    invoke-static {p0, p1}, Lcom/prismraw/camera/LiveExposure;->compensate(Lcom/prismraw/camera/CameraEngine;I)V
     iput p1, p0, Lcom/prismraw/camera/CameraEngine;->ev:I
 
     invoke-direct {p0}, Lcom/prismraw/camera/CameraEngine;->update()V
@@ -21515,7 +21522,7 @@
     return-void
 .end method
 
-.method manualExposure(ZIJ)V
+.method manualExposure(IIJ)V
     .locals 8
 
     .line 1336
@@ -21533,7 +21540,7 @@
 
     move-wide v5, p3
 
-    invoke-direct/range {v1 .. v6}, Lcom/prismraw/camera/CameraEngine$$ExternalSyntheticLambda18;-><init>(Lcom/prismraw/camera/CameraEngine;ZIJ)V
+    invoke-direct/range {v1 .. v6}, Lcom/prismraw/camera/CameraEngine$$ExternalSyntheticLambda18;-><init>(Lcom/prismraw/camera/CameraEngine;IIJ)V
 
     invoke-virtual {v0, v7}, Landroid/os/Handler;->post(Ljava/lang/Runnable;)Z
 
