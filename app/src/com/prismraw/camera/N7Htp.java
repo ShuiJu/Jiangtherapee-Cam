@@ -346,7 +346,7 @@ final class N7Htp {
         File bundled=JCamSeed.select(context,token);
         if(bundled!=null)return bundled;
         if(Build.VERSION.SDK_INT<31 || !"SM8850".equals(Build.SOC_MODEL)
-                || !"25128PNA1C".equals(Build.MODEL) || !NEZHA_ID.equals(Build.FINGERPRINT))return null;
+                || !NEZHA_ID.equals(Build.FINGERPRINT))return null;
         if(!NEZHA_FILES[0][0].startsWith(token+"2.41.0_"))return null;
         File root=context.getCodeCacheDir(), dst=new File(root,"n7v5-nezha-312-241-frame-f258c11f33a3");
         File tmp=null;

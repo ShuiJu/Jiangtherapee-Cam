@@ -562,16 +562,6 @@
 
     if-eqz v0, :cond_2
 
-    const-string v0, "25128PNA1C"
-
-    sget-object v1, Landroid/os/Build;->MODEL:Ljava/lang/String;
-
-    invoke-virtual {v0, v1}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
-
-    move-result v0
-
-    if-eqz v0, :cond_2
-
     sget-object v0, Landroid/os/Build;->FINGERPRINT:Ljava/lang/String;
 
     .line 16

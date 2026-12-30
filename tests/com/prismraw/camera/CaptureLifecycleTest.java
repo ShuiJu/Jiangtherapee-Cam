@@ -145,6 +145,12 @@ public final class CaptureLifecycleTest {
     }
 
     private static void deadlines() throws InterruptedException {
+        long slow=30_000_000_000L;
+        check(CaptureDeadline.acquisitionMs(62_500_000)==20_000 &&
+                CaptureDeadline.acquisitionMs(slow)==70_000 &&
+                CaptureDeadline.acquisitionMs(12*slow)>360_000,"single and burst acquisition watchdogs");
+        check(new CaptureDeadline(slow,12,0,0,42_000).totalMs>402_000,
+                "all exposures and the preceding long probe fit before publication");
         CaptureDeadline small = new CaptureDeadline(1, 1, 0, 0, 0);
         CaptureDeadline burst = new CaptureDeadline(2_000_000_001L, 19, 200_000_000, 8193, 500);
         check(small.totalMs == 10_351 && burst.totalMs == 10_500 + 19 * (2001 + 200 + 252),

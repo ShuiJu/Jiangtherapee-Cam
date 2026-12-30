@@ -219,6 +219,13 @@ class StreamTest(unittest.TestCase):
                     page = linear_dng.raw_page(tif)
                     rows = linear_dng.raster_rows(original, page, 0, self.spec["height"])
                     self.assertEqual(b"".join(rgb.tobytes() for _, rgb in rows), self.data)
+                    active, rect = linear_dng.geometry(page)
+                    levels = linear_dng.normalization(page, active)
+                    strips = linear_dng.normalized_rows(original, page, rect, active, levels, lambda: False)
+                    rgb = np.concatenate([band for _,band,_ in strips])
+                    expected = np.frombuffer(self.data, '<u2').reshape(page.shape).astype('f')
+                    self.assertTrue((expected < 8192).any())
+                    np.testing.assert_allclose(rgb, (expected-8192)/57343, rtol=2e-7)
         self.job(version=0)
         (self.root/"dng-preview.jpg").unlink()
         with self.assertRaises(FileNotFoundError):

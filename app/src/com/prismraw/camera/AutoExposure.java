@@ -3,6 +3,30 @@ package com.prismraw.camera;
 final class AutoExposure {
     private static final double NANOS_PER_SECOND = 1_000_000_000.0;
     private static final float DEFAULT_EQUIVALENT_MM = 24;
+    static final long MAX_MANUAL_SHUTTER_NS = 30_000_000_000L;
+    static final long PREVIEW_NS = 62_500_000L;
+
+    static long manualLimit(long upper) {
+        return Math.min(upper, MAX_MANUAL_SHUTTER_NS);
+    }
+
+    // A logarithmic slider can skip full stops (e.g. 399 straight to 401).
+    // Reserve their nearest tick without moving either hardware endpoint.
+    static int sliderIso(int tick,double min,double max) {
+        if (tick<=0 || min==max) return (int)min;
+        if (tick>=1000) return (int)max;
+        double step=Math.log(max/min)/1000;
+        double stop=Math.rint(tick*step/Math.log(2))*Math.log(2);
+        if (stop>0 && stop<1000*step && Math.round(stop/step)==tick)
+            return (int)Math.round(min*Math.exp(stop));
+        return (int)Math.round(min*Math.exp(tick*step));
+    }
+
+    static String timeLabel(long ns) {
+        if (ns > 500_000_000L)
+            return String.format(java.util.Locale.US, "%.1f s", ns / NANOS_PER_SECOND);
+        return "1/" + Math.max(1, Math.round(NANOS_PER_SECOND / Math.max(1, ns))) + " s";
+    }
 
     final long shutterNs;
     final int iso;

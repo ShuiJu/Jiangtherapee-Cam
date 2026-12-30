@@ -65,8 +65,15 @@
 .end method
 
 .method public onStopTrackingTouch(Landroid/widget/SeekBar;)V
-    .locals 0
-
-    .line 180
+    .locals 2
+    # Touching the current AE value (often the ISO endpoint) has no progress callback.
+    iget-object v0, p0, Lcom/prismraw/camera/MainActivity$4;->this$0:Lcom/prismraw/camera/MainActivity;
+    invoke-static {v0}, Lcom/prismraw/camera/LiveExposure;->needsLock(Lcom/prismraw/camera/MainActivity;)Z
+    move-result v1
+    if-eqz v1, :done
+    invoke-virtual {p1}, Landroid/widget/SeekBar;->getProgress()I
+    move-result v1
+    invoke-static {v0, v1}, Lcom/prismraw/camera/MainActivity;->access$1400(Lcom/prismraw/camera/MainActivity;I)V
+    :done
     return-void
 .end method

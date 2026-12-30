@@ -32,7 +32,16 @@ public:
         using Rgb = std::array<float, 3>;
         Rgb camera{red, green, blue};
         constexpr float repairStart = .97f;
-        if (std::max({red, green, blue}) > repairStart) {
+        // Match JTL's full-loss end of the sensor-white feather. The instant
+        // preview has no neighbourhood donors. Neither per-channel overshoot
+        // nor chromatic lens gains carry colour when all anchors are gone.
+        constexpr float fullLoss = .995f;
+        if (std::min({red, green, blue}) >= fullLoss) {
+            const float white = std::max({inverseNeutral[0], 1.f, inverseNeutral[2]});
+            const float gain = shading ? (*shading)[1] : 1.f;  // mean of both greens
+            for (size_t c = 0; c < camera.size(); ++c) camera[c] = neutral[c] * white * gain;
+            shading = nullptr;
+        } else if (std::max({red, green, blue}) > repairStart) {
             // At sensor white, a sample becomes a lower bound. Recover an achromatic
             // highlight from the largest white-balanced sample, leaving valid channels intact.
             const Rgb whiteBalanced{red*inverseNeutral[0], green, blue*inverseNeutral[2]};

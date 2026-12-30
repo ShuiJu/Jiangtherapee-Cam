@@ -27,6 +27,8 @@
 
 .field final imageBounds:Landroid/graphics/RectF;
 
+.field mode:I
+
 .field final paint:Landroid/graphics/Paint;
 
 .field shown:Z
@@ -59,6 +61,8 @@
     iput-object p1, p0, Lcom/prismraw/camera/MainActivity$GridViewfinder;->imageBounds:Landroid/graphics/RectF;
 
     iput-boolean p2, p0, Lcom/prismraw/camera/MainActivity$GridViewfinder;->shown:Z
+
+    iput p2, p0, Lcom/prismraw/camera/MainActivity$GridViewfinder;->mode:I
 
     .line 1096
     new-instance p1, Landroid/graphics/Paint;
@@ -122,108 +126,34 @@
 
     .line 1115
     :cond_0
-    iget-boolean v1, v0, Lcom/prismraw/camera/MainActivity$GridViewfinder;->shown:Z
-
-    if-eqz v1, :cond_1
-
-    .line 1116
-    iget-object v1, v0, Lcom/prismraw/camera/MainActivity$GridViewfinder;->paint:Landroid/graphics/Paint;
-
-    const v2, 0x55ffffff    # 3.518437E13f
-
-    invoke-virtual {v1, v2}, Landroid/graphics/Paint;->setColor(I)V
-
-    iget-object v1, v0, Lcom/prismraw/camera/MainActivity$GridViewfinder;->paint:Landroid/graphics/Paint;
-
-    iget-object v2, v0, Lcom/prismraw/camera/MainActivity$GridViewfinder;->this$0:Lcom/prismraw/camera/MainActivity;
-
-    const/high16 v3, 0x3f000000    # 0.5f
-
-    invoke-static {v2, v3}, Lcom/prismraw/camera/MainActivity;->access$1600(Lcom/prismraw/camera/MainActivity;F)I
-
-    move-result v2
-
-    int-to-float v2, v2
-
-    invoke-virtual {v1, v2}, Landroid/graphics/Paint;->setStrokeWidth(F)V
-
-    .line 1117
-    iget-object v1, v0, Lcom/prismraw/camera/MainActivity$GridViewfinder;->imageBounds:Landroid/graphics/RectF;
-
-    iget v1, v1, Landroid/graphics/RectF;->left:F
+    iget v1, v0, Lcom/prismraw/camera/MainActivity$GridViewfinder;->mode:I
 
     iget-object v2, v0, Lcom/prismraw/camera/MainActivity$GridViewfinder;->imageBounds:Landroid/graphics/RectF;
 
-    iget v9, v2, Landroid/graphics/RectF;->top:F
+    iget-object v3, v0, Lcom/prismraw/camera/MainActivity$GridViewfinder;->paint:Landroid/graphics/Paint;
 
-    iget-object v2, v0, Lcom/prismraw/camera/MainActivity$GridViewfinder;->imageBounds:Landroid/graphics/RectF;
+    invoke-virtual/range {p0 .. p0}, Lcom/prismraw/camera/MainActivity$GridViewfinder;->getResources()Landroid/content/res/Resources;
 
-    invoke-virtual {v2}, Landroid/graphics/RectF;->width()F
+    move-result-object v4
 
-    move-result v10
+    invoke-virtual {v4}, Landroid/content/res/Resources;->getDisplayMetrics()Landroid/util/DisplayMetrics;
 
-    iget-object v2, v0, Lcom/prismraw/camera/MainActivity$GridViewfinder;->imageBounds:Landroid/graphics/RectF;
+    move-result-object v4
 
-    invoke-virtual {v2}, Landroid/graphics/RectF;->height()F
+    iget v4, v4, Landroid/util/DisplayMetrics;->density:F
 
-    move-result v11
+    move-object/from16 v5, p1
 
-    .line 1118
-    const/4 v2, 0x1
-
-    move v12, v2
-
-    :goto_0
-    const/4 v2, 0x2
-
-    if-gt v12, v2, :cond_1
-
-    int-to-float v2, v12
-
-    mul-float v3, v10, v2
-
-    const/high16 v13, 0x40400000    # 3.0f
-
-    div-float/2addr v3, v13
-
-    add-float v6, v1, v3
-
-    add-float v7, v9, v11
-
-    iget-object v8, v0, Lcom/prismraw/camera/MainActivity$GridViewfinder;->paint:Landroid/graphics/Paint;
-
-    move-object/from16 v3, p1
-
-    move v4, v6
-
-    move v5, v9
-
-    invoke-virtual/range {v3 .. v8}, Landroid/graphics/Canvas;->drawLine(FFFFLandroid/graphics/Paint;)V
-
-    mul-float/2addr v2, v11
-
-    div-float/2addr v2, v13
-
-    add-float v6, v9, v2
-
-    add-float v5, v1, v10
-
-    iget-object v7, v0, Lcom/prismraw/camera/MainActivity$GridViewfinder;->paint:Landroid/graphics/Paint;
-
-    move-object/from16 v2, p1
-
-    move v3, v1
-
-    move v4, v6
-
-    invoke-virtual/range {v2 .. v7}, Landroid/graphics/Canvas;->drawLine(FFFFLandroid/graphics/Paint;)V
-
-    add-int/lit8 v12, v12, 0x1
-
-    goto :goto_0
+    invoke-static {v5, v2, v1, v3, v4}, Lcom/prismraw/camera/CompositionGrid;->draw(Landroid/graphics/Canvas;Landroid/graphics/RectF;ILandroid/graphics/Paint;F)V
 
     .line 1120
     :cond_1
+    iget-object v2, v0, Lcom/prismraw/camera/MainActivity$GridViewfinder;->imageBounds:Landroid/graphics/RectF;
+
+    move-object/from16 v5, p1
+
+    invoke-static {v0, v5, v2}, Lcom/prismraw/camera/HudLevel;->draw(Landroid/view/View;Landroid/graphics/Canvas;Landroid/graphics/RectF;)V
+
     iget v1, v0, Lcom/prismraw/camera/MainActivity$GridViewfinder;->focusColor:I
 
     if-eqz v1, :cond_2
@@ -446,70 +376,16 @@
 .end method
 
 .method toggle()V
-    .locals 3
+    .locals 2
 
     .line 1101
-    iget-boolean v0, p0, Lcom/prismraw/camera/MainActivity$GridViewfinder;->shown:Z
-
-    xor-int/lit8 v0, v0, 0x1
-
-    iput-boolean v0, p0, Lcom/prismraw/camera/MainActivity$GridViewfinder;->shown:Z
-
     iget-object v0, p0, Lcom/prismraw/camera/MainActivity$GridViewfinder;->this$0:Lcom/prismraw/camera/MainActivity;
 
     invoke-static {v0}, Lcom/prismraw/camera/MainActivity;->access$1500(Lcom/prismraw/camera/MainActivity;)Landroid/view/View;
 
-    move-result-object v0
+    move-result-object v1
 
-    iget-boolean v1, p0, Lcom/prismraw/camera/MainActivity$GridViewfinder;->shown:Z
-
-    invoke-virtual {v0, v1}, Landroid/view/View;->setSelected(Z)V
-
-    iget-object v0, p0, Lcom/prismraw/camera/MainActivity$GridViewfinder;->this$0:Lcom/prismraw/camera/MainActivity;
-
-    invoke-static {v0}, Lcom/prismraw/camera/MainActivity;->access$1500(Lcom/prismraw/camera/MainActivity;)Landroid/view/View;
-
-    move-result-object v0
-
-    iget-boolean v1, p0, Lcom/prismraw/camera/MainActivity$GridViewfinder;->shown:Z
-
-    if-eqz v1, :cond_0
-
-    const/high16 v1, 0x3f800000    # 1.0f
-
-    goto :goto_0
-
-    :cond_0
-    const v1, 0x3f266666    # 0.65f
-
-    :goto_0
-    invoke-virtual {v0, v1}, Landroid/view/View;->setAlpha(F)V
-
-    iget-object v0, p0, Lcom/prismraw/camera/MainActivity$GridViewfinder;->this$0:Lcom/prismraw/camera/MainActivity;
-
-    const-string v1, "preferences"
-
-    const/4 v2, 0x0
-
-    invoke-virtual {v0, v1, v2}, Lcom/prismraw/camera/MainActivity;->getSharedPreferences(Ljava/lang/String;I)Landroid/content/SharedPreferences;
-
-    move-result-object v0
-
-    invoke-interface {v0}, Landroid/content/SharedPreferences;->edit()Landroid/content/SharedPreferences$Editor;
-
-    move-result-object v0
-
-    const-string v1, "grid"
-
-    iget-boolean v2, p0, Lcom/prismraw/camera/MainActivity$GridViewfinder;->shown:Z
-
-    invoke-interface {v0, v1, v2}, Landroid/content/SharedPreferences$Editor;->putBoolean(Ljava/lang/String;Z)Landroid/content/SharedPreferences$Editor;
-
-    move-result-object v0
-
-    invoke-interface {v0}, Landroid/content/SharedPreferences$Editor;->apply()V
-
-    invoke-virtual {p0}, Lcom/prismraw/camera/MainActivity$GridViewfinder;->invalidate()V
+    invoke-static {v0, p0, v1}, Lcom/prismraw/camera/ReferenceMenu;->open(Lcom/prismraw/camera/MainActivity;Lcom/prismraw/camera/MainActivity$GridViewfinder;Landroid/view/View;)V
 
     return-void
 .end method

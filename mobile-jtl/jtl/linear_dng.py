@@ -406,7 +406,8 @@ def normalized_rows(path, page, rect, active, levels, cancelled):
         raise ValueError('Linear DNG: incomplete raster')
 
 
-def recover_region(path, page, rect, bounds, active, levels, wb, cancelled, camera=None, near=None):
+def recover_region(path, page, rect, bounds, active, levels, wb, cancelled, camera=None, near=None,
+                   *, neutral=None):
     top, left, height, width = rect
     first, start, last, stop = bounds
     restored = float_raster((last - first, stop - start, 3))
@@ -433,10 +434,14 @@ def recover_region(path, page, rect, bounds, active, levels, wb, cancelled, came
                     patch[offset-sy:offset-sy+len(rgb), :w] = rgb * wb
             patch[:h, w:] = patch[:h, w-1:w]
             patch[h:] = patch[h-1:h]
-            missing = capture.reconstruct(patch, wb, capture.loss(patch/wb), cancelled)
+            mask = np.empty(patch.shape[:2], bool) if neutral is not None else None
+            missing = capture.reconstruct(patch, wb, capture.loss(patch/wb), cancelled, neutral_out=mask)
+            core = np.s_[y-sy:y1-sy, x-sx:x1-sx]
+            if neutral is not None:
+                neutral[y-top:y1-top, x-left:x1-left] = mask[core]
             if missing is not None:
-                certainty[y-first:y1-first,x-start:x1-start]=missing[y-sy:y1-sy,x-sx:x1-sx]
-            restored[y-first:y1-first, x-start:x1-start] = patch[y-sy:y1-sy, x-sx:x1-sx] / wb
+                certainty[y-first:y1-first,x-start:x1-start] = missing[core]
+            restored[y-first:y1-first, x-start:x1-start] = patch[core] / wb
     return restored, certainty
 
 
@@ -482,6 +487,45 @@ def n7_shading(tags, shape):
     return sensor.parse_shading(data[start+4:], shape), np.frombuffer(cfa, 'u1').reshape(2, 2)
 
 
+def shadow_sigma(path, page, rect, active, levels, cancelled, camera):
+    """Estimate residual noise from at most 144 dark 16x16 camera RGB tiles."""
+    top, left, height, width = rect
+    if min(height, width) < 32:
+        return 0.
+    def indices(size):
+        starts = np.linspace(0, size-16, min(12, size//16), dtype=int)
+        return (starts[:, None] + np.arange(16)).ravel()
+
+    y, x = indices(height), indices(width)
+    if camera is not None:
+        sample = camera[y[:, None], x]
+    else:
+        # Seek directly into mapped rasters and N7 JPEG strips. Other TIFF
+        # codecs only support a sequential pass, even for a small rectangle.
+        regions = [rect]
+        if page.is_memmappable or (page.compression == 7 and not page.is_tiled
+                and getattr(page.parent.pages[0].tags.get(305), 'value', '') == 'JCam N7 V5'):
+            regions = [(top+i, left, 16, width) for i in y[::16]]
+        sample = np.empty((len(y), len(x), 3), 'f')
+        for region in regions:
+            for offset, rgb, _ in normalized_rows(path, page, region, active, levels, cancelled):
+                start = offset-top
+                a, b = np.searchsorted(y, (start, start+len(rgb)))
+                if a < b:
+                    sample[a:b] = rgb[(y[a:b]-start)[:, None], x]
+    tiles = sample.reshape(len(y)//16,16,len(x)//16,16,3).swapaxes(1,2).reshape(-1,16,16,3)
+    dark = tiles[np.max(np.abs(tiles), axis=(1,2,3)) < .03]
+    if len(dark) < 4:
+        return 0.
+    # A two-pixel mixed difference cancels smooth gradients and axis-aligned
+    # edges. Four independent samples give twice the input standard deviation.
+    diff = dark[:,2:] - dark[:,:-2]
+    residual = diff[:,:,2:] - diff[:,:,:-2]
+    mad = np.median(np.abs(residual), axis=(1,2,3))
+    sigma = float(np.percentile(mad, 25)) / (2 * .67449)
+    return sigma if 0 < sigma <= .01 else 0.
+
+
 def read(path, edge, cancelled, progress=None, *, info=None):
     try:
         doc = tifffile.TiffFile(path)
@@ -525,12 +569,17 @@ def read(path, edge, cancelled, progress=None, *, info=None):
             return oriented(output, orientation), max(width, height)
 
         maps, cfa = n7_shading(tags, page.shape[:2])
-        shade = None
+        sigma = 0.
+        neutral = None
         if maps:
             columns = sensor.shading_columns(maps, cfa, page.imagewidth, left, width)
 
-            def shade(y, rgb):
-                sensor.shade_rows(rgb, columns, page.imagelength, y, cancelled)
+        def shade(y, rgb):
+            if sigma:
+                capture.shadow_chroma(rgb, sigma, cancelled, wb=wb)
+            if maps:
+                mask = None if neutral is None else neutral[y-top:y-top+len(rgb)]
+                sensor.shade_rows(rgb, columns, page.imagelength, y, cancelled, mask)
 
         # Use measured codes for support. Camera WB and scene EV are separate.
         white = values(page.tags, 50717, (1 << page.bitspersample) - 1)
@@ -564,14 +613,24 @@ def read(path, edge, cancelled, progress=None, *, info=None):
                     start, stop = min(start, left + xs[0]), max(stop, left + xs[-1] + 1)
                 yield y, rgb
 
-        if camera is None:
-            render_rows(bands(), output, rect, matrix, cancelled, progress, shade)
-        else:
+        if camera is not None:
             for y, rgb in bands():
                 if progress: progress(y-top+len(rgb), 2*height)
+        # Estimate once on signed, unshaded measurements, before reconstruction.
+        # Stored compressed rasters need no second decode for this sample.
+        if maps or getattr(tags.get(305), 'value', '') == 'JCam N7 V5':
+            sigma = shadow_sigma(path, page, rect, active, levels, cancelled, camera)
+        if camera is None:
+            render_rows(bands(), output, rect, matrix, cancelled, progress, shade)
 
         if clipped:
-            restored, uncertainty = recover_region(path, page, rect, (first, start, last, stop), active, levels, wb, cancelled, camera, affected)
+            if maps:
+                # Only disjoint tile cores read affected, so each can reuse its
+                # own slice for the neutral mask once its recovery starts.
+                neutral = affected if affected is not None else scratch_raster((height,width), bool)
+            restored, uncertainty = recover_region(path, page, rect, (first, start, last, stop),
+                                                   active, levels, wb, cancelled, camera, affected,
+                                                   neutral=neutral)
             if info is not None and uncertainty.any():
                 info['clipping'] = clipping_mask((height,width), orientation,
                                                 (first-top,start-left,last-top,stop-left), uncertainty)
@@ -579,8 +638,11 @@ def read(path, edge, cancelled, progress=None, *, info=None):
                 camera[first-top:last-top,start-left:stop-left] = restored
                 del restored, uncertainty, affected
             elif (th, tw) == (height, width):
+                if sigma:
+                    capture.shadow_chroma(restored, sigma, cancelled, wb=wb)
                 if maps:
-                    sensor.apply_shading(restored, maps, cfa, page.shape[:2], start, first, cancelled)
+                    sensor.apply_shading(restored, maps, cfa, page.shape[:2], start, first, cancelled,
+                                         neutral[first-top:last-top, start-left:stop-left])
                 sensor.to_working(restored, matrix, None, cancelled, inplace=True)
                 output[first-top:last-top, start-left:stop-left] = restored
                 return oriented(output, orientation), max(width, height)

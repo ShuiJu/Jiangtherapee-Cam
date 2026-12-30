@@ -30,6 +30,8 @@ class MainActivity extends Activity {
     static class GridViewfinder extends View {
         GridViewfinder() { super(null); }
         android.graphics.RectF imageBounds;
+        int mode;
+        boolean shown;
         native void showFocus(float x,float y,int color,long delay);
         native void clearFocusMark();
     }

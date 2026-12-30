@@ -20,7 +20,7 @@ final class RawClipping {
         if (mode==9) return "厂商多帧模式使用独立曝光流程，不进行 RAW 高光探测";
         if (jpeg) return "仅拍摄 JPEG，无法测量 RAW 裁切";
         if (options.mode==ExposureMetering.STANDARD)
-            return options.forceBaseIso ? "标准模式仅锁定最低 ISO，不进行 RAW 高光探测" :
+            return options.forceBaseIso ? "标准模式仅锁定指定 ISO，不进行 RAW 高光探测" :
                     "标准模式不进行 RAW 高光探测，请选择高光优先或严格高光保护";
         if (refusal!=null) return refusal;
         return "下次拍摄时记录 RAW 探测帧的裁切位置";

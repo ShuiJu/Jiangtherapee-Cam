@@ -132,7 +132,7 @@ final class JtlSession {
     }
 
     private static boolean nubiaDevice() {
-        return android.os.Build.VERSION.SDK_INT >= 31 && "NX737J".equals(android.os.Build.MODEL)
+        return android.os.Build.VERSION.SDK_INT >= 31
                 && "PQ84A02".equals(android.os.Build.DEVICE) && "SM8750".equals(android.os.Build.SOC_MODEL);
     }
 

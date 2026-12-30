@@ -22,6 +22,7 @@ final class PowerPanel {
     private int visibleMode;
     private Target target;
     private Dialog sheet;
+    private DualIsoPanel isoPanel;
     final FlashPanel flash;
     final FlashHistory history;
 
@@ -54,7 +55,7 @@ final class PowerPanel {
         toggle.setSingleLine();
         toggle.setGravity(Gravity.CENTER_VERTICAL);
         toggle.setPadding(dp(8),0,dp(6),0);
-        toggle.setBackground(Ui.ripple(a,0xff242424,24));
+        toggle.setBackground(Ui.ripple(a,0xff242424,Ui.RADIUS));
         top.addView(toggle,1,new LinearLayout.LayoutParams(0,dp(48),1.38f));
         Button settings=Ui.button(a,"拍摄设置",false,true,v->open());
         settings.setSingleLine();
@@ -100,6 +101,7 @@ final class PowerPanel {
     private void update() {
         if (a.engine!=null) {
             a.engine.power.options=options;
+            a.engine.power.external=flash.enabled();
             a.engine.power.clipping=RawClipping.enabled(prefs.getAll());
         }
         if (a.isoButton!=null && a.lens!=null) {
@@ -108,16 +110,27 @@ final class PowerPanel {
             a.isoButton.setEnabled(adjustable && !options.forceBaseIso);
             a.timeButton.setEnabled(adjustable);
             a.autoButton.setEnabled(!locked);
-            a.evButton.setEnabled(!locked && !LiveExposure.fixed(a));
+            boolean ev=!LiveExposure.fixed(a);
+            a.evButton.setEnabled(ev);
+            a.evButton.setAlpha(ev ? 1f : .45f);
             a.isoButton.setAlpha(locked || options.forceBaseIso ? .45f : 1f);
             if ("ISO".equals(a.parameter)) a.slider.setEnabled(adjustable && !options.forceBaseIso);
+            else if ("EV".equals(a.parameter)) a.slider.setEnabled(a.cameraReady && ev);
             else if (locked && !"FOCUS".equals(a.parameter)) a.slider.setEnabled(false);
         }
         if (flash!=null) flash.refreshRescan();
     }
 
     static void refresh(MainActivity a) { if (a.power!=null) a.power.update(); }
-    void physicalChanged() { flash.configureSoon(); }
+    void physicalChanged() {
+        flash.configureSoon();
+        if (isoPanel!=null) isoPanel.refresh();
+    }
+    static void pause(MainActivity a) {
+        if (a.power==null || a.power.sheet==null) return;
+        if (a.power.isoPanel!=null) a.power.isoPanel.close();
+        a.power.sheet.dismiss();
+    }
     static boolean isoLocked(MainActivity a) {
         return a.power!=null && (a.power.flash.enabled() && !"FOCUS".equals(a.parameter) ||
                 a.power.options.forceBaseIso && "ISO".equals(a.parameter));
@@ -372,12 +385,14 @@ final class PowerPanel {
         body.setOrientation(LinearLayout.VERTICAL);
         body.setPadding(dp(16),dp(14),dp(16),dp(24));
         scroll.addView(body);
-        scroll.setBackground(Ui.shape(a,0xff171c23,22));
+        scroll.setBackground(Ui.shape(a,0xff171c23,16));
         LinearLayout header=new LinearLayout(a);
         TextView title=label("拍摄设置",20,0xffffffff);
         header.addView(title,new LinearLayout.LayoutParams(0,-2,1));
         TextView close=label("完成",16,0xffa6ceff);
+        close.setGravity(Gravity.CENTER);
         close.setMinHeight(dp(48));
+        close.setBackground(Ui.ripple(a,0x00000000,Ui.RADIUS));
         close.setOnClickListener(v->dialog.dismiss());
         header.addView(close);
         body.addView(header);
@@ -396,11 +411,12 @@ final class PowerPanel {
         }
         body.addView(group);
         Switch iso=new Switch(a);
-        iso.setText("启用原生 ISO");
+        iso.setText("锁定指定 ISO");
         iso.setMinHeight(dp(48));
         iso.setTextColor(0xfff2f5fa);
         iso.setChecked(options.forceBaseIso);
         body.addView(iso);
+        isoPanel=new DualIsoPanel(a,prefs,body,iso);
         Switch assist=new Switch(a);
         assist.setText("闪光灯辅助对焦");
         assist.setMinHeight(dp(48));
@@ -408,15 +424,51 @@ final class PowerPanel {
         assist.setChecked(prefs.getBoolean(PhoneAssist.PREF,true));
         assist.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean(PhoneAssist.PREF,on).apply());
         body.addView(assist);
+        section(body,"Nano 实验性选项");
+        LinearLayout motionCard=Ui.column(a);
+        motionCard.setBackground(Ui.shape(a,0xff1e252e,Ui.RADIUS));
+        motionCard.setPadding(dp(12),dp(6),dp(12),dp(10));
+        Switch motion=new Switch(a);
+        motion.setText("Nano 运动加权（实验性）");
+        motion.setMinHeight(dp(48));
+        motion.setTextColor(0xfff2f5fa);
+        motion.setBackground(Ui.ripple(a,0x00000000,Ui.RADIUS));
+        motion.setTag("n7_motion_weighting_switch");
+        boolean motionOn=prefs.getBoolean(MotionWeightingStatus.PREF_ENABLED,false);
+        motion.setChecked(motionOn);
+        motionCard.addView(motion);
+        TextView motionDesc=label("仅作用于下次 Nano 连拍：按运动与帧间残差动态降权运动区域，缓解重影；默认关闭，不影响夜景与单帧。",12,0xff9eb0c4);
+        motionDesc.setPadding(0,0,0,dp(6));
+        motionCard.addView(motionDesc);
+        TextView motionState=label("",12,motionOn ? 0xffa6ceff : 0xff8a99aa);
+        motionState.setPadding(0,0,0,dp(2));
+        motionState.setTag("n7_motion_weighting_state");
+        TextView motionDiag=label(MotionWeightingStatus.formatLastRecord(
+                prefs.getString(MotionWeightingStatus.PREF_LAST_SUMMARY,"")),12,0xffc9d7e6);
+        motionDiag.setPadding(0,0,0,0);
+        motionDiag.setTag("n7_motion_weighting_diag");
+        Runnable refreshMotion=()->{
+            boolean on=motion.isChecked();
+            motionState.setText(MotionWeightingStatus.toggleState(on));
+            motionState.setTextColor(on ? 0xffa6ceff : 0xff8a99aa);
+        };
+        refreshMotion.run();
+        motion.setOnCheckedChangeListener((v,on)->{
+            prefs.edit().putBoolean(MotionWeightingStatus.PREF_ENABLED,on).apply();
+            refreshMotion.run();
+        });
+        motionCard.addView(motionState);
+        motionCard.addView(motionDiag);
+        body.addView(motionCard);
         Runnable change=()->{
             RadioButton b=group.findViewById(group.getCheckedRadioButtonId());
             if (b==null) return;
-            boolean nativeChanged=options.forceBaseIso!=iso.isChecked();
+            boolean lockChanged=options.forceBaseIso!=iso.isChecked();
             options=new ExposureMetering.Options(((ExposureMetering)b.getTag()).name(),iso.isChecked());
             options.save(Camera2Metering.preferences(prefs));
             update();
-            if (nativeChanged && !flash.enabled() && a.cameraReady && a.engine!=null) {
-                if (options.forceBaseIso) a.exposureLocks&=~ExposurePriority.ISO;
+            if (lockChanged && isoPanel!=null) isoPanel.refresh();
+            if (lockChanged && !flash.enabled() && a.cameraReady && a.engine!=null) {
                 LiveExposure.submit(a,true);
                 a.flashRefresh();
             }
@@ -424,7 +476,11 @@ final class PowerPanel {
         group.setOnCheckedChangeListener((g,id)->change.run());
         iso.setOnCheckedChangeListener((v,on)->change.run());
         dialog.setContentView(scroll);
-        dialog.setOnDismissListener(d->sheet=null);
+        dialog.setOnDismissListener(d->{
+            isoPanel.close();
+            isoPanel=null;
+            sheet=null;
+        });
         dialog.show();
         Window w=dialog.getWindow();
         w.setGravity(Gravity.BOTTOM);

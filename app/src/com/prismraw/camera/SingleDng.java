@@ -131,6 +131,7 @@ final class SingleDng {
         lens=e.lens;
         ndk=frame;
         result=ndk==null ? e.pendingResult : null;
+        if (result!=null) CameraPower.traceExposure(e,result.getRequest(),result,"still");
         style=e.captureStyle;
         preset=ndk==null ? CaptureStyles.instantPreset(style.style) : null;
         Rational step=lens.sensor(CONTROL_AE_COMPENSATION_STEP);
@@ -273,11 +274,25 @@ final class SingleDng {
         SavedRaw.published(preview,saved);
         mark("saved");
         try {
-            Log.i("JCamCapture","SAVED "+data);
+            Log.i("JCamCapture","SAVED "+saveSummary(data));
             RawStore.audit(app,"last-capture.json",data);
         } catch (RuntimeException | OutOfMemoryError unavailable) {
             Log.w("JCamRAW","Published without capture audit",unavailable);
         }
         return saved;
+    }
+
+    // A long bracket overflows logcat's ~4 KiB entry and drops the hashes
+    // and file name. Keep the full per-probe report in last-capture.json.
+    private static String saveSummary(JSONObject data) {
+        String text=data.toString();
+        if (data.has("rawMetering") && text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>3800) {
+            try {
+                JSONObject copy=new JSONObject(text);
+                copy.getJSONObject("rawMetering").remove("probes");
+                return copy.toString();
+            } catch (org.json.JSONException invalid) { /* Preserve the original diagnostic. */ }
+        }
+        return text;
     }
 }

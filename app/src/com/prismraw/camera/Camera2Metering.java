@@ -54,15 +54,32 @@ final class Camera2Metering {
                 iso.getLower(), iso.getUpper(), camera.get(CameraCharacteristics.SENSOR_MAX_ANALOG_SENSITIVITY));
     }
 
+    static long acquisitionMs(CameraEngine e) {
+        return CaptureDeadline.acquisitionMs(e.manual ? e.exposure : 0);
+    }
+
+    static long burstMs(List<CaptureRequest> requests) {
+        long total=0;
+        for (CaptureRequest r:requests) {
+            Long time=r.get(CaptureRequest.SENSOR_EXPOSURE_TIME);
+            Long frame=r.get(CaptureRequest.SENSOR_FRAME_DURATION);
+            total+=Math.max(time==null ? 0 : time,frame==null ? 0 : frame);
+        }
+        return CaptureDeadline.acquisitionMs(total);
+    }
+
+    static void frameDuration(CaptureRequest.Builder still,long time) {
+        Long frame=still.get(CaptureRequest.SENSOR_FRAME_DURATION);
+        if (frame!=null && frame<time) still.set(CaptureRequest.SENSOR_FRAME_DURATION,time);
+    }
+
     // Apply to a fresh still request after normal template setup. An existing explicit
     // frame duration must accommodate the shutter. Preview AE remains untouched.
     static void applyExposure(CaptureRequest.Builder still, CaptureExposurePlan plan) {
         still.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF);
         still.set(CaptureRequest.SENSOR_EXPOSURE_TIME, plan.requested.shutterNs);
         still.set(CaptureRequest.SENSOR_SENSITIVITY, plan.requested.iso);
-        Long frameNs = still.get(CaptureRequest.SENSOR_FRAME_DURATION);
-        if (frameNs != null && frameNs < plan.requested.shutterNs)
-            still.set(CaptureRequest.SENSOR_FRAME_DURATION, plan.requested.shutterNs);
+        frameDuration(still,plan.requested.shutterNs);
     }
 
     static void requireResult(MeteredCapture.Outcome outcome, CaptureResult result) {

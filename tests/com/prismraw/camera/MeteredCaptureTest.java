@@ -342,6 +342,69 @@ public final class MeteredCaptureTest {
         }
     }
 
+    private static void dualIso(Executor scanner) throws Exception {
+        Limits limits=new Limits(80128,8000000,100,6400,3200).lockedTo(400);
+        AutoExposure seed=new AutoExposure(4000000,100);
+        Camera standard=new Camera(scanner);
+        standard.shot.start(Output.SINGLE_RAW,new ExposureMetering.Options("STANDARD",true),
+                limits,seed,null,100);
+        check(standard.requests==0 && standard.outcome.plan.lockedIso==400 &&
+                standard.outcome.plan.requested.shutterNs==1000000,"locked standard shutter");
+        standard.outcome.requireResult(999999L,400);
+        try {
+            standard.outcome.requireResult(999999L,399);
+            throw new AssertionError("quantized final ISO");
+        } catch (IllegalArgumentException expected) {}
+        for (String mode:new String[]{"HIGHLIGHT","STRICT"}) {
+            for (int locks:new int[]{ExposurePriority.ISO,ExposurePriority.MANUAL}) {
+                Camera c=new Camera(scanner);
+                c.shot.start(Output.SINGLE_RAW,new ExposureMetering.Options(mode,true),limits,
+                        new AutoExposure(2000000,400),null,100,ProcessingPolicy.BALANCED,locks);
+                while (c.outcome==null) {
+                    check(c.token.lockedIso==400 && c.token.requested.iso==400,"locked probe");
+                    long ns=c.token.requested.shutterNs;
+                    check(ns<=2000000,"do not brighten past the EV target");
+                    boolean clip=locks==ExposurePriority.ISO && c.requests==1;
+                    Raw raw=new Raw(c.requests,ns,400,clip ? 1023 : 0,clip ? 1023 : 0);
+                    c.shot.deliver(c.token,raw);
+                    c.awaitScan().run();
+                }
+                check(c.outcome.plan.lockedIso==400,"locked winner");
+                check(locks==ExposurePriority.MANUAL ? c.requests==1 &&
+                        c.outcome.plan.requested.shutterNs==2000000 :
+                        c.requests>1 && c.outcome.plan.requested.shutterNs<2000000,"independent shutter");
+                c.outcome.selected.close();
+            }
+            Camera wrong=new Camera(scanner);
+            wrong.shot.start(Output.SINGLE_RAW,new ExposureMetering.Options(mode,true),limits,seed,null,100);
+            wrong.shot.deliver(wrong.token,new Raw(1,1000000,100,0));
+            check(wrong.outcome.diagnostics.failure==Failure.ISO_MISMATCH,"wrong base in probe");
+        }
+    }
+
+    private static void priority(Executor scanner) throws Exception {
+        for (boolean selected:new boolean[]{true,false}) {
+            for (int ev:new int[]{-1,1}) {
+                Limits bounds=new Limits(80128,30_000_000_000L,100,6375,6375);
+                if (selected) bounds=bounds.lockedTo(400);
+                AutoExposure seed=ExposurePriority.solve(ExposurePriority.ISO,400,1,selected ? 400 : 0,
+                        6e12,ev,bounds.minTime,bounds.maxTime,100,6375);
+                long ns=ev<0 ? 7_500_000_000L : 30_000_000_000L;
+                Camera c=new Camera(scanner);
+                c.expectedMs=6000+ns/1_000_000;
+                c.shot.start(Output.SINGLE_RAW,new ExposureMetering.Options("HIGHLIGHT",selected),
+                        bounds,seed,null,12000,ProcessingPolicy.RESOURCE_SAVER,ExposurePriority.ISO);
+                check(c.token.requested.iso==400 && c.token.requested.shutterNs==ns,"EV-adjusted first probe");
+                c.clock.set(ns+200_000_000);
+                c.shot.deliver(c.token,new Raw(1,ns-1,400,100));
+                c.awaitScan().run();
+                check(c.outcome.selected!=null && c.outcome.diagnostics.failure==null,"long probe survives policy limit");
+                c.outcome.requireResult(ns-1,400);
+                c.outcome.selected.close();
+            }
+        }
+    }
+
     private static void preferences() {
         ExposureMetering.Options.Store store = new ExposureMetering.Options.Store() {
             final Map<String, Object> values = new HashMap<>();
@@ -364,6 +427,8 @@ public final class MeteredCaptureTest {
         ExecutorService scanner = MeteredCapture.newScanner();
         try {
             policies(scanner);
+            dualIso(scanner);
+            priority(scanner);
             burst(scanner);
             prediction(scanner);
             single(scanner);

@@ -8,12 +8,47 @@ final class ExposurePriority {
         return (locks&SHUTTER)==0 || (locks&ISO)==0 && !base;
     }
 
+    static double neutral(int iso,long time,int boost,double appliedEv) {
+        return iso*(double)time*(boost/100.0)/Math.pow(2,appliedEv);
+    }
+
+    // Only the repeating stream trades integration time for gain. Prefer ISP boost
+    // so a fixed sensor gain is retained on cameras with post-RAW control.
+    static final class Preview {
+        final int iso,boost;
+        final long time;
+        Preview(int gain,long ns,double assist,long minTime,int maxIso,int maxBoost) {
+            double desired=ns*assist;
+            time=Math.min(Math.max(minTime,AutoExposure.PREVIEW_NS),Math.round(desired));
+            double ratio=desired/time;
+            iso=(int)Math.min(maxIso,Math.max(gain,Math.round(gain*ratio*100/maxBoost)));
+            boost=(int)Math.max(100,Math.min(maxBoost,Math.round(ratio*100*gain/iso)));
+        }
+
+        boolean matches(int deliveredIso,long deliveredTime,int deliveredBoost) {
+            return Math.abs(deliveredIso-iso)<=Math.max(2,iso*.04) &&
+                    Math.abs(deliveredTime-time)<=Math.max(50000,time*.04) &&
+                    Math.abs(deliveredBoost-boost)<=Math.max(2,boost*.03);
+        }
+    }
+
     static AutoExposure solve(int locks,int iso,long time,boolean base,double metered,double ev,
                               long minTime,long maxTime,int minIso,int maxIso) {
+        return solve(locks,iso,time,base ? minIso : 0,metered,ev,minTime,maxTime,minIso,maxIso);
+    }
+
+    static AutoExposure solve(int locks,int iso,long time,int targetIso,double metered,double ev,
+                              long minTime,long maxTime,int minIso,int maxIso) {
         double target=metered*Math.pow(2,ev);
-        int sensitivity=base ? minIso : Math.max(minIso,Math.min(maxIso,iso));
-        boolean fixed=base || (locks&ISO)!=0;
-        if ((locks&SHUTTER)==0) time=Math.round(target/(fixed?sensitivity:minIso));
+        int sensitivity=targetIso==0 ? Math.max(minIso,Math.min(maxIso,iso)) :
+                targetIso<minIso || targetIso>maxIso ? minIso : targetIso;
+        boolean fixed=targetIso!=0 || (locks&ISO)!=0;
+        if ((locks&SHUTTER)==0) {
+            // Keep negative compensation usable when even the longest legal
+            // shutter cannot achieve the meter's neutral brightness.
+            if (fixed) target=Math.min(metered,maxTime*(double)sensitivity)*Math.pow(2,ev);
+            time=Math.round(target/(fixed?sensitivity:minIso));
+        }
         time=Math.max(minTime,Math.min(maxTime,time));
         if (!fixed) sensitivity=(int)Math.max(minIso,Math.min(maxIso,Math.round(target/time)));
         return new AutoExposure(time,sensitivity);
@@ -44,6 +79,8 @@ final class ExposurePriority {
     // A protected shot can search down from the compensated meter target.
     // Keep the locked axis fixed throughout every probe and the final request.
     static MeteredCapture.Limits constrain(int locks,AutoExposure target,MeteredCapture.Limits bounds) {
+        if (locks==MANUAL)
+            return new MeteredCapture.Limits(target.shutterNs,target.shutterNs,target.iso,target.iso,bounds.analogMaximum);
         if (locks==ISO)
             return new MeteredCapture.Limits(bounds.minTime,target.shutterNs,target.iso,target.iso,bounds.analogMaximum);
         if (locks==SHUTTER)

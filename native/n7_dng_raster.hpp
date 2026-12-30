@@ -13,6 +13,8 @@
 
 namespace n7 {
 struct DngClipping {
+    // Only out-of-range components count. Loss is the discarded excursion
+    // in normalized camera units, excluding quantization and the pedestal.
     uint64_t negative = 0, highlight = 0;
     double negativeLoss = 0, highlightLoss = 0;
 
@@ -54,17 +56,17 @@ public:
                 for (unsigned c = 0; c < 3; ++c) {
                     const float sample = rgb[c * plane + site];
                     if (!std::isfinite(sample)) throw std::runtime_error("Non-finite N7 DNG sample");
-                    if (sample < 0.f) {
+                    const double code = Black + Scale * double(sample);
+                    if (code < 0.) {
                         ++clipped;
                         ++split.negative;
-                        split.negativeLoss -= double(sample);
+                        split.negativeLoss -= code / Scale;
                     } else if (sample > 1.f) {
                         ++clipped;
                         ++split.highlight;
                         split.highlightLoss += double(sample) - 1.;
                     }
-                    const float code = Black + Scale * std::clamp(sample, 0.f, 1.f);
-                    row[3 * dx + c] = static_cast<uint16_t>(code + .5f);
+                    row[3 * dx + c] = static_cast<uint16_t>(std::clamp(code, 0., double(White)) + .5);
                 }
             }
             off_t at = Offset + (off_t(y + dy) * width + x) * 6;

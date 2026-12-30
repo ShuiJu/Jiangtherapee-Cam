@@ -802,7 +802,9 @@
     goto :goto_5
 
     :cond_16
-    const/4 v0, 0x0
+    iget-object v0, v7, Lcom/prismraw/camera/CameraEngine$5;->this$0:Lcom/prismraw/camera/CameraEngine;
+    invoke-static {v0}, Lcom/prismraw/camera/LiveExposure;->manualTarget(Lcom/prismraw/camera/CameraEngine;)Lcom/prismraw/camera/AutoExposure;
+    move-result-object v0
 
     .line 1066
     :goto_5

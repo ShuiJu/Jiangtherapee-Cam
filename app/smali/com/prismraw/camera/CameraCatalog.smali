@@ -2296,7 +2296,7 @@
 
     move-result-object v0
 
-    invoke-static {v0}, Lcom/prismraw/camera/CameraCatalog;->isS25TeleRoute(Ljava/lang/String;)Z
+    invoke-static {v0}, Lcom/prismraw/camera/CameraCatalog;->isTeleRoute(Ljava/lang/String;)Z
 
     move-result v0
 
@@ -4229,25 +4229,8 @@
     return p0
 .end method
 
-.method private static isS25TeleRoute(Ljava/lang/String;)Z
+.method private static isTeleRoute(Ljava/lang/String;)Z
     .locals 2
-
-    .line 147
-    sget-object v0, Landroid/os/Build;->MODEL:Ljava/lang/String;
-
-    sget-object v1, Ljava/util/Locale;->ROOT:Ljava/util/Locale;
-
-    invoke-virtual {v0, v1}, Ljava/lang/String;->toUpperCase(Ljava/util/Locale;)Ljava/lang/String;
-
-    move-result-object v0
-
-    const-string v1, "SM-S938"
-
-    invoke-virtual {v0, v1}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z
-
-    move-result v0
-
-    if-eqz v0, :cond_1
 
     .line 148
     const-string v0, "5"
@@ -4279,7 +4262,7 @@
     return p0
 .end method
 
-.method private static isS25TeleStream(Lcom/prismraw/camera/CameraCatalog$Stream;)Z
+.method private static isTeleStream(Lcom/prismraw/camera/CameraCatalog$Stream;)Z
     .locals 2
 
     .line 142
@@ -4335,7 +4318,7 @@
     .locals 0
 
     .line 471
-    invoke-static {p0}, Lcom/prismraw/camera/CameraCatalog;->isS25TeleStream(Lcom/prismraw/camera/CameraCatalog$Stream;)Z
+    invoke-static {p0}, Lcom/prismraw/camera/CameraCatalog;->isTeleStream(Lcom/prismraw/camera/CameraCatalog$Stream;)Z
 
     move-result p0
 
@@ -4585,7 +4568,7 @@
     .line 107
     if-eqz p0, :cond_0
 
-    invoke-static {p1}, Lcom/prismraw/camera/CameraCatalog;->isS25TeleStream(Lcom/prismraw/camera/CameraCatalog$Stream;)Z
+    invoke-static {p1}, Lcom/prismraw/camera/CameraCatalog;->isTeleStream(Lcom/prismraw/camera/CameraCatalog$Stream;)Z
 
     move-result p0
 
@@ -6520,7 +6503,7 @@
 
     move-result-object p0
 
-    invoke-static {p0}, Lcom/prismraw/camera/CameraCatalog;->isS25TeleRoute(Ljava/lang/String;)Z
+    invoke-static {p0}, Lcom/prismraw/camera/CameraCatalog;->isTeleRoute(Ljava/lang/String;)Z
 
     move-result p0
 

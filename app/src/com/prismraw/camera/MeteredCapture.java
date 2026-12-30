@@ -44,6 +44,12 @@ final class MeteredCapture {
             this.analogMaximum = analogMaximum;
         }
 
+        Limits lockedTo(int target) {
+            if (target<minIso || target>maxIso || analogMaximum==null || target>analogMaximum)
+                throw new IllegalArgumentException("Invalid locked gain");
+            return new Limits(minTime,maxTime,target,target,analogMaximum);
+        }
+
         CaptureExposurePlan plan(AutoExposure target, boolean lock) {
             return CaptureExposurePlan.plan(target, lock, minTime, maxTime, minIso, maxIso, analogMaximum);
         }
@@ -226,15 +232,19 @@ final class MeteredCapture {
             finish(null);
             return;
         }
-        if (!worker.postDelayed(deadline, budgetMs)) {
-            finish(Failure.CANCELLED);
-            return;
-        }
         request(search.start(initial.requested));
     }
 
     private void request(AutoExposure target) {
         pending = limits.plan(target, options.forceBaseIso);
+        long remaining = search.allowExposure(pending.requested.shutterNs);
+        if (remaining>0) {
+            if (search.frames()>0) worker.remove(deadline);
+            if (!worker.postDelayed(deadline, (remaining+999_999)/1_000_000)) {
+                finish(Failure.CANCELLED);
+                return;
+            }
+        }
         listener.request(pending, focus);
     }
 

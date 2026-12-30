@@ -84,7 +84,7 @@ final class N7CaptureDiagnostics {
         // Snapshot the experimental Nano policy before the matcher starts.
         try {
             if (task.kind==ProcessingModel.Kind.NANO && context.getSharedPreferences("preferences", Context.MODE_PRIVATE)
-                    .getBoolean("n7MotionWeighting",false)) {
+                    .getBoolean(MotionWeightingStatus.PREF_ENABLED,false)) {
                 new File(dir,"n7-motion-v1.on").createNewFile();
             }
         } catch (IOException | RuntimeException error) {
@@ -100,6 +100,17 @@ final class N7CaptureDiagnostics {
     private void observe(String line) {
         ProcessingModel.Stage stage=ProcessingModel.diagnostic(line);
         if (stage!=null) task.stage(stage);
+        if (task!=null && task.kind==ProcessingModel.Kind.NANO) {
+            String summary=MotionWeightingStatus.parseAlignmentLine(line);
+            if (summary!=null) {
+                try {
+                    context.getSharedPreferences("preferences", Context.MODE_PRIVATE)
+                            .edit().putString(MotionWeightingStatus.PREF_LAST_SUMMARY, summary).apply();
+                } catch (RuntimeException error) {
+                    Log.w(TAG,"Cannot store Nano motion weighting status",error);
+                }
+            }
+        }
         if (stage==ProcessingModel.Stage.CAPTURE && owner!=null) {
             CameraEngine camera=owner;
             task.allow(()->camera.worker.post(()->{

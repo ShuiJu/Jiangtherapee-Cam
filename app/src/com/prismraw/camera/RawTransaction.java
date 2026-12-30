@@ -38,7 +38,7 @@ final class RawTransaction implements MeteredCapture.Listener {
         if (camera!=null) try {
             limits=Camera2Metering.limits(camera,manual ? o.lens.maxShutter() : o.lens.autoShutterLimitNs());
         } catch (RuntimeException ignored) {}
-        String reason=CameraAdvice.blocked(options,mode,manual,o.jpeg,o.session!=null,
+        String reason=CameraAdvice.blocked(options,mode,manual && !options.forceBaseIso,o.jpeg,o.session!=null,
                 PowerInventory.path(o.stream,o.output),limits!=null && o.lens.manual(),
                 limits!=null && limits.analogMaximum!=null && limits.analogMaximum>=limits.minIso);
         if (reason!=null) return reason;
@@ -74,12 +74,20 @@ final class RawTransaction implements MeteredCapture.Listener {
             MeteredCapture.Limits limits=Camera2Metering.limits(e.lens.characteristics,
                     e.manual ? e.lens.maxShutter() : e.lens.autoShutterLimitNs());
             AutoExposure seed=e.manual ? new AutoExposure(e.exposure,e.iso) : e.powerExposure(count);
+            int locks=e.exposureLocks;
+            if (o.forceBaseIso) {
+                DualIsoStore store=DualIsoCalibration.store(e);
+                limits=limits.lockedTo(store.target());
+                if ((locks&ExposurePriority.SHUTTER)!=0)
+                    seed=new AutoExposure(e.exposure,store.target());
+                locks|=ExposurePriority.ISO;
+            }
             RawTransaction shot=new RawTransaction(e,o,time,tca,artifact,count);
             power.shot=shot;
             e.busy=true;
-            e.powerStatus(o.mode==ExposureMetering.STANDARD ? "正在验证最低 ISO" : "正在检查 RAW 高光",false);
+            e.powerStatus(o.mode==ExposureMetering.STANDARD ? "正在验证指定 ISO" : "正在检查 RAW 高光",false);
             shot.search.start(count==0 ? MeteredCapture.Output.SINGLE_RAW : MeteredCapture.Output.NANO,
-                    o,limits,seed,power.snapshot,ProcessingPolicy.MAX_METER_MS,power.shotPolicy,e.exposureLocks);
+                    o,limits,seed,power.snapshot,ProcessingPolicy.MAX_METER_MS,power.shotPolicy,locks);
         } catch (RuntimeException error) { e.powerFail("无法启动 RAW 测光，请检查曝光范围"); }
         return true;
     }
@@ -183,7 +191,7 @@ final class RawTransaction implements MeteredCapture.Listener {
                 Camera2Metering.RawFrame frame=(Camera2Metering.RawFrame)done.selected;
                 write(frame.image,frame.result);
             } else {
-                e.worker.postDelayed(e.captureTimeout,20000);
+                e.worker.postDelayed(e.captureTimeout,CaptureDeadline.acquisitionMs(done.plan.requested.shutterNs));
                 request(done.plan,done.focus);
             }
         } finally { search.whenDrained(release); }
@@ -265,7 +273,7 @@ final class RawTransaction implements MeteredCapture.Listener {
     }
 
     private String text(MeteredCapture.Diagnostics d) {
-        String s=(options.forceBaseIso ? "最低模拟 ISO · 已核对实际值" : "RAW 高光测量")+" · "+d.policy.label;
+        String s=(options.forceBaseIso ? "指定 ISO · 已核对实际值" : "RAW 高光测量")+" · "+d.policy.label;
         if (outcome.plan!=null) {
             AutoExposure r=outcome.plan.requested;
             s+="\n请求 "+CameraAdvice.exposure(r.shutterNs,r.iso);

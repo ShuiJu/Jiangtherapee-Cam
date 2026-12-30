@@ -48,7 +48,7 @@ final class CameraAdvice {
             default: break;
         }
         if (!controls) return "此通道缺少手动曝光能力或传感器参数";
-        if (o.forceBaseIso && !analog) return "缺少有效的模拟增益上限，无法锁定最低 ISO";
+        if (o.forceBaseIso && !analog) return "缺少有效的模拟增益上限，无法锁定指定 ISO";
         return null;
     }
 
@@ -108,7 +108,7 @@ final class CameraAdvice {
 
     static String failure(MeteredCapture.Failure f) {
         switch (f) {
-            case ISO_UNAVAILABLE: return "最低模拟 ISO 不可用";
+            case ISO_UNAVAILABLE: return "指定 ISO 不可用";
             case ISO_MISMATCH: return "传感器未按指定 ISO 曝光";
             case INVALID_EXPOSURE: return "相机返回的曝光参数无效";
             case INVALID_RAW: return "无法验证 RAW 排列或白电平";

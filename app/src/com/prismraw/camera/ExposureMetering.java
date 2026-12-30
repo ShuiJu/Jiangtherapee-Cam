@@ -103,7 +103,7 @@ enum ExposureMetering {
         private long requestedStep;
         private int frames;
         private final LongSupplier clock;
-        private final long budgetNs;
+        private volatile long budgetNs;
         private long startNs;
         private AutoExposure pending;
         private Measurement best;
@@ -154,6 +154,13 @@ enum ExposureMetering {
         Measurement best() { return best; }
         Prediction prediction() { return prediction; }
         boolean expired() { return clock.getAsLong() - startNs >= budgetNs; }
+        // Charge only long exposures actually submitted. Never restart the scan budget
+        // or reserve the worst case for every potential bracket.
+        long allowExposure(long timeNs) {
+            if (timeNs>125_000_000L) budgetNs+=AutoExposure.manualLimit(timeNs);
+            else if (frames>0) return 0;
+            return Math.max(1,budgetNs-(clock.getAsLong()-startNs));
+        }
         int frames() { return frames; }
 
         boolean observe(long actualTime, int actualIso, RawHighlightMeter.Stats stats) {

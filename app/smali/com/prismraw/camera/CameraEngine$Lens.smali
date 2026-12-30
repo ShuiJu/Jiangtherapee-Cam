@@ -837,6 +837,7 @@
     check-cast v0, Landroid/util/Range;
 
     .line 119
+    # No manual controls are offered without the sensor range.
     const-wide/32 v1, 0x3b9aca0
 
     if-nez v0, :cond_0
@@ -844,11 +845,7 @@
     goto :goto_0
 
     :cond_0
-    invoke-static {v1, v2}, Ljava/lang/Long;->valueOf(J)Ljava/lang/Long;
-
-    move-result-object v1
-
-    invoke-virtual {v0, v1}, Landroid/util/Range;->clamp(Ljava/lang/Comparable;)Ljava/lang/Comparable;
+    invoke-virtual {v0}, Landroid/util/Range;->getUpper()Ljava/lang/Comparable;
 
     move-result-object v0
 
@@ -856,6 +853,9 @@
 
     invoke-virtual {v0}, Ljava/lang/Long;->longValue()J
 
+    move-result-wide v1
+
+    invoke-static {v1, v2}, Lcom/prismraw/camera/AutoExposure;->manualLimit(J)J
     move-result-wide v1
 
     :goto_0

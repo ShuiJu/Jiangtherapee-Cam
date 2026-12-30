@@ -36,11 +36,15 @@ def first_look(path, warm=None):
             if min(tw,th)<=0:tw,th=w,h
             if sizes.flip & 4:tw,th=th,tw
             warm("landscape" if tw>=th else "portrait")
-        reduced = np.empty((rh, rw), plane.dtype)
+        # Retain sub-DN averages through black subtraction on the reduced CFA.
+        dtype = np.float32 if path.suffix.lower() == '.dng' else plane.dtype
+        reduced = np.empty((rh, rw), dtype)
         for y, x in np.ndindex(2, 2):
-            reduced[y::2, x::2] = cv2.resize(plane[y::2, x::2], (rw//2, rh//2), interpolation=cv2.INTER_AREA)
+            phase = plane[y::2, x::2].astype(dtype, copy=False)
+            reduced[y::2, x::2] = cv2.resize(phase, (rw//2, rh//2), interpolation=cv2.INTER_AREA)
         proxy = SimpleNamespace(**vars(raw))
         proxy.raw_image_visible = reduced
+        proxy.sensor_sizes = sizes
         proxy.raw_color = lambda row, col: raw.raw_pattern[row % 2, col % 2]
         proxy.sizes = SimpleNamespace(**dict(vars(sizes), height=rh, width=rw, iheight=rh, iwidth=rw, left_margin=0, top_margin=0))
         left, top, width, height = raw.visible_crop
@@ -62,6 +66,8 @@ def read_cached(path, key):
     if not key or not Path(key).is_file(): return None
     try:
         with np.load(key, allow_pickle=False) as data:
+            if path.suffix.lower() == '.dng' and 'iq1' not in data:
+                return None
             top, bottom, left, right = map(int,data['crop'])
             mask = data["clipping"]
             return eng.Photo(path,eng.signature(path),data['proxy'],(slice(top,bottom),slice(left,right)),int(data['iso']),float(data['scale']),'BayerNet',preview_master=data['master'],clipping=mask if mask.size else None)
@@ -79,7 +85,7 @@ def save_cached(photo, key):
             temp=out.name
             mask = (np.empty(0,'u1') if photo.clipping is None else
                     cv2.resize(photo.clipping, photo.preview_master.shape[1::-1], interpolation=cv2.INTER_AREA))
-            np.savez(out,clipping=mask,proxy=photo.proxy,master=photo.preview_master,crop=[ys.start,ys.stop,xs.start,xs.stop],iso=photo.iso,scale=photo.full_scale)
+            np.savez(out,iq1=True,clipping=mask,proxy=photo.proxy,master=photo.preview_master,crop=[ys.start,ys.stop,xs.start,xs.stop],iso=photo.iso,scale=photo.full_scale)
         os.replace(temp,target)
         ordered=sorted(target.parent.glob('*.npz'),key=lambda p:p.stat().st_mtime,reverse=True)
         for old in ordered[2:]:old.unlink(missing_ok=True)

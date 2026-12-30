@@ -52,7 +52,7 @@ The sparse encoding is bounded at 98,304 Base64 characters. If the pretty-printe
 
 ## Linear RGB encoding
 
-The separate **上次多帧 DNG 编码** section reads `n7-processing.json` with its own file time. The files can originate from different shots. `N7CaptureDiagnostics.appendRaster` supplies `dngNegativeSamples`, `dngHighlightSamples`, `dngNegativeLoss` and `dngHighlightLoss` for extended native metrics. `CaptureProvenance.Raster` validates the split and the recorded aggregate when present. These are linear RGB component counts and summed excursions below zero and above one. A legacy aggregate cannot determine the split. No RGB measurement supplies a RAW count or a map cell.
+The separate **上次多帧 DNG 编码** section reads `n7-processing.json` with its own file time. The files can originate from different shots. `N7CaptureDiagnostics.appendRaster` supplies `dngNegativeSamples`, `dngHighlightSamples`, `dngNegativeLoss` and `dngHighlightLoss` for extended native metrics. `CaptureProvenance.Raster` validates the split and the recorded aggregate when present. These are linear RGB component counts and summed excursions below the [encoder floor](REGISTRATION_NOISE.md#final-raster-metrics) and above one. A legacy aggregate cannot determine the split. No RGB measurement supplies a RAW count or a map cell.
 
 ## Verification boundary
 

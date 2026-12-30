@@ -1,5 +1,7 @@
 import os
 import struct
+import time
+from itertools import islice
 from functools import lru_cache
 from pathlib import Path
 
@@ -38,16 +40,28 @@ def demosaic(plane,pattern,gain,cancelled,core=384,progress=None,speed=None):
             if progress:progress(count,total)
     return image[dy:dy+height,dx:dx+width]
 
-def camera_mosaic(plane,pat,colors,black,white,wb,gain,cancelled,peak_plane=None):
+def camera_mosaic(plane,pat,colors,black,white,wb,gain,cancelled,peak_plane=None,*,single=False,noise=None):
     result=np.empty(plane.shape,'f');observed=np.zeros(3,'f')
     if peak_plane is None:peak_plane=plane
+    fit = None
+    if single:
+        if cancelled():raise InterruptedError('已取消')
+        fit = capture.periodic_rows(peak_plane, black[pat])
     for row,col in np.ndindex(2,2):
         if cancelled():raise InterruptedError('已取消')
         index=pat[row,col];color=colors[row,col];site=plane[row::2,col::2];dest=result[row::2,col::2];span=white[index]-black[index]
         if not np.isfinite(span) or span<=0:raise ValueError('无效的 RAW 黑白电平。')
         peak=float(peak_plane[row::2,col::2].max())
         observed[color]=max(observed[color],(peak-black[index])/span*wb[color]*65535)
-        np.subtract(site,black[index],out=dest,dtype='f');dest*=wb[index]/(span*gain)
+        signed = np.subtract(site, black[index], dtype='f')
+        if fit is not None:
+            offset = fit[row::2, None]
+            if len(offset) != len(signed):
+                offset = cv2.resize(offset, (1, len(signed)), interpolation=cv2.INTER_AREA)
+            signed -= offset
+        if noise is not None:
+            capture.clean_shadow(signed, noise, float(span))
+        np.multiply(signed, wb[index]/(span*gain), out=dest)
     np.maximum(result,0,out=result);np.power(result,1/2.2,out=result);np.minimum(result,1,out=result)
     return result,observed
 
@@ -61,28 +75,18 @@ def crop_and_orient(image, crop, flip):
     return image
 
 
-def read_shading(path, shape):
-    if path is None or Path(path).suffix.lower() != '.dng':
-        return {}
-    with tifffile.TiffFile(path) as dng:
-        pages = list(dng.pages)
-        for page in pages:
-            if page.shape == shape and page.photometric == 32803:
-                tag = page.tags.get(51009)
-                break
-            if page.pages is not None:
-                pages.extend(page.pages)
-        else:
-            return {}
-        data = tag.value if tag is not None else b''
-    return parse_shading(data, shape)
+MAX_OPCODES = 2 * 1024 * 1024
+TAG_ERRORS = (AttributeError, ValueError, TypeError, IndexError, KeyError, OSError,
+              struct.error, OverflowError, ZeroDivisionError, EOFError)
 
 
 def parse_shading(data, shape):
-    if len(data) < 4:
+    if not isinstance(data, (bytes, bytearray, memoryview)) or not 4 <= len(data) <= MAX_OPCODES:
         return {}
     maps = {}
     count, = struct.unpack_from('>I', data)
+    if not 4 <= count <= 128:
+        return {}
     offset = 4
     for _ in range(count):
         if offset + 16 > len(data):
@@ -99,7 +103,8 @@ def parse_shading(data, shape):
             if (top > 1 or left > 1 or (bottom, right) != shape or phase in maps
                     or (plane, planes, rp, cp, channels) != (0, 1, 2, 2, 1)
                     or not (1 <= h <= 256 and 1 <= w <= 256 and length == 76 + 4*h*w)
-                    or not np.isfinite([sy, sx, oy, ox]).all() or min(sy, sx) <= 0):
+                    or not np.isfinite([sy, sx, oy, ox]).all() or min(sy, sx) < 1e-12
+                    or max(abs(oy), abs(ox), sy, sx) > 1e6):
                 return {}
             grid = np.frombuffer(data, '>f4', h*w, offset + 76).astype('f').reshape(h, w)
             if not np.all(np.isfinite(grid) & (grid > 0) & (grid <= 64)):
@@ -109,9 +114,9 @@ def parse_shading(data, shape):
     return maps if len(maps) == 4 and offset == len(data) else {}
 
 
-def apply_shading(image, maps, colors, shape, left, top, cancelled):
+def apply_shading(image, maps, colors, shape, left, top, cancelled, neutral=None):
     phases = shading_columns(maps, colors, shape[1], left, image.shape[1])
-    shade_rows(image, phases, shape[0], top, cancelled)
+    shade_rows(image, phases, shape[0], top, cancelled, neutral)
 
 
 def shading_columns(maps, colors, full_width, left, width):
@@ -126,7 +131,7 @@ def shading_columns(maps, colors, full_width, left, width):
     return phases
 
 
-def shade_rows(image, columns, full_height, top, cancelled):
+def shade_rows(image, columns, full_height, top, cancelled, neutral=None):
     h = len(image)
     y = (np.arange(top, top+h, dtype='d') + .5) / full_height
     phases = []
@@ -144,33 +149,98 @@ def shade_rows(image, columns, full_height, top, cancelled):
             idx = iy[slab]
             a, b = horizontal[idx], horizontal[np.minimum(idx + 1, len(horizontal)-1)]
             gains[..., color] += (.5 if color == 1 else 1.) * (a + (b-a) * fraction[slab, None])
+        if neutral is not None:
+            # No colour survives full clipping. Preserve a common gain
+            # (the green pair's mean) there, even for chromatic shading.
+            mask = neutral[first:first+len(rows)] != 0
+            gains[mask] = gains[mask, 1:2]
         rows *= gains
 
 
-def camera_profile(raw):
-    # Only read the camera color profile. Bayer shading and crop stay with the release.
+def black_levels(page, pat, sizes, white):
+    """Map DNG ActiveArea-relative row-major values to LibRaw phase indices."""
+    from linear_dng import values
+    try:
+        tags = page.tags
+        tag = tags[50714]
+        if tag.count not in (1, 4) or int(tag.dtype) not in (3, 4, 5, 10, 11, 12):
+            return None
+        dims = tuple(tags[50713].value) if 50713 in tags else (1, 1)
+        levels = values(tags, 50714)
+        if (levels.size != tag.count or np.any(levels < 0)
+                or dims not in ((1, 1), (2, 2)) or dims[0]*dims[1] != tag.count):
+            return None
+        if tag.count == 1:
+            black = np.full(4, levels[0], 'f')
+        else:
+            active = tags[50829].value if 50829 in tags else (0, 0, *page.shape)
+            y, x, bottom, right = active
+            if not (0 <= y < bottom <= page.imagelength and 0 <= x < right <= page.imagewidth):
+                return None
+            shift = (y-sizes.top_margin, x-sizes.left_margin)
+            black = np.empty(4, 'f')
+            black[pat] = np.roll(levels.reshape(2,2), shift, axis=(0,1))
+        return black if np.all(black < white) else None
+    except TAG_ERRORS:
+        return None
+
+
+def visible_maps(page, sizes):
+    """Convert full-raster DNG coordinates to normalized visible coordinates.
+
+    The same transform works for the reduced CFA first look and full decode.
+    GainMap phases start at the raster origin, unlike BlackLevel.
+    """
+    try:
+        tag = page.tags.get(51009)
+        if tag is None or tag.count > MAX_OPCODES or int(tag.dtype) not in (1, 7):
+            return {}
+        maps = parse_shading(tag.value, page.shape)
+        h, w = page.shape
+        top, left = sizes.top_margin, sizes.left_margin
+        return {((r-top)%2, (c-left)%2):
+                (grid, sy*h/sizes.height, sx*w/sizes.width,
+                 (oy*h-top)/sizes.height, (ox*w-left)/sizes.width)
+                for (r,c), (grid,sy,sx,oy,ox) in maps.items()}
+    except TAG_ERRORS:
+        return {}
+
+
+def bayer_metadata(raw, pat):
     from linear_dng import bayer_profile
     source = getattr(raw, 'metadata_path', raw.path)
     if Path(source).suffix.lower() != '.dng':
         return None
+    sizes = getattr(raw, 'sensor_sizes', raw.sizes)
     try:
         with tifffile.TiffFile(source) as doc:
-            pages = list(doc.pages)
+            pages = list(islice(doc.pages, 32))
             for page in pages:
-                if page.photometric == 32803 and not page.subfiletype & 1:
+                if (page.photometric == 32803 and not page.subfiletype & 1
+                        and page.samplesperpixel == 1
+                        and page.imagewidth >= sizes.left_margin + sizes.width
+                        and page.imagelength >= sizes.top_margin + sizes.height):
                     break
-                if page.pages is not None:
-                    pages.extend(page.pages)
+                if len(pages) < 32 and page.pages is not None:
+                    pages.extend(islice(page.pages, 32-len(pages)))
             else:
                 return None
             tags = {t.code: t for t in doc.pages[0].tags.values()}
             tags.update({t.code: t for t in page.tags.values()})
-            return bayer_profile(tags)
-    except (AttributeError, ValueError, TypeError, IndexError, KeyError, OSError, struct.error, OverflowError):
+            try:
+                matrix = bayer_profile(tags)
+            except TAG_ERRORS:
+                matrix = None
+            white = raw.camera_white_level_per_channel
+            white = np.asarray([raw.white_level]*4 if white is None else white)
+            white = np.where(white > 0, white, raw.white_level)
+            return black_levels(page, pat, sizes, white), visible_maps(page, sizes), matrix
+    except TAG_ERRORS:
         return None
 
 
 def read(raw,quick,cancelled,progress=None,quick_edge=640,speed=None,retain=None,demosaicer=None,peak_plane=None,record=None):
+    start = time.perf_counter()
     sizes=raw.sizes;pattern=raw.raw_pattern;desc=raw.color_desc.rstrip(b'\0')
     if pattern is None or pattern.shape!=(2,2) or desc not in (b'RGBG',b'RGB') or abs(sizes.pixel_aspect-1)>1e-4 or (sizes.iheight,sizes.iwidth)!=(sizes.height,sizes.width):return None
     plane=raw.raw_image_visible
@@ -178,7 +248,13 @@ def read(raw,quick,cancelled,progress=None,quick_edge=640,speed=None,retain=None
     pat=np.array([[raw.raw_color(sizes.top_margin+row,sizes.left_margin+col) for col in range(2)] for row in range(2)])
     colors=np.array([b'RGB'.index(desc[item]) for item in pat.ravel()]).reshape(2,2)
     if not any(np.array_equal(np.roll(colors,(row,col),(0,1)),GRBG) for row in range(2) for col in range(2)):return None
-    calibration=capture.Calibration.resolve(raw,plane if peak_plane is None else peak_plane,pat)
+    # Some readers label both greens G1. Keep a separate calibration slot
+    # even in that case so the second phase cannot overwrite the first.
+    if np.count_nonzero(pat == 1) == 2 and Path(raw.path).suffix.lower() == '.dng':
+        pat[tuple(np.argwhere(pat == 1)[1])] = 3
+    metadata = bayer_metadata(raw, pat)
+    exact, maps, rescued = metadata if metadata is not None else (None, {}, None)
+    calibration=capture.Calibration.resolve(raw,plane if peak_plane is None else peak_plane,pat,exact)
     black,white=calibration.black,calibration.reference
     wb=np.asarray(raw.camera_whitebalance,'f')
     if not np.all(np.isfinite(wb[:3]) & (wb[:3]>0)):wb=np.asarray(raw.daylight_whitebalance,'f')
@@ -190,22 +266,36 @@ def read(raw,quick,cancelled,progress=None,quick_edge=640,speed=None,retain=None
         matrix=np.linalg.inv(normalized).astype('f')
     bounds=calibration.channel_bounds(wb)
     gain=float(bounds.max())
-    signal,observed=camera_mosaic(plane,pat,colors,black,white,wb,gain,cancelled,peak_plane)
+    noise = None
+    span = float(np.min(white-black))
+    if metadata is not None:
+        noise = capture.shadow_noise(plane, black[pat], span)
+    signal,observed=camera_mosaic(plane,pat,colors,black,white,wb,gain,cancelled,peak_plane,
+                                  single=metadata is not None,noise=noise)
     image=(demosaicer or demosaic)(signal,colors,gain,cancelled,progress=progress,speed=speed);del signal
-    rescued=camera_profile(raw)
     if rescued is not None:matrix=rescued
     left,top,width,height=raw.visible_crop
     left-=sizes.left_margin;top-=sizes.top_margin
     if width<=0 or height<=0 or not (0<=left<=sizes.width-width and 0<=top<=sizes.height-height):
         left,top,width,height=0,0,sizes.width,sizes.height
-    sites=calibration.evidence(plane,pat,top,left,height,width,cancelled)
+    sites=calibration.evidence(plane,pat,top,left,height,width,cancelled,strict=metadata is not None)
     image=np.ascontiguousarray(image[top:top+height,left:left+width])
-    missing=capture.reconstruct(image,bounds,sites,cancelled)
+    if metadata is None:
+        missing=capture.reconstruct(image,bounds,sites,cancelled)
+    else:
+        if noise is not None:
+            capture.shadow_chroma(image, noise[0]**.5/span, cancelled)
+        missing, neutral = capture.recover_clipped(image, bounds, sites, cancelled)
+        if maps:
+            apply_shading(image, maps, colors, plane.shape, left, top, cancelled, neutral)
+        if os.environ.get('JTL_LIB'):
+            from engine import timing
+            timing('bayer_iq', start, proxy=peak_plane is not None, dngBlack=exact is not None,
+                   gainMaps=len(maps), clipped=missing is not None)
     del sites
     def orient(a):
         return np.ascontiguousarray(crop_and_orient(a,(0,0,width,height),int(sizes.flip)))
     if record is not None and missing is not None:record['clipping']=orient(missing)
-    # Keep the release's Bayer lens policy. Do not apply N7's lens map twice.
     image=orient(image)
     if retain:retain(image,matrix)
     return to_working(image,matrix,quick_edge if quick else None,cancelled,inplace=retain is None)

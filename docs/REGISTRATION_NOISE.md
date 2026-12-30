@@ -50,14 +50,14 @@ Host regression bounds are 5% for temporal and 30% for NEIF on these fixtures. T
 
 ## Final raster metrics
 
-`n7::DngRaster::write` checks finiteness first and throws on NaN or infinity. For each planar RGB sample `x` the encoded value remains `uint16_t(8192 + 57343*clamp(x,0,1) + .5f)`, interleaved at byte offset 16384. Count channels individually across tiles. Exact 0 and 1 contribute nothing. Losses are positive magnitudes in normalized linear RGB summed in double precision before rounding.
+`n7::DngRaster::write` rejects NaN and infinity. Each planar RGB sample `x` becomes `round(clamp(8192 + 57343*x, 0, 65535))`, interleaved at byte offset 16384. Black is code 8192. The lower representable bound is `L = −8192/57343`. Values from L through 0 retain signed shadow information and contribute no clipping. Count channels individually across tiles. Losses are positive magnitudes in normalized linear RGB summed in double precision before rounding. Older writers clamped at black, so their lower bound for these metrics was 0.
 
 | Zero-based JNI slot | Processing JSON key | Measurement |
 | --- | --- | --- |
 | 16 | `dngClippedSamples` | Legacy sum of the two counts |
-| 33 | `dngNegativeSamples` | count of x < 0 |
+| 33 | `dngNegativeSamples` | count of x < L |
 | 34 | `dngHighlightSamples` | count of x > 1 |
-| 35 | `dngNegativeLoss` | sum of −x for x < 0 |
+| 35 | `dngNegativeLoss` | sum of L−x for x < L |
 | 36 | `dngHighlightLoss` | sum of x−1 for x > 1 |
 
 Both native paths preserve slots 0–32. Nano reads totals after joining the final writer. Night keeps the previous zero padding. `NightNet` accepts lengths 33 and 37. After the original stage loops, `NightJob` and `N7Job.smali` call `N7CaptureDiagnostics.appendRaster` before logs, archive and audit. `CaptureProvenance.Raster.read` checks length, integral counts, their sum and finite nonnegative losses. Legacy length 33 omits the split. Pair the extended native builds with the updated Java reader because older Night code rejects length 37. These are processing metrics, independent of Bayer clipping, TIFF tags and the DNG streaming handshake. See [JCP1 mapping](QUALITY_PROVENANCE.md).

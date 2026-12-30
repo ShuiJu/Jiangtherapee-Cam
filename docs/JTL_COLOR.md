@@ -74,7 +74,7 @@ the linear source-to-sRGB 3×3 matrix, input depth, buffer precision, decoded
 transfer, export transfer, layout, geometry, byte stride and Chinese notice.
 The buffer encoding can differ from the original file encoding. These
 fields describe the actual handoff. A missing plan for an Android raster
-fails closed. The worker installation marker is `jtl-1.3.2-v113-color1`.
+fails closed. The worker installation marker is `jtl-1.3.2-v113-iq2`.
 The original-byte identity, RAW preview cache, journal, CPU replay and
 publication ownership in [JTL reliability](JTL_RELIABILITY.md) are unchanged.
 

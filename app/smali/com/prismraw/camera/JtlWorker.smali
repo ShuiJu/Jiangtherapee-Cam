@@ -216,7 +216,7 @@
 
     invoke-direct {v5}, Ljava/lang/StringBuilder;-><init>()V
 
-    const-string v6, "jtl-1.3.2-v113-exif1\n"
+    const-string v6, "jtl-1.3.2-v113-iq2\n"
 
     invoke-virtual {v5, v6}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
 
@@ -700,6 +700,12 @@
     .catchall {:try_start_b .. :try_end_b} :catchall_4
 
     if-eqz p0, :cond_a
+
+    const-string v5, "JCamJTL"
+
+    const-string v6, "Installed jtl-1.3.2-v113-iq2"
+
+    invoke-static {v5, v6}, Landroid/util/Log;->i(Ljava/lang/String;Ljava/lang/String;)I
 
     .line 96
     :try_start_c

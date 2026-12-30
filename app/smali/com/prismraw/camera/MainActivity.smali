@@ -1280,7 +1280,7 @@
 
     const v8, -0xdbdbdc
 
-    const/16 v9, 0x18
+    const/16 v9, 0xa
 
     invoke-static {v0, v8, v9}, Lcom/prismraw/camera/Ui;->ripple(Landroid/content/Context;II)Landroid/graphics/drawable/Drawable;
 
@@ -1674,7 +1674,7 @@
 
     const v9, -0x4adfdee1
 
-    const/16 v15, 0x1a
+    const/16 v15, 0xa
 
     invoke-direct {v0, v9, v15}, Lcom/prismraw/camera/MainActivity;->shape(II)Landroid/graphics/drawable/GradientDrawable;
 
@@ -1737,7 +1737,7 @@
 
     const v6, -0x3fe1e0e4
 
-    const/16 v8, 0x10
+    const/16 v8, 0xc
 
     invoke-direct {v0, v6, v8}, Lcom/prismraw/camera/MainActivity;->shape(II)Landroid/graphics/drawable/GradientDrawable;
 
@@ -1821,7 +1821,19 @@
 
     iget-object v6, v0, Lcom/prismraw/camera/MainActivity;->drawerToggle:Landroid/widget/Button;
 
-    invoke-virtual {v5, v6}, Landroid/widget/LinearLayout;->addView(Landroid/view/View;)V
+    new-instance v8, Landroid/widget/LinearLayout$LayoutParams;
+
+    invoke-direct {v8, v11, v11}, Landroid/widget/LinearLayout$LayoutParams;-><init>(II)V
+
+    const/high16 v9, 0x40c00000    # 6.0f
+
+    invoke-direct {v0, v9}, Lcom/prismraw/camera/MainActivity;->dp(F)I
+
+    move-result v9
+
+    iput v9, v8, Landroid/widget/LinearLayout$LayoutParams;->leftMargin:I
+
+    invoke-virtual {v5, v6, v8}, Landroid/widget/LinearLayout;->addView(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V
 
     .line 178
     const/high16 v6, 0x41400000    # 12.0f
@@ -2081,7 +2093,7 @@
     .line 186
     const v10, -0x43dad9dd
 
-    const/16 v15, 0x18
+    const/16 v15, 0xa
 
     invoke-static {v0, v10, v15}, Lcom/prismraw/camera/Ui;->ripple(Landroid/content/Context;II)Landroid/graphics/drawable/Drawable;
 
@@ -2145,6 +2157,8 @@
     invoke-virtual {v5, v3}, Landroid/widget/Button;->setVisibility(I)V
 
     .line 193
+    const/16 v3, 0xa
+
     new-instance v5, Landroid/graphics/drawable/ClipDrawable;
 
     const v8, -0xcc98ae
@@ -2291,7 +2305,7 @@
     .line 203
     iget-object v10, v0, Lcom/prismraw/camera/MainActivity;->thumbnail:Landroid/widget/ImageView;
 
-    const/16 v14, 0xc
+    const/16 v14, 0xa
 
     invoke-direct {v0, v4, v14}, Lcom/prismraw/camera/MainActivity;->shape(II)Landroid/graphics/drawable/GradientDrawable;
 
@@ -2497,7 +2511,7 @@
 
     const v7, -0x43dad9dd
 
-    const/16 v8, 0xe
+    const/16 v8, 0xa
 
     invoke-static {v0, v7, v8}, Lcom/prismraw/camera/Ui;->ripple(Landroid/content/Context;II)Landroid/graphics/drawable/Drawable;
 
@@ -2900,15 +2914,9 @@
 
     move v4, p1
 
-    invoke-direct/range {v3 .. v8}, Lcom/prismraw/camera/MainActivity;->fromLog(IDD)D
+    invoke-static/range {v4 .. v8}, Lcom/prismraw/camera/AutoExposure;->sliderIso(IDD)I
 
-    move-result-wide v2
-
-    invoke-static {v2, v3}, Ljava/lang/Math;->round(D)J
-
-    move-result-wide v2
-
-    long-to-int p1, v2
+    move-result p1
 
     iput p1, p0, Lcom/prismraw/camera/MainActivity;->requestedIso:I
 
@@ -5220,13 +5228,7 @@
 
     iput v0, p0, Lcom/prismraw/camera/MainActivity;->evIndex:I
 
-    iget-object v1, p0, Lcom/prismraw/camera/MainActivity;->engine:Lcom/prismraw/camera/CameraEngine;
-
-    iget v2, p0, Lcom/prismraw/camera/MainActivity;->currentIso:I
-
-    iget-wide v3, p0, Lcom/prismraw/camera/MainActivity;->currentTime:J
-
-    invoke-virtual {v1, v0, v2, v3, v4}, Lcom/prismraw/camera/CameraEngine;->manualExposure(IIJ)V
+    invoke-static {p0}, Lcom/prismraw/camera/LiveExposure;->reset(Lcom/prismraw/camera/MainActivity;)V
     invoke-static {p0}, Lcom/prismraw/camera/FlashPanel;->settingsChanged(Lcom/prismraw/camera/MainActivity;)V
 
     iget-object v1, p0, Lcom/prismraw/camera/MainActivity;->engine:Lcom/prismraw/camera/CameraEngine;
@@ -6370,7 +6372,7 @@
     invoke-direct {v3, v1, v4, v5, v6}, Landroid/widget/PopupWindow;-><init>(Landroid/view/View;IIZ)V
 
     .line 835
-    const/16 v4, 0x12
+    const/16 v4, 0xc
 
     const v5, -0xd8d7db
 
@@ -8546,77 +8548,9 @@
 .end method
 
 .method private timeLabel(J)Ljava/lang/String;
-    .locals 4
-
-    .line 524
-    long-to-double p1, p1
-
-    const-wide v0, 0x41cdcd6500000000L    # 1.0E9
-
-    div-double/2addr p1, v0
-
-    const-wide/high16 v0, 0x3ff0000000000000L    # 1.0
-
-    cmpl-double v2, p1, v0
-
-    if-ltz v2, :cond_0
-
-    sget-object v0, Ljava/util/Locale;->US:Ljava/util/Locale;
-
-    invoke-static {p1, p2}, Ljava/lang/Double;->valueOf(D)Ljava/lang/Double;
-
+    .locals 0
+    invoke-static {p1, p2}, Lcom/prismraw/camera/AutoExposure;->timeLabel(J)Ljava/lang/String;
     move-result-object p1
-
-    filled-new-array {p1}, [Ljava/lang/Object;
-
-    move-result-object p1
-
-    const-string p2, "%.1f s"
-
-    invoke-static {v0, p2, p1}, Ljava/lang/String;->format(Ljava/util/Locale;Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;
-
-    move-result-object p1
-
-    goto :goto_0
-
-    :cond_0
-    new-instance v2, Ljava/lang/StringBuilder;
-
-    invoke-direct {v2}, Ljava/lang/StringBuilder;-><init>()V
-
-    const-string v3, "1/"
-
-    invoke-virtual {v2, v3}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    move-result-object v2
-
-    div-double/2addr v0, p1
-
-    invoke-static {v0, v1}, Ljava/lang/Math;->round(D)J
-
-    move-result-wide p1
-
-    const-wide/16 v0, 0x1
-
-    invoke-static {v0, v1, p1, p2}, Ljava/lang/Math;->max(JJ)J
-
-    move-result-wide p1
-
-    invoke-virtual {v2, p1, p2}, Ljava/lang/StringBuilder;->append(J)Ljava/lang/StringBuilder;
-
-    move-result-object p1
-
-    const-string p2, " s"
-
-    invoke-virtual {p1, p2}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    move-result-object p1
-
-    invoke-virtual {p1}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
-
-    move-result-object p1
-
-    :goto_0
     return-object p1
 .end method
 
@@ -11327,6 +11261,7 @@
 .method protected onDestroy()V
     .locals 1
     invoke-static {p0}, Lcom/prismraw/camera/FlashPanel;->destroy(Lcom/prismraw/camera/MainActivity;)V
+    invoke-static {p0}, Lcom/prismraw/camera/HudLevel;->destroy(Lcom/prismraw/camera/MainActivity;)V
 
     iget-object v0, p0, Lcom/prismraw/camera/MainActivity;->cameraLaunchRecovery:Lcom/prismraw/camera/CameraSafeMode;
 
@@ -11403,7 +11338,9 @@
 
 .method protected onPause()V
     .locals 3
+    invoke-static {p0}, Lcom/prismraw/camera/PowerPanel;->pause(Lcom/prismraw/camera/MainActivity;)V
     invoke-static {p0}, Lcom/prismraw/camera/FlashPanel;->pause(Lcom/prismraw/camera/MainActivity;)V
+    invoke-static {p0}, Lcom/prismraw/camera/HudLevel;->pause(Lcom/prismraw/camera/MainActivity;)V
 
     invoke-static {p0}, Lcom/prismraw/camera/FirstRun;->detach(Landroid/app/Activity;)V
 
@@ -11637,47 +11574,29 @@
 
     const/4 v3, 0x0
 
-    invoke-virtual {p0, v2, v3}, Lcom/prismraw/camera/MainActivity;->getSharedPreferences(Ljava/lang/String;I)Landroid/content/SharedPreferences;
+    iget-object v4, p0, Lcom/prismraw/camera/MainActivity;->gridKey:Landroid/view/View;
 
-    move-result-object v4
-
-    const-string v5, "grid"
-
-    invoke-interface {v4, v5, v0}, Landroid/content/SharedPreferences;->getBoolean(Ljava/lang/String;Z)Z
+    invoke-static {p0, v1, v4}, Lcom/prismraw/camera/CompositionGrid;->load(Landroid/content/Context;Landroid/view/View;Landroid/view/View;)I
 
     move-result v4
 
-    iput-boolean v4, v1, Lcom/prismraw/camera/MainActivity$GridViewfinder;->shown:Z
-
-    iget-object v1, p0, Lcom/prismraw/camera/MainActivity;->grid:Lcom/prismraw/camera/MainActivity$GridViewfinder;
-
-    invoke-virtual {v1}, Lcom/prismraw/camera/MainActivity$GridViewfinder;->invalidate()V
-
-    iget-object v1, p0, Lcom/prismraw/camera/MainActivity;->gridKey:Landroid/view/View;
-
-    iget-object v4, p0, Lcom/prismraw/camera/MainActivity;->grid:Lcom/prismraw/camera/MainActivity$GridViewfinder;
-
-    iget-boolean v4, v4, Lcom/prismraw/camera/MainActivity$GridViewfinder;->shown:Z
-
-    invoke-virtual {v1, v4}, Landroid/view/View;->setSelected(Z)V
-
-    iget-object v1, p0, Lcom/prismraw/camera/MainActivity;->gridKey:Landroid/view/View;
-
-    iget-object v4, p0, Lcom/prismraw/camera/MainActivity;->grid:Lcom/prismraw/camera/MainActivity$GridViewfinder;
-
-    iget-boolean v4, v4, Lcom/prismraw/camera/MainActivity$GridViewfinder;->shown:Z
+    iput v4, v1, Lcom/prismraw/camera/MainActivity$GridViewfinder;->mode:I
 
     if-eqz v4, :cond_2
 
-    const/high16 v4, 0x3f800000    # 1.0f
+    const/4 v4, 0x1
 
     goto :goto_0
 
     :cond_2
-    const v4, 0x3f266666    # 0.65f
+    const/4 v4, 0x0
 
     :goto_0
-    invoke-virtual {v1, v4}, Landroid/view/View;->setAlpha(F)V
+    iput-boolean v4, v1, Lcom/prismraw/camera/MainActivity$GridViewfinder;->shown:Z
+
+    iget-object v4, p0, Lcom/prismraw/camera/MainActivity;->gridKey:Landroid/view/View;
+
+    invoke-static {p0, v1, v4}, Lcom/prismraw/camera/HudLevel;->resume(Lcom/prismraw/camera/MainActivity;Landroid/view/View;Landroid/view/View;)V
 
     invoke-virtual {p0, v2, v3}, Lcom/prismraw/camera/MainActivity;->getSharedPreferences(Ljava/lang/String;I)Landroid/content/SharedPreferences;
 
@@ -11878,7 +11797,9 @@
 
     iput-boolean p2, p0, Lcom/prismraw/camera/MainActivity;->whiteLocked:Z
 
-    iput p2, p0, Lcom/prismraw/camera/MainActivity;->evIndex:I
+    iget-object v0, p0, Lcom/prismraw/camera/MainActivity;->engine:Lcom/prismraw/camera/CameraEngine;
+    iget v0, v0, Lcom/prismraw/camera/CameraEngine;->ev:I
+    iput v0, p0, Lcom/prismraw/camera/MainActivity;->evIndex:I
 
     iget-object v0, p0, Lcom/prismraw/camera/MainActivity;->autoButton:Landroid/widget/Button;
 
@@ -12140,7 +12061,7 @@
     move v1, p2
 
     :goto_4
-    const/16 v2, 0x18
+    const/16 v2, 0xa
 
     invoke-direct {p0, v1, v2}, Lcom/prismraw/camera/MainActivity;->shape(II)Landroid/graphics/drawable/GradientDrawable;
 

@@ -25,6 +25,12 @@ final class CaptureDeadline {
 
     private static long ceil(long n, long d) { return n / d + (n % d == 0 ? 0 : 1); }
 
+    // The camera watchdog ends at image/result pairing, before asynchronous publication.
+    // Keep the existing short-shot floor and the burst path's readout margin.
+    static long acquisitionMs(long totalExposureNs) {
+        return Math.min(MAX_MS, Math.max(20_000L, 10_000L + 2 * ceil(totalExposureNs, 1_000_000L)));
+    }
+
     interface Scheduler {
         long nowNs();
         Runnable schedule(Runnable expiry, long delayNs); // returns a non-blocking cancellation

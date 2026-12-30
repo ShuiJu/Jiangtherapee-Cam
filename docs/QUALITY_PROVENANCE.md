@@ -33,7 +33,7 @@ Use `CaptureProvenance.begin(id, route.stableId(), stream.outputId, mode)` at ad
 | `motionP95Px`, `medianResidual`, `inlierFraction`, `exposureEv` | Displacement in RAW pixels, photometric error and agreement in [0,1], signed exposure offset from burst median in EV |
 | `noiseMethod`, `noiseLevel`, `noiseVariance`, `noiseExpected` | ISO / TEMPORAL / NEIF / MIXED, evaluation signal in [0,1], estimated variance and optional known target in normalized RAW squared units. The decoded `noiseError` is estimate minus target, absent if either is unknown |
 | `backend`, `input`, `compute`, `cpuFallback` | FULL_ONLY / WINDOWED_V1 capability, confirmed NONE / FULL / WINDOWED input, CPU / GPU / HTP / NPU / MIXED and explicit fallback status |
-| `negative`, `highlight`, `negativeLoss`, `highlightLoss` | Final linear RGB sample counts and optional summed excursions below 0 and above 1. A loss requires the matching count and is zero exactly when its count is zero |
+| `negative`, `highlight`, `negativeLoss`, `highlightLoss` | Final linear RGB sample counts and optional summed excursions below the [encoder floor](REGISTRATION_NOISE.md#final-raster-metrics) and above 1. A loss requires the matching count and is zero exactly when its count is zero |
 | `meterNs`, `captureNs`, `processNs`, `exportNs`, `elapsedNs`, `reason` | Monotonic durations in ns and optional terminal refusal/failure text. Stages may overlap |
 
 ## Integration points

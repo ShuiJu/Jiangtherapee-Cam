@@ -24,8 +24,6 @@
 
 .field private static final LOGICAL_PREVIEW_TIMEOUT_MS:J = 0x5dcL
 
-.field private static final MAX_MANUAL_SHUTTER_NS:J = 0x3b9aca0L
-
 .field private static final MAX_OPEN_RETRIES:I = 0x3
 
 .field private static final OPEN_RETRY_DELAY_MS:J = 0x1f4L
@@ -1572,6 +1570,7 @@
 
     .line 970
     :goto_0
+    invoke-static {p0, p1}, Lcom/prismraw/camera/LiveExposure;->preview(Lcom/prismraw/camera/CameraEngine;Landroid/hardware/camera2/CaptureRequest$Builder;)V
     iget-object v0, p0, Lcom/prismraw/camera/CameraEngine;->lens:Lcom/prismraw/camera/CameraEngine$Lens;
 
     sget-object v3, Landroid/hardware/camera2/CameraCharacteristics;->CONTROL_AF_AVAILABLE_MODES:Landroid/hardware/camera2/CameraCharacteristics$Key;
@@ -1955,43 +1954,7 @@
 
     check-cast v0, [I
 
-    .line 1004
-    sget-object v3, Landroid/os/Build;->MODEL:Ljava/lang/String;
-
-    sget-object v4, Ljava/util/Locale;->ROOT:Ljava/util/Locale;
-
-    invoke-virtual {v3, v4}, Ljava/lang/String;->toUpperCase(Ljava/util/Locale;)Ljava/lang/String;
-
-    move-result-object v3
-
-    const-string v4, "SM-S908B"
-
-    invoke-virtual {v3, v4}, Ljava/lang/String;->startsWith(Ljava/lang/String;)Z
-
-    move-result v3
-
-    .line 1005
-    if-eqz v3, :cond_12
-
-    invoke-static {v0, v1}, Lcom/prismraw/camera/CameraEngine;->has([II)Z
-
-    move-result v3
-
-    if-eqz v3, :cond_12
-
-    .line 1006
-    sget-object v0, Landroid/hardware/camera2/CaptureRequest;->STATISTICS_LENS_SHADING_MAP_MODE:Landroid/hardware/camera2/CaptureRequest$Key;
-
-    invoke-static {v1}, Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;
-
-    move-result-object v1
-
-    invoke-direct {p0, p1, v0, v1}, Lcom/prismraw/camera/CameraEngine;->setIfAvailable(Landroid/hardware/camera2/CaptureRequest$Builder;Landroid/hardware/camera2/CaptureRequest$Key;Ljava/lang/Object;)V
-
-    goto :goto_6
-
     .line 1007
-    :cond_12
     invoke-static {v0, v2}, Lcom/prismraw/camera/CameraEngine;->has([II)Z
 
     move-result v0
@@ -2008,7 +1971,6 @@
 
     .line 1008
     :cond_13
-    :goto_6
     invoke-static {p0, p1}, Lcom/prismraw/camera/CameraPower;->preview(Lcom/prismraw/camera/CameraEngine;Landroid/hardware/camera2/CaptureRequest$Builder;)V
 
     return-void
@@ -2137,6 +2099,8 @@
     invoke-virtual {p1, v3, v4}, Landroid/hardware/camera2/CaptureRequest$Builder;->set(Landroid/hardware/camera2/CaptureRequest$Key;Ljava/lang/Object;)V
 
     .line 1381
+    invoke-static {p1, v0, v1}, Lcom/prismraw/camera/Camera2Metering;->frameDuration(Landroid/hardware/camera2/CaptureRequest$Builder;J)V
+
     if-eqz p2, :cond_2
 
     new-instance p1, Ljava/lang/StringBuilder;
@@ -2854,7 +2818,8 @@
 
     iget-object v0, p0, Lcom/prismraw/camera/CameraEngine;->captureTimeout:Ljava/lang/Runnable;
 
-    const-wide/16 v1, 0x4e20
+    invoke-static {p0}, Lcom/prismraw/camera/Camera2Metering;->acquisitionMs(Lcom/prismraw/camera/CameraEngine;)J
+    move-result-wide v1
 
     invoke-virtual {p1, v0, v1, v2}, Landroid/os/Handler;->postDelayed(Ljava/lang/Runnable;J)Z
 
@@ -2964,20 +2929,16 @@
 
     iget-object v2, p0, Lcom/prismraw/camera/CameraEngine;->captureTimeout:Ljava/lang/Runnable;
 
-    iget-object v3, p0, Lcom/prismraw/camera/CameraEngine;->activeStream:Lcom/prismraw/camera/CameraCatalog$Stream;
+    invoke-static {p0}, Lcom/prismraw/camera/Camera2Metering;->acquisitionMs(Lcom/prismraw/camera/CameraEngine;)J
+    move-result-wide v3
 
-    iget-boolean v3, v3, Lcom/prismraw/camera/CameraCatalog$Stream;->remosaic:Z
-
-    if-eqz v3, :cond_1
-
-    const-wide/32 v3, 0x9c40
-
-    goto :goto_0
-
+    iget-object v5, p0, Lcom/prismraw/camera/CameraEngine;->activeStream:Lcom/prismraw/camera/CameraCatalog$Stream;
+    iget-boolean v5, v5, Lcom/prismraw/camera/CameraCatalog$Stream;->remosaic:Z
+    if-eqz v5, :cond_1
+    const-wide/32 v5, 0x9c40
+    invoke-static {v3, v4, v5, v6}, Ljava/lang/Math;->max(JJ)J
+    move-result-wide v3
     :cond_1
-    const-wide/16 v3, 0x4e20
-
-    :goto_0
     invoke-virtual {v1, v2, v3, v4}, Landroid/os/Handler;->postDelayed(Ljava/lang/Runnable;J)Z
 
     iget v1, p0, Lcom/prismraw/camera/CameraEngine;->generation:I
@@ -9645,7 +9606,11 @@
     .line 1156
     iget-boolean v1, v0, Lcom/prismraw/camera/CameraEngine;->manual:Z
 
-    if-nez v1, :cond_b
+    if-eqz v1, :ndk_auto_hud
+    invoke-static {v0}, Lcom/prismraw/camera/LiveExposure;->manualTarget(Lcom/prismraw/camera/CameraEngine;)Lcom/prismraw/camera/AutoExposure;
+    move-result-object v5
+    goto :cond_b
+    :ndk_auto_hud
 
     iget-object v1, v0, Lcom/prismraw/camera/CameraEngine;->lens:Lcom/prismraw/camera/CameraEngine$Lens;
 
@@ -10733,7 +10698,9 @@
 
     iput-boolean v0, p0, Lcom/prismraw/camera/CameraEngine;->awbLock:Z
 
-    iput v0, p0, Lcom/prismraw/camera/CameraEngine;->ev:I
+    invoke-static {p0}, Lcom/prismraw/camera/LiveExposure;->reopen(Lcom/prismraw/camera/CameraEngine;)I
+    move-result v1
+    iput v1, p0, Lcom/prismraw/camera/CameraEngine;->ev:I
 
     iget v1, p0, Lcom/prismraw/camera/CameraEngine;->generation:I
 
@@ -13788,27 +13755,9 @@
 
     mul-long/2addr v4, v6
 
-    const-wide/32 v6, 0xf4240
-
-    div-long/2addr v4, v6
-
-    .line 2032
     iget-object v0, v1, Lcom/prismraw/camera/CameraEngine;->worker:Landroid/os/Handler;
-
     iget-object v2, v1, Lcom/prismraw/camera/CameraEngine;->captureTimeout:Ljava/lang/Runnable;
-
-    const-wide/16 v6, 0x2
-
-    mul-long/2addr v4, v6
-
-    const-wide/16 v6, 0x2710
-
-    add-long/2addr v4, v6
-
-    const-wide/16 v6, 0x4e20
-
-    invoke-static {v6, v7, v4, v5}, Ljava/lang/Math;->max(JJ)J
-
+    invoke-static {v4, v5}, Lcom/prismraw/camera/CaptureDeadline;->acquisitionMs(J)J
     move-result-wide v4
 
     invoke-virtual {v0, v2, v4, v5}, Landroid/os/Handler;->postDelayed(Ljava/lang/Runnable;J)Z
@@ -14099,6 +14048,12 @@
 
     iget-wide v6, v0, Lcom/prismraw/camera/CameraEngine;->exposure:J
 
+    if-gtz v1, :goto_4
+    const/4 v3, 0x0
+    invoke-static {v0, v3}, Lcom/prismraw/camera/LiveExposure;->plan(Lcom/prismraw/camera/CameraEngine;Z)Lcom/prismraw/camera/ExposurePriority$Preview;
+    move-result-object v3
+    iget v10, v3, Lcom/prismraw/camera/ExposurePriority$Preview;->iso:I
+    iget-wide v6, v3, Lcom/prismraw/camera/ExposurePriority$Preview;->time:J
     goto :goto_4
 
     :cond_a
@@ -14116,23 +14071,8 @@
 
     check-cast v3, [I
 
-    .line 1116
-    sget-object v6, Landroid/os/Build;->MODEL:Ljava/lang/String;
-
-    sget-object v7, Ljava/util/Locale;->ROOT:Ljava/util/Locale;
-
-    invoke-virtual {v6, v7}, Ljava/lang/String;->toUpperCase(Ljava/util/Locale;)Ljava/lang/String;
-
-    move-result-object v6
-
-    const-string v7, "SM-S908B"
-
-    invoke-virtual {v6, v7}, Ljava/lang/String;->startsWith(Ljava/lang/String;)Z
-
-    move-result v6
-
     .line 1117
-    xor-int/2addr v6, v5
+    move v6, v5
 
     if-lez v1, :cond_b
 
@@ -14966,7 +14906,8 @@
 
     iget-object v2, v0, Lcom/prismraw/camera/CameraEngine;->captureTimeout:Ljava/lang/Runnable;
 
-    const-wide/16 v4, 0x4e20
+    invoke-static {v15}, Lcom/prismraw/camera/Camera2Metering;->burstMs(Ljava/util/List;)J
+    move-result-wide v4
 
     invoke-virtual {v1, v2, v4, v5}, Landroid/os/Handler;->postDelayed(Ljava/lang/Runnable;J)Z
 
@@ -17523,6 +17464,12 @@
     .line 671
     :cond_1
     :try_start_1
+    invoke-static {p0, p2}, Lcom/prismraw/camera/DualIsoCalibration;->image(Lcom/prismraw/camera/CameraEngine;Landroid/media/Image;)Z
+    move-result v0
+    if-eqz v0, :regular_image
+    return-void
+
+    :regular_image
     iget-boolean v0, p0, Lcom/prismraw/camera/CameraEngine;->busy:Z
 
     if-nez v0, :cond_4

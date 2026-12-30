@@ -485,6 +485,7 @@ def _worker_fast(in_path):
     def warm(orientation):
         warmup.append(pool.submit(models[initial].session, orientation, controls_only=True))
 
+    start = time.perf_counter()
     quick = None
     if raw and cached is None and not is_linear and not safe:
         try:
@@ -494,9 +495,9 @@ def _worker_fast(in_path):
             # The optional CFA preview cannot reject an otherwise decodable original.
     if raw and cached is None and quick is None:
         stage("RAW 解码", "正在解码 RAW…")
-    start = time.perf_counter()
     photo = cached or quick or engine.load(in_path)
-    engine.timing("preview_decode", start)
+    engine.timing("preview_decode", start, quick=quick is not None, cached=cached is not None,
+                  method=photo.method)
     color = RasterColor.read(in_path)
     preview_profile = color.profile("SRGB") if color and color.wide else None
 

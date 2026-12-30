@@ -61,10 +61,13 @@ final class CameraPower {
     private Runnable timeout;
     private Runnable waiting;
     RawTransaction shot;
+    DualIsoCalibration calibration;
+    volatile boolean external;
     volatile FlashCapture flash;
     volatile long appliedNs;
     static long manualLimit(CameraEngine e,CameraEngine.Lens lens) {
-        return Math.max(lens.maxShutter(),e.power.appliedNs);
+        if (!e.power.external) return lens.maxShutter();
+        return Math.min(lens.maxShutter(),Math.max(AutoExposure.PREVIEW_NS,e.power.appliedNs));
     }
     volatile boolean flashPinned;
     volatile String physical;
@@ -158,21 +161,18 @@ final class CameraPower {
         CameraPower p=e.power;
         Opened o=p.opened;
         if (!p.current(o)) return;
+        if (result.getFrameNumber()%8==0) traceExposure(e,request,result,"preview");
         String active=result.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID);
         boolean changed=!java.util.Objects.equals(p.physical,active);
         if (changed) {
             p.physical=active;
             o.physicalRevision++;
         }
+        p.live.frame(e,result,changed || !o.previewSeen);
         if (changed || !o.previewSeen) {
             o.previewSeen=true;
             PowerPanel panel=p.ui;
             if (panel!=null) e.main.post(panel::physicalChanged);
-        }
-        if (e.manual) {
-            Integer gain=result.get(CaptureResult.SENSOR_SENSITIVITY);
-            Long time=result.get(CaptureResult.SENSOR_EXPOSURE_TIME);
-            if (gain!=null && time!=null) LiveExposure.observe(e,gain,time);
         }
         Integer af=result.get(CaptureResult.CONTROL_AF_STATE);
         if (af==null || af==0 || af==2 || af==4) p.previewDistance=result.get(CaptureResult.LENS_FOCUS_DISTANCE);
@@ -193,6 +193,34 @@ final class CameraPower {
             p.notifyTarget();
             p.arm(p.focus.selection());
         } else p.settled();
+    }
+
+    static void traceExposure(CameraEngine e,CaptureRequest q,CaptureResult r,String kind) {
+        if (q==null || !android.util.Log.isLoggable("JCamExposure",android.util.Log.DEBUG)) return;
+        CameraEngine.Lens l=e.lens;
+        StringBuilder s=new StringBuilder(kind).append(" id=").append(l.id).append(" mm=").append(l.equivalent)
+                .append(" time=").append(l.sensor(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE))
+                .append(" iso=").append(l.sensor(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE))
+                .append(" analog=").append(l.sensor(CameraCharacteristics.SENSOR_MAX_ANALOG_SENSITIVITY))
+                .append(" boost=").append(l.sensor(CameraCharacteristics.CONTROL_POST_RAW_SENSITIVITY_BOOST_RANGE))
+                .append(" step=").append(l.sensor(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP))
+                .append(" range=").append(l.sensor(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE))
+                .append(" locks=").append(e.exposureLocks).append(" ev=").append(e.ev)
+                .append(" target=").append(e.iso).append("/").append(e.exposure)
+                .append(" req=").append(q.get(CaptureRequest.SENSOR_SENSITIVITY)).append("/")
+                .append(q.get(CaptureRequest.SENSOR_EXPOSURE_TIME)).append("/")
+                .append(q.get(CaptureRequest.CONTROL_POST_RAW_SENSITIVITY_BOOST)).append("/")
+                .append(q.get(CaptureRequest.CONTROL_AE_MODE)).append("/")
+                .append(q.get(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION)).append("/")
+                .append(q.get(CaptureRequest.CONTROL_MODE)).append("/").append(q.get(CaptureRequest.TONEMAP_MODE))
+                .append(" res=").append(r.get(CaptureResult.SENSOR_SENSITIVITY)).append("/")
+                .append(r.get(CaptureResult.SENSOR_EXPOSURE_TIME)).append("/")
+                .append(r.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST)).append("/")
+                .append(r.get(CaptureResult.CONTROL_AE_MODE)).append("/")
+                .append(r.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION)).append("/")
+                .append(r.get(CaptureResult.CONTROL_MODE)).append("/").append(r.get(CaptureResult.TONEMAP_MODE))
+                .append(" frame=").append(r.getFrameNumber()).append(" dt=").append(r.get(CaptureResult.SENSOR_FRAME_DURATION));
+        android.util.Log.d("JCamExposure",s.toString());
     }
 
     private void settled() {
@@ -314,6 +342,7 @@ final class CameraPower {
         CameraPower p=e.power;
         p.appliedNs=0;
         p.opened=null;
+        if (p.calibration!=null) p.calibration.retire();
         RawTransaction.cancel(e);
         if (e.reader!=null) p.leases.retire(e.reader,e.reader::close);
     }
