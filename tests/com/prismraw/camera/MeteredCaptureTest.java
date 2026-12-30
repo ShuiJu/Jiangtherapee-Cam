@@ -343,6 +343,27 @@ public final class MeteredCaptureTest {
     }
 
     private static void dualIso(Executor scanner) throws Exception {
+        // The Nano/Night burst must replay the chosen exposure without retaining a probe.
+        for (int iso:new int[]{100,400}) for (ExposureMetering mode:ExposureMetering.values()) {
+            Camera burst=new Camera(scanner,true);
+            burst.shot.start(Output.NANO,new ExposureMetering.Options(mode.name(),true),
+                    new Limits(80128,8000000,100,6400,3200).lockedTo(iso),
+                    new AutoExposure(2000000,iso),null,100,ProcessingPolicy.BALANCED,ExposurePriority.ISO);
+            if (mode!=ExposureMetering.STANDARD) {
+                Raw probe=new Raw(1,1999999,iso,800);
+                burst.shot.deliver(burst.token,probe);
+                burst.awaitScan().run();
+                check(probe.closes==1 && burst.outcome.diagnostics.probes.get(0).stats.grid!=null,
+                        "burst retains only clipping evidence");
+            }
+            check(burst.outcome.selected==null && burst.outcome.plan.lockedIso==iso &&
+                    burst.outcome.plan.requested.shutterNs==2000000,"burst preserves ISO and shutter");
+            burst.outcome.requireResult(1999999L,iso);
+            try {
+                burst.outcome.requireResult(1999999L,iso==100 ? 400 : 100);
+                throw new AssertionError("accepted switched ISO during burst");
+            } catch (IllegalArgumentException expected) {}
+        }
         Limits limits=new Limits(80128,8000000,100,6400,3200).lockedTo(400);
         AutoExposure seed=new AutoExposure(4000000,100);
         Camera standard=new Camera(scanner);

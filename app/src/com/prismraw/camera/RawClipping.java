@@ -16,7 +16,7 @@ final class RawClipping {
     static String availability(boolean enabled,ExposureMetering.Options options,int mode,
                                boolean jpeg,String refusal) {
         if (!enabled) return "未开启通道裁切图，新的测量不会记录位置";
-        if (mode==7 || mode==11) return "夜景使用独立曝光流程，不进行 RAW 高光探测";
+        if (mode==7) return "夜景使用独立曝光流程，不进行 RAW 高光探测";
         if (mode==9) return "厂商多帧模式使用独立曝光流程，不进行 RAW 高光探测";
         if (jpeg) return "仅拍摄 JPEG，无法测量 RAW 裁切";
         if (options.mode==ExposureMetering.STANDARD)

@@ -34,7 +34,8 @@ final class CameraAdvice {
     static String blocked(ExposureMetering.Options o, int mode, boolean manual, boolean jpeg,
                           boolean camera2, RawOutputCatalog.Path path, boolean controls, boolean analog) {
         if (!active(o)) return null;
-        if (mode==11 || mode==7) return "夜景使用独立曝光流程";
+        // Night (11) shares Nano's metered RAW burst. Only the vendor paths own exposure.
+        if (mode==7) return "夜景使用独立曝光流程";
         if (mode==9) return "厂商多帧模式使用独立曝光流程";
         if (jpeg) return "仅拍摄 JPEG 时没有可验证的 RAW";
         if (!camera2) return "当前原生相机通道未验证曝光控制，请选择 Camera2";

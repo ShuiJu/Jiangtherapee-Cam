@@ -15,6 +15,7 @@ import java.util.function.LongSupplier;
 
 /** One shutter transaction. All state transitions and listener calls run on the camera worker. */
 final class MeteredCapture {
+    // NANO is the shared Nano/Night burst path. Only single shots retain a probe.
     enum Output { SINGLE_RAW, NANO }
     enum Failure { ISO_UNAVAILABLE, ISO_MISMATCH, INVALID_EXPOSURE, INVALID_RAW, PROBE_FAILED,
                    SCANNER_UNAVAILABLE, TIMEOUT, NO_SAFE_EXPOSURE, CANCELLED }
@@ -131,7 +132,7 @@ final class MeteredCapture {
             selected = failure == null ? shot.retained : null;
         }
 
-        // Call before publishing a standard locked shot and for EVERY Nano result.
+        // Call before publishing a standard locked shot and for every burst result.
         void requireResult(Long time, Integer iso) {
             if (plan == null) throw new IllegalStateException("Capture failed: " + diagnostics.failure);
             if (!plan.accepts(time, iso))

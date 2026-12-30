@@ -2,15 +2,17 @@
 
 ## Controls and availability
 
+The simplified camera sheet retains the saved `rawClippingView` preference and omits the original recording switch and detail sheet described below. When enabled, Night (11) records the selected RAW probe in the private metering audit just like Nano.
+
 Open **拍摄设置 → 曝光保护**. **RAW 通道裁切图** stores a boolean in the private `preferences` file under `rawClippingView`. Missing or non-boolean values mean off. **查看通道裁切记录** opens a scrollable detail sheet with a fixed return control. It reads the two private audits once on a background thread. Open the sheet again for a fresh snapshot. No finder overlay, extra capture, preview histogram or persistent image is involved.
 
 The switch controls recording and displaying spatial data. The manual detail action can still show measured channel totals with the switch off. An old map remains private until the next metering audit replaces it. Re-enabling the switch can display that dated record. The current shutter and historical measurements are labeled separately.
 
 | Shutter or data source | What can be reported |
 | --- | --- |
-| Automatic single RAW or supported multi-frame super-resolution with 高光优先 or 严格高光保护 | Measured probes. The optional grid is collected in the same scan. |
+| Automatic single RAW, Nano or mode 11 Night with 高光优先 or 严格高光保护 | Measured probes. The optional grid is collected in the same scan. |
 | Standard exposure, including the minimum ISO lock | No highlight probe. The ISO lock alone does not run a scan. |
-| JPEG-only, vendor night, multi-frame night, vendor multi-frame | No supported probe. These paths have no matching sensor measurement or use independent exposure control. |
+| JPEG-only, vendor Night (7), vendor multi-frame (9) | No supported probe. These paths have no matching sensor measurement or use independent exposure control. |
 | Manual exposure, unavailable sensor controls, unverified packed white, unsupported path or insufficient reader depth | The existing admission reason from `RawTransaction.problem` applies. |
 | No measured frame, unreadable file or legacy record | Show a reason or the available measured values. Missing spatial data has no map. |
 | Earlier measurement after a mode or camera change | The dated probe remains historical. The figure does not describe the current preview or an unmeasured burst frame. |

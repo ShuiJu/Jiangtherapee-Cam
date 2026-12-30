@@ -35,7 +35,11 @@ public final class CameraAdviceTest {
                 new ExposureMetering.Options(m.name(),lock).save(store);
                 ExposureMetering.Options o=ExposureMetering.Options.load(store);
                 assert o.mode==m && o.forceBaseIso==lock;
-                assert blocked(o,10,false,false,true,Path.REGULAR,true,true)==null;
+                for (int mode:new int[]{10,11}) {
+                    assert blocked(o,mode,false,false,true,Path.REGULAR,true,true)==null;
+                    assert (blocked(o,mode,false,false,true,Path.REGULAR,true,false)!=null)==lock;
+                    assert (blocked(o,mode,false,false,false,Path.REGULAR,true,true)!=null)==active(o);
+                }
                 assert (blocked(o,0,true,false,true,Path.REGULAR,true,true)==null)==(m==ExposureMetering.STANDARD);
                 assert (blocked(o,0,false,false,true,Path.REGULAR,true,false)!=null)==lock;
                 assert (probeProblem(o,0,true)!=null)==active(o);
@@ -43,7 +47,7 @@ public final class CameraAdviceTest {
                 assert (probeProblem(o,2,false)!=null)==(m!=ExposureMetering.STANDARD);
                 assert probeProblem(o,2,true)==null;
                 if (active(o)) {
-                    for (int mode:new int[]{7,9,11})
+                    for (int mode:new int[]{7,9})
                         assert blocked(o,mode,false,false,true,Path.REGULAR,true,true)!=null;
                     for (Path p:Path.values()) if (p!=Path.REGULAR)
                         assert blocked(o,0,false,false,true,p,true,true)!=null;

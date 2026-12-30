@@ -175,9 +175,14 @@ public final class RawClippingTest {
         assert RawClipping.availability(false,strict,0,false,null).contains("未开启");
         assert RawClipping.availability(true,standard,0,false,null).contains("标准");
         assert RawClipping.availability(true,lock,0,false,null).contains("仅锁定");
-        assert RawClipping.availability(true,highlight,10,false,null).contains("下次");
+        for (int mode:new int[]{10,11}) {
+            assert RawClipping.availability(true,highlight,mode,false,null).contains("下次");
+            assert RawClipping.availability(true,strict,mode,false,null).contains("下次");
+            assert RawClipping.availability(true,lock,mode,false,null).contains("仅锁定");
+            assert RawClipping.availability(true,strict,mode,false,"缓冲区不足").equals("缓冲区不足");
+        }
         assert RawClipping.availability(true,strict,0,true,null).contains("JPEG");
-        for (int mode:new int[]{7,11}) assert RawClipping.availability(true,strict,mode,false,null).contains("夜景");
+        assert RawClipping.availability(true,strict,7,false,null).contains("夜景");
         assert RawClipping.availability(true,strict,9,false,null).contains("厂商");
         assert RawClipping.availability(true,strict,0,false,"缓冲区不足").equals("缓冲区不足");
     }
