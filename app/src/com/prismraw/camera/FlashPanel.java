@@ -87,6 +87,7 @@ final class FlashPanel {
         if (enabled && !text.contentEquals(status.getText())) StatusNotify.state(a,text);
         status.setText(text);
         refreshRescan();
+        ShutterProgress.changed();
     }
     void refreshRescan() {
         boolean visible=FlashSetup.rescanVisible(enabled,arm!=null,current(),busy());
@@ -274,6 +275,11 @@ final class FlashPanel {
 
     // A press is consumed whenever the switch is on. No ordinary fallback,
     // delayed press, automatic retry or optical test of a photograph.
+    boolean canShoot() {
+        return !busy() && armed() && a.cameraReady && !a.engine.busy &&
+                !FlashArm.cooling(FlashCapture.now(),usb.lastTransferNs()) && FlashRoute.problem(a.engine)==null;
+    }
+
     static boolean mainShutter(MainActivity a) {
         FlashPanel f=a.power.flash;
         if (!f.enabled) return false;
@@ -303,6 +309,7 @@ final class FlashPanel {
                 !Objects.equals(op.route.physical,checked.physical)) { configureSoon(); return; }
         running=op;
         refreshRescan();
+        ShutterProgress.changed();
         if (mode==Mode.SCAN) {
             history.beginScan(op.route.key(),op.log.file.getName());
             progress=new AlertDialog.Builder(a).setTitle("自动校准 · 最多 84 闪")

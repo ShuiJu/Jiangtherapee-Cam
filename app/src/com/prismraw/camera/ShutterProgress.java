@@ -63,8 +63,8 @@ final class ShutterProgress extends Drawable implements Runnable,View.OnAttachSt
         BurstArm shot=e==null ? null : e.power.burstArm;
         boolean cancelled=shot!=null && shot.state()==BurstArm.State.CANCELLED;
         fraction=shot==null ? -1 : (float)shot.collected()/shot.target;
-        boolean busy=Processing.capturing() || SingleDng.rendering() || a.burstBusy() ||
-                e!=null && (e.busy || e.n7CapturePending || e.burstWriting || shot!=null);
+        boolean captureBusy=PowerPanel.captureBusy(a);
+        boolean busy=captureBusy || Processing.capturing() || SingleDng.rendering();
         if (busy && !cancelled && button.getWidth()>0) {
             setBounds(0,0,button.getWidth(),button.getHeight());
             if (!visible) {
@@ -76,7 +76,7 @@ final class ShutterProgress extends Drawable implements Runnable,View.OnAttachSt
                 invalidateSelf();
             } else if (!spin.isStarted()) spin.start();
         } else if (visible) stop();
-        int refresh=a.power.refreshBurst(busy);
+        int refresh=a.power.refreshBurst(captureBusy);
         if (busy || refresh>0) main.postDelayed(this,busy ? 150 : refresh);
     }
 

@@ -4,6 +4,17 @@ package com.prismraw.camera;
 final class CaptureUiPolicy {
     static boolean burst(int mode) { return mode==10 || mode==11; }
 
+    static boolean autoArm(int mode,int startedMode,boolean resumed,boolean saved,boolean cameraReady,
+                           boolean n7Installed,boolean planOk,String streamProblem) {
+        return saved && resumed && mode==startedMode && burst(mode) && cameraReady &&
+                n7Installed && planOk && streamProblem==null;
+    }
+
+    static boolean shutterReady(boolean burst,boolean burstReady,boolean enabled,
+                                boolean cameraReady,boolean captureBusy,boolean flashBusy) {
+        return enabled && cameraReady && !captureBusy && !flashBusy && (!burst || burstReady);
+    }
+
     static String refusal(int mode,boolean armed,boolean session,boolean prepared,boolean busy,String issue) {
         if (!burst(mode)) return null;
         String name=mode==10 ? "Nano" : "Night";

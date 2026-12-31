@@ -83,6 +83,7 @@ final class ShutterInput implements View.OnTouchListener, Runnable {
         boolean hold=input.gesture.armed();
         shot.begin(hold,SystemClock.elapsedRealtime());
         a.engine.power.burstArm=shot;
+        a.power.pendingBurstMode=a.captureMode;
         if (hold) input.held=shot;
     }
 
@@ -107,7 +108,10 @@ final class ShutterInput implements View.OnTouchListener, Runnable {
             long now=SystemClock.elapsedRealtime();
             if (cancel ? shot.cancel(now) : shot.commit(now)) {
                 CameraPower.resolve(engine,shot,cancel);
-                if (cancel) a.rearmBurst();
+                if (cancel) {
+                    a.power.pendingBurstMode=0;
+                    a.cancelBurst();
+                }
             }
             shoot=!cancel;
         }

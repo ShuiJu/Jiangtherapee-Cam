@@ -66,6 +66,10 @@ final class CaptureColor {
         double base=Double.isFinite(appliedEv) ? appliedEv : 0;
         return Math.max(0,Math.min(2.0,boostEv-base));
     }
+    static void logStage(String name,long start) {
+        Log.i("JCamColor","JPEG "+name+" ms="+(android.os.SystemClock.elapsedRealtime()-start));
+    }
+
     static void finish(EditRecipe r,Bitmap bitmap,float appliedEv) {
         double boost=residualEv(r.mode,r.jpegBoostEv,appliedEv);
         ColorCalibration p=r.captureCalibration;
@@ -90,6 +94,22 @@ final class CaptureColor {
         for (int i=0;i<24;i++) hsl[i]=p.adjustment(i);
         return hsl;
     }
+    private static final int LUT_THREADS=Math.max(1,Math.min(4,Runtime.getRuntime().availableProcessors()/2));
+    private static final int LUT_STRIP_ROWS=128;
+    private static final java.util.concurrent.ThreadPoolExecutor LUT_POOL;
+    static {
+        if (LUT_THREADS>1) {
+            int workers=LUT_THREADS-1;
+            LUT_POOL=new java.util.concurrent.ThreadPoolExecutor(workers,workers,30,java.util.concurrent.TimeUnit.SECONDS,
+                    new java.util.concurrent.LinkedBlockingQueue<>(),r->{
+                        Thread t=new Thread(r,"JCam-lut");
+                        t.setDaemon(true);
+                        t.setPriority(Math.max(Thread.MIN_PRIORITY,Thread.NORM_PRIORITY-2));
+                        return t;
+                    });
+            LUT_POOL.allowCoreThreadTimeOut(true);
+        } else LUT_POOL=null;
+    }
     private static ColorCalibration last;
     private static DirectJpegLook cached;
     static synchronized DirectJpegLook lookup(ColorCalibration p) {
@@ -104,13 +124,36 @@ final class CaptureColor {
         long start=android.os.SystemClock.elapsedRealtime();
         DirectJpegLook look=lookup(p);
         int w=bitmap.getWidth(),h=bitmap.getHeight();
-        int[] strip=new int[w*16];
-        for (int y=0;y<h;y+=16) {
-            int rows=Math.min(h-y,16);
+        int chunk=Math.min(h,LUT_STRIP_ROWS);
+        int[] strip=new int[w*chunk];
+        for (int y=0;y<h;y+=chunk) {
+            int rows=Math.min(h-y,chunk);
+            int total=w*rows;
             bitmap.getPixels(strip,0,w,0,y,w,rows);
-            look.apply(strip,w*rows);
+            if (LUT_POOL!=null && total>=250_000) {
+                int parts=LUT_THREADS;
+                int step=(total+parts-1)/parts;
+                java.util.concurrent.CountDownLatch done=new java.util.concurrent.CountDownLatch(parts-1);
+                for (int i=0;i<parts-1;i++) {
+                    final int from=i*step,to=Math.min(total,from+step);
+                    LUT_POOL.execute(()->{
+                        try { look.apply(strip,from,to); }
+                        finally { done.countDown(); }
+                    });
+                }
+                int lastFrom=(parts-1)*step;
+                if (lastFrom<total) look.apply(strip,lastFrom,total);
+                boolean interrupted=false;
+                while (true) {
+                    try { done.await(); break; }
+                    catch (InterruptedException e) { interrupted=true; }
+                }
+                if (interrupted) Thread.currentThread().interrupt();
+            } else {
+                look.apply(strip,0,total);
+            }
             bitmap.setPixels(strip,0,w,0,y,w,rows);
         }
-        Log.i("JCamColor","JPEG "+w+"x"+h+" LUT ms="+(android.os.SystemClock.elapsedRealtime()-start));
+        Log.i("JCamColor","JPEG "+w+"x"+h+" LUT threads="+LUT_THREADS+" ms="+(android.os.SystemClock.elapsedRealtime()-start));
     }
 }

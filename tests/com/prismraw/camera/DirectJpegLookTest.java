@@ -27,6 +27,11 @@ public class DirectJpegLookTest {
         int[] repeat=base.clone();
         lut.apply(repeat,repeat.length);
         assert Arrays.equals(copy,repeat) && !Arrays.equals(copy,base);
+        int[] sliced=base.clone();
+        lut.apply(sliced,0,173);
+        lut.apply(sliced,173,509);
+        lut.apply(sliced,509,sliced.length);
+        assert Arrays.equals(copy,sliced);
         assert (copy[180]&255)<170;
         for (int i=1;i<256;i++) {
             int x=copy[i]&255,prev=copy[i-1]&255;

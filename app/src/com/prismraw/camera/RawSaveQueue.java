@@ -55,8 +55,12 @@ final class RawSaveQueue {
         }
     }
 
+    synchronized boolean available(long bytes) {
+        return fits(bytes) && slots<depth && bytes<=budget-used;
+    }
+
     synchronized Slot reserve(long bytes,boolean reuse) {
-        if (!fits(bytes) || slots>=depth || bytes>budget-used) return null;
+        if (!available(bytes)) return null;
         Slot slot=new Slot((int)bytes);
         slots++;
         used+=bytes;

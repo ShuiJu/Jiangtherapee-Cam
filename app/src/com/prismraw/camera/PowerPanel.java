@@ -250,6 +250,7 @@ final class PowerPanel {
         PreviewPolicy.focus(a,false);
         if (a.power!=null) {
             a.power.nextChart=null;
+            a.power.pendingBurstMode=0;
             a.power.dismissCrop();
             if (a.power.shutter!=null) a.power.shutter.progress.stop();
         }
@@ -412,6 +413,7 @@ final class PowerPanel {
 
     static boolean reopen(MainActivity a,int next) {
         if (a.captureMode==next) return !a.cameraReady && a.power.planRefusal!=null;
+        a.power.pendingBurstMode=0;
         if (next!=0) a.power.flash.off();
         return true;
     }
@@ -513,6 +515,60 @@ final class PowerPanel {
         return FirstRun.ready(a.captureMode) && (a.captureMode!=10 || N7Htp.ready());
     }
 
+    private Boolean lastShutterReady;
+    // Owned by the accepted foreground press. Leaving the mode or pausing invalidates it.
+    int pendingBurstMode;
+
+    static boolean autoArm(MainActivity a,android.net.Uri uri) {
+        PowerPanel p=a.power;
+        if (p==null) return false;
+        int started=p.pendingBurstMode;
+        p.pendingBurstMode=0;
+        return a.burstBusy() && CaptureUiPolicy.autoArm(a.captureMode,started,a.resumed,
+                uri!=null,a.cameraReady,a.n7Installed,p.planRefusal==null,
+                a.engine==null ? "unavailable" : a.engine.n7StreamProblem);
+    }
+
+    static boolean captureBusy(MainActivity a) {
+        CameraEngine e=a.engine;
+        return a.burstBusy() || Processing.capturing(CaptureUiPolicy.burst(a.captureMode)) ||
+                e!=null && (e.busy || e.n7CapturePending || e.burstWriting || e.power.burstArm!=null);
+    }
+
+    private boolean shutterReady(boolean busy) {
+        boolean burst=CaptureUiPolicy.burst(a.captureMode);
+        boolean blocked=flash.busy() || (flash.enabled() && (burst || !flash.canShoot()));
+        if (!burst && !blocked && a.engine!=null && a.cameraReady && !busy) {
+            if (!flash.enabled()) blocked=RawTransaction.problem(a.engine.power.opened,options,
+                    a.powerShotMode(),a.exposureLocks==ExposurePriority.MANUAL)!=null;
+            if (a.captureMode==0 && !SingleDng.hasCapacity(a.engine)) blocked=true;
+        }
+        return CaptureUiPolicy.shutterReady(burst,burst && burstIssue(busy)==null,
+                a.shutter.isEnabled(),a.resumed && a.engine!=null && a.cameraReady,busy,blocked);
+    }
+
+    static void styleShutter(MainActivity a,boolean ready) {
+        if (a.power!=null && Boolean.valueOf(ready).equals(a.power.lastShutterReady)) return;
+        if (a.power!=null) a.power.lastShutterReady=ready;
+        a.shutter.setAlpha(1f);
+        android.graphics.drawable.Drawable bg=a.shutter.getBackground();
+        if (bg instanceof android.graphics.drawable.LayerDrawable) {
+            android.graphics.drawable.LayerDrawable layers=(android.graphics.drawable.LayerDrawable)bg;
+            if (layers.getNumberOfLayers()>=2) {
+                android.graphics.drawable.Drawable outer=layers.getDrawable(0);
+                android.graphics.drawable.Drawable inner=layers.getDrawable(1);
+                if (outer instanceof android.graphics.drawable.GradientDrawable) {
+                    android.graphics.drawable.GradientDrawable ring=(android.graphics.drawable.GradientDrawable)outer;
+                    ring.setColor(0xff111111);
+                    ring.setStroke(Ui.dp(a,1),ready ? 0xffe8e8e8 : 0xff52545a);
+                }
+                if (inner instanceof android.graphics.drawable.GradientDrawable) {
+                    ((android.graphics.drawable.GradientDrawable)inner).setColor(ready ? 0xffffffff : 0xff4e5056);
+                }
+            }
+        }
+    }
+
     static void controls(MainActivity a,int captured) {
         int mode=a.captureMode;
         boolean burst=CaptureUiPolicy.burst(mode);
@@ -521,7 +577,7 @@ final class PowerPanel {
         boolean enabled=burst || mode==7 || a.cameraReady && captured<0;
         a.shutter.setEnabled(enabled);
         SingleDng.controls(enabled);
-        a.shutter.setAlpha(enabled ? 1f : .4f);
+        styleShutter(a,a.power!=null && a.power.shutterReady(captureBusy(a)));
         String name=mode==10 ? "Nano" : "Night";
         a.shutter.setContentDescription(burst ? name+" 连拍并合成" : mode==7 ? "拍摄夜景" :
                 mode==9 ? "拍摄 SuperRAW" : "拍摄并保存原始 DNG");
@@ -551,10 +607,9 @@ final class PowerPanel {
     }
 
     int refreshBurst(boolean busy) {
+        boolean ready=shutterReady(busy);
+        styleShutter(a,ready);
         if (!CaptureUiPolicy.burst(a.captureMode)) return 0;
-        String issue=burstIssue(busy);
-        boolean ready=issue==null;
-        a.shutter.setAlpha(ready || busy ? 1f : .52f);
         if (!a.burstBusy()) {
             String name=a.captureMode==10 ? "Nano" : "Night";
             boolean preparing=FirstRun.waiting(a.captureMode) || !sessionReady() && planRefusal==null &&

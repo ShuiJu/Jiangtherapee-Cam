@@ -2291,19 +2291,11 @@
     .line 209
     new-instance v5, Landroid/graphics/drawable/GradientDrawable;
 
-    sget-object v8, Landroid/graphics/drawable/GradientDrawable$Orientation;->TL_BR:Landroid/graphics/drawable/GradientDrawable$Orientation;
+    invoke-direct {v5}, Landroid/graphics/drawable/GradientDrawable;-><init>()V
 
-    const v10, -0x454956
+    const/4 v8, -0x1
 
-    const v14, -0x1f2636
-
-    const v15, -0xc111f
-
-    filled-new-array {v15, v10, v14}, [I
-
-    move-result-object v10
-
-    invoke-direct {v5, v8, v10}, Landroid/graphics/drawable/GradientDrawable;-><init>(Landroid/graphics/drawable/GradientDrawable$Orientation;[I)V
+    invoke-virtual {v5, v8}, Landroid/graphics/drawable/GradientDrawable;->setColor(I)V
 
     .line 210
     const/4 v8, 0x1
@@ -2316,7 +2308,7 @@
     new-array v14, v6, [Landroid/graphics/drawable/Drawable;
 
     .line 212
-    const v15, -0x797b83
+    const v15, -0x171718
 
     const/16 v12, 0x64
 
@@ -9753,10 +9745,26 @@
 
     .line 731
     :cond_0
+    invoke-static {p0, p2}, Lcom/prismraw/camera/PowerPanel;->autoArm(Lcom/prismraw/camera/MainActivity;Landroid/net/Uri;)Z
+
+    move-result v0
+
+    if-eqz v0, :cond_idle
+
+    sget-object v0, Lcom/prismraw/camera/MainActivity$N7State;->ARMED:Lcom/prismraw/camera/MainActivity$N7State;
+
+    iput-object v0, p0, Lcom/prismraw/camera/MainActivity;->n7State:Lcom/prismraw/camera/MainActivity$N7State;
+
+    invoke-direct {p0}, Lcom/prismraw/camera/MainActivity;->prewarmN7()V
+
+    goto :cond_after_state
+
+    :cond_idle
     sget-object v0, Lcom/prismraw/camera/MainActivity$N7State;->IDLE:Lcom/prismraw/camera/MainActivity$N7State;
 
     iput-object v0, p0, Lcom/prismraw/camera/MainActivity;->n7State:Lcom/prismraw/camera/MainActivity$N7State;
 
+    :cond_after_state
     .line 732
     invoke-direct {p0}, Lcom/prismraw/camera/MainActivity;->refreshCaptureControls()V
 
@@ -11940,12 +11948,12 @@
     return v0
 .end method
 
-.method final rearmBurst()V
+.method final cancelBurst()V
     .locals 2
     iget-object v0, p0, Lcom/prismraw/camera/MainActivity;->n7State:Lcom/prismraw/camera/MainActivity$N7State;
     sget-object v1, Lcom/prismraw/camera/MainActivity$N7State;->CAPTURING:Lcom/prismraw/camera/MainActivity$N7State;
     if-ne v0, v1, :done
-    sget-object v0, Lcom/prismraw/camera/MainActivity$N7State;->ARMED:Lcom/prismraw/camera/MainActivity$N7State;
+    sget-object v0, Lcom/prismraw/camera/MainActivity$N7State;->IDLE:Lcom/prismraw/camera/MainActivity$N7State;
     iput-object v0, p0, Lcom/prismraw/camera/MainActivity;->n7State:Lcom/prismraw/camera/MainActivity$N7State;
     invoke-direct {p0}, Lcom/prismraw/camera/MainActivity;->refreshCaptureControls()V
     :done

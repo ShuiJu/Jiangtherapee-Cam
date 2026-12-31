@@ -26,7 +26,7 @@ class MainActivity extends Activity {
     boolean n7Installed;
     native boolean burstArmed();
     native boolean burstBusy();
-    native void rearmBurst();
+    native void cancelBurst();
     int evIndex;
     android.widget.SeekBar slider;
     android.widget.FrameLayout finder;

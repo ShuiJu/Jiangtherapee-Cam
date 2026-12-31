@@ -3,8 +3,17 @@ package com.prismraw.camera;
 /** Scene-linear correction and encoded-sRGB HSL. The stock renderer owns grain and optics. */
 final class DirectJpegLook {
     private static final double[] HUES={0,30,60,120,180,240,275,315,360};
-    private static final int N=32,S=N+1;
-    private final float[] table;
+    private static final int N=32,S=N+1,SCALE=256,DIV=255*SCALE,HALF=DIV/2;
+    private static final int[] IDX=new int[256],FRAC=new int[256];
+    static {
+        for (int i=0;i<256;i++) {
+            int r=i*N;
+            int x=Math.min(N-1,r/255);
+            IDX[i]=x;
+            FRAC[i]=r-x*255;
+        }
+    }
+    private final int[] table;
 
     // CaptureStyles IDs and EditRecipe modes are distinct stable formats.
     static int mode(int style,boolean skipFilter) {
@@ -65,34 +74,42 @@ final class DirectJpegLook {
         c[2]=unit(base+a*wave(h-240));
     }
 
-    /** A 33-cube with tetrahedral interpolation. No allocations or transcendentals per pixel. */
+    /** A 33-cube with fixed-point tetrahedral interpolation. No per-pixel allocations or floating-point operations. */
     DirectJpegLook(ColorCalibration profile) {
         if (profile==null || profile.identity()) { table=null; return; }
-        table=new float[S*S*S*3];
+        table=new int[S*S*S*3];
         int at=0;
         for (int b=0;b<=N;b++) for (int g=0;g<=N;g++) for (int r=0;r<=N;r++) {
             double[] v=linear(profile,new double[]{decode(r/(double)N),decode(g/(double)N),decode(b/(double)N)});
-            for (double x:v) table[at++]=(float)(255*encode(x));
+            for (double x:v) table[at++]=(int)Math.round(DIV*encode(x));
         }
     }
 
     void apply(int[] pixels,int size) {
-        if (table==null) return;
-        for (int k=0;k<size;k++) {
+        apply(pixels,0,size);
+    }
+
+    void apply(int[] pixels,int from,int to) {
+        final int[] t=table;
+        if (t==null) return;
+        final int[] idx=IDX,frac=FRAC;
+        final int s=S,strideG=3*s,strideB=3*s*s,half=HALF,div=DIV;
+        for (int k=from;k<to;k++) {
             int p=pixels[k];
-            int r=((p>>16)&255)*N,g=((p>>8)&255)*N,b=(p&255)*N;
-            int x=Math.min(N-1,r/255),y=Math.min(N-1,g/255),z=Math.min(N-1,b/255);
-            int o=(x+S*(y+S*z))*3;
-            int u=r-x*255,v=g-y*255,w=b-z*255,du=3,dv=3*S,dw=3*S*S;
+            int r=(p>>>16)&255,g=(p>>>8)&255,b=p&255;
+            int x=idx[r],y=idx[g],z=idx[b];
+            int u=frac[r],v=frac[g],w=frac[b];
+            int o=(x+s*(y+s*z))*3;
+            int du=3,dv=strideG,dw=strideB;
             if (u<v) { int f=u; u=v; v=f; int d=du; du=dv; dv=d; }
             if (v<w) { int f=v; v=w; w=f; int d=dv; dv=dw; dw=d; }
             if (u<v) { int f=u; u=v; v=f; int d=du; du=dv; dv=d; }
-            int result=p&0xff000000;
-            for (int i=0;i<3;i++,o++) {
-                float value=table[o]*(255-u)+table[o+du]*(u-v)+table[o+du+dv]*(v-w)+table[o+du+dv+dw]*w;
-                result|=Math.round(value/255)<<(16-8*i);
-            }
-            pixels[k]=result;
+            int w0=255-u,w1=u-v,w2=v-w;
+            int o1=o+du,o2=o1+dv,o3=o2+dw;
+            int rv=(t[o]*w0+t[o1]*w1+t[o2]*w2+t[o3]*w+half)/div;
+            int gv=(t[o+1]*w0+t[o1+1]*w1+t[o2+1]*w2+t[o3+1]*w+half)/div;
+            int bv=(t[o+2]*w0+t[o1+2]*w1+t[o2+2]*w2+t[o3+2]*w+half)/div;
+            pixels[k]=(p&0xff000000)|(rv<<16)|(gv<<8)|bv;
         }
     }
 }

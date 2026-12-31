@@ -82,12 +82,13 @@ public final class RawSaveQueueTest {
             assert started.await(5,TimeUnit.SECONDS);
             first.close(); // pausing cannot release the active writer's bytes
             while (sensor.hasRemaining()) sensor.put((byte)0);
+            assert !queue.available(10) && queue.available(8);
             assert queue.reserve(10,true)==null;
             RawSaveQueue.Slot second=queue.reserve(4,true);
             ByteBuffer tight=second.copy(ByteBuffer.wrap(new byte[]{5,6,7,8,9}),2,1,4,2);
             CompletableFuture<Integer> next=second.submit(()->tight.getInt());
             second.close();
-            assert !next.isDone() && queue.reserve(2,true)==null;
+            assert !next.isDone() && !queue.available(2) && queue.reserve(2,true)==null;
             drain.countDown();
             assert Arrays.equals(expected,saved.get(5,TimeUnit.SECONDS));
             assert next.get(5,TimeUnit.SECONDS)==0x05060708;
@@ -96,6 +97,7 @@ public final class RawSaveQueueTest {
             writer.shutdown();
             assert writer.awaitTermination(5,TimeUnit.SECONDS);
         }
+        assert queue.available(16);
         try (RawSaveQueue.Slot slot=queue.reserve(16,true)) {
             try { slot.copy(ByteBuffer.allocate(15),4,2,8,2); throw new AssertionError(); }
             catch (IOException expected) {}

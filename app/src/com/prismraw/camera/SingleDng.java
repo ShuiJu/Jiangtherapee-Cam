@@ -71,6 +71,14 @@ final class SingleDng {
 
     // Reserve before exposure (and before any SYNC burst). Oversize captures retain the
     // low-memory inline route. A transient lack of space must never fall back to it.
+    static boolean hasCapacity(CameraEngine e) {
+        android.media.ImageReader reader=e.reader;
+        if (e.jpegMode || reader==null || e.output!=null && e.output.profile!=null &&
+                e.output.profile.dualGain!=null) return true;
+        long bytes=2L*reader.getWidth()*reader.getHeight();
+        return renders.get()<8 && (!queue.fits(bytes) || queue.available(bytes));
+    }
+
     static boolean reserve(CameraEngine e,boolean sync) {
         if (!sync && (e.jpegMode || e.reader==null ||
                 e.output.profile!=null && e.output.profile.dualGain!=null)) return true;

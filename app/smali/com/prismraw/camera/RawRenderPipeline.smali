@@ -965,7 +965,7 @@
 .end method
 
 .method private writeJpeg(Landroid/net/Uri;Lcom/prismraw/camera/EditRecipe;Ljava/lang/String;DLcom/prismraw/camera/RenderPipeline$Callback;)V
-    .locals 22
+    .locals 25
 
     .line 70
     move-object/from16 v1, p0
@@ -975,8 +975,6 @@
     move-object/from16 v2, p6
 
     const-string v3, "is_pending"
-
-    const-string v4, "JCamCapture"
 
     iget v5, v0, Lcom/prismraw/camera/EditRecipe;->mode:I
 
@@ -1194,9 +1192,15 @@
 
     move-wide/from16 v20, p4
 
+    invoke-static {}, Landroid/os/SystemClock;->elapsedRealtime()J
+    move-result-wide v23
+
     invoke-static/range {v16 .. v21}, Lcom/prismraw/camera/NativeRaw;->capture(JLandroid/graphics/Bitmap;[DD)F
 
     move-result v9
+    const-string v22, "capture"
+    invoke-static/range {v22 .. v24}, Lcom/prismraw/camera/CaptureColor;->logStage(Ljava/lang/String;J)V
+
     :try_end_1
     .catch Ljava/lang/Exception; {:try_start_1 .. :try_end_1} :catch_3
     .catch Ljava/lang/LinkageError; {:try_start_1 .. :try_end_1} :catch_3
@@ -1222,7 +1226,13 @@
     .line 86
     :goto_7
     :try_start_3
+    invoke-static {}, Landroid/os/SystemClock;->elapsedRealtime()J
+    move-result-wide v23
+
     invoke-static {v0, v8, v9}, Lcom/prismraw/camera/CaptureColor;->finish(Lcom/prismraw/camera/EditRecipe;Landroid/graphics/Bitmap;F)V
+    const-string v22, "finish"
+    invoke-static/range {v22 .. v24}, Lcom/prismraw/camera/CaptureColor;->logStage(Ljava/lang/String;J)V
+
     const-string v10, "jcam-export-"
 
     iget-object v15, v1, Lcom/prismraw/camera/RawRenderPipeline;->context:Landroid/content/Context;
@@ -1247,7 +1257,9 @@
 
     invoke-direct {v15, v6}, Ljava/io/FileOutputStream;-><init>(Ljava/io/File;)V
 
-    invoke-direct {v10, v15}, Ljava/io/BufferedOutputStream;-><init>(Ljava/io/OutputStream;)V
+    const/high16 v13, 0x40000
+
+    invoke-direct {v10, v15, v13}, Ljava/io/BufferedOutputStream;-><init>(Ljava/io/OutputStream;I)V
     :try_end_4
     .catch Ljava/lang/Exception; {:try_start_4 .. :try_end_4} :catch_2
     .catch Ljava/lang/LinkageError; {:try_start_4 .. :try_end_4} :catch_2
@@ -1259,9 +1271,15 @@
 
     const/16 v13, 0x5f
 
+    invoke-static {}, Landroid/os/SystemClock;->elapsedRealtime()J
+    move-result-wide v23
+
     invoke-virtual {v8, v15, v13, v10}, Landroid/graphics/Bitmap;->compress(Landroid/graphics/Bitmap$CompressFormat;ILjava/io/OutputStream;)Z
 
     move-result v13
+    const-string v22, "compress"
+    invoke-static/range {v22 .. v24}, Lcom/prismraw/camera/CaptureColor;->logStage(Ljava/lang/String;J)V
+
     :try_end_5
     .catchall {:try_start_5 .. :try_end_5} :catchall_5
 
@@ -1292,7 +1310,11 @@
 
     move-object/from16 v8, p1
 
-    invoke-static {v6, v10, v8}, Lcom/prismraw/camera/DngGuard;->rawExif(Ljava/io/File;Landroid/content/Context;Landroid/net/Uri;)V
+    invoke-static {v6, v10, v8}, Lcom/prismraw/camera/DngGuard;->rawExif(Ljava/io/File;Landroid/content/Context;Landroid/net/Uri;)[B
+    move-result-object v4
+
+    invoke-static {}, Landroid/os/SystemClock;->elapsedRealtime()J
+    move-result-wide v23
 
     new-instance v8, Landroid/content/ContentValues;
 
@@ -1390,7 +1412,13 @@
 
     .line 105
     :try_start_a
-    invoke-static {v7, v15, v13}, Lcom/prismraw/camera/JpegProfile;->replace(Ljava/io/InputStream;Ljava/io/OutputStream;[B)V
+    invoke-static {}, Landroid/os/SystemClock;->elapsedRealtime()J
+    move-result-wide v20
+
+    invoke-static {v7, v15, v13, v4}, Lcom/prismraw/camera/JpegProfile;->publish(Ljava/io/InputStream;Ljava/io/OutputStream;[B[B)V
+    const-string v19, "replace"
+    invoke-static/range {v19 .. v21}, Lcom/prismraw/camera/CaptureColor;->logStage(Ljava/lang/String;J)V
+
     :try_end_a
     .catchall {:try_start_a .. :try_end_a} :catchall_0
 
@@ -1430,6 +1458,10 @@
     const/4 v3, 0x1
 
     if-ne v7, v3, :cond_10
+
+    const-string v22, "iccPublish"
+    invoke-static/range {v22 .. v24}, Lcom/prismraw/camera/CaptureColor;->logStage(Ljava/lang/String;J)V
+
 
     move-object/from16 v7, v16
     invoke-static {v8, v7}, Lcom/prismraw/camera/GalleryThumbnails;->remember(Landroid/net/Uri;Landroid/graphics/Bitmap;)V
@@ -1625,6 +1657,7 @@
     move-result-object v0
 
     .line 115
+    const-string v4, "JCamCapture"
     invoke-static {v4, v0}, Landroid/util/Log;->i(Ljava/lang/String;Ljava/lang/String;)I
 
     .line 117
@@ -1946,6 +1979,7 @@
 
     move-result-object v3
 
+    const-string v4, "JCamCapture"
     invoke-static {v4, v3, v0}, Landroid/util/Log;->w(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)I
 
     .line 122

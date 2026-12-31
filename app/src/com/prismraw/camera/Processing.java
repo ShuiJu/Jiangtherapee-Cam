@@ -17,8 +17,13 @@ final class Processing {
     private static final Map<String,Job> live=new ConcurrentHashMap<>();
     private static final int LIMIT=16;
 
-    static boolean capturing() {
-        for (Job job:live.values()) if (job.kind!=Kind.EXPORT && job.kind!=Kind.SETUP) return true;
+    static boolean capturing() { return capturing(true); }
+
+    static boolean capturing(boolean includeRaw) {
+        // After handoff the writer no longer owns the camera. A single press can
+        // use another queue slot while the previous RAW is still being published.
+        for (Job job:live.values()) if (job.kind!=Kind.EXPORT && job.kind!=Kind.SETUP &&
+                (includeRaw || job.kind!=Kind.RAW)) return true;
         return false;
     }
 

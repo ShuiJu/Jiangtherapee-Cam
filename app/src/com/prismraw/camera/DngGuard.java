@@ -157,30 +157,50 @@ final class DngGuard {
         p.finish();
     }
     // Standard RAW export is already rotated. Never carry GPS or the old thumbnail.
-    static void rawExif(java.io.File jpeg,android.content.Context context,android.net.Uri source){
+    static byte[] rawExif(java.io.File jpeg,android.content.Context context,android.net.Uri source) {
+        long start=android.os.SystemClock.elapsedRealtime();
+        java.io.File stub=null;
         try {
-            android.media.ExifInterface out=new android.media.ExifInterface(jpeg.getPath());
-            out.setAttribute("Orientation","1");
-            out.setAttribute("Software","JCam 11.3");
-            try(android.os.ParcelFileDescriptor p=context.getContentResolver().openFileDescriptor(source,"r")){
-                if(p!=null) copyTags(out,new android.media.ExifInterface(p.getFileDescriptor()));
-            }catch(Exception e){android.util.Log.w("JCam","Source EXIF unavailable",e);}
-            DngCapture capture = null;
-            if (out.getAttribute("ExposureTime") == null || out.getAttribute("ISOSpeedRatings") == null) {
-                try (java.io.InputStream in = context.getContentResolver().openInputStream(source)) {
-                    if (in != null) {
-                        DngCapture root = DngCapture.read(in);
-                        for (String tag : root.attributes.keySet()) {
-                            if (out.getAttribute(tag) != null) continue;
-                            out.setAttribute(tag, root.attributes.get(tag));
-                            if ("ExposureTime".equals(tag)) capture = root;
-                        }
+            // saveAttributes rewrites its entire file. Let Android serialize just the
+            // header and insert its APP1 when the original JPEG is copied to MediaStore.
+            stub=java.io.File.createTempFile("jcam-exif-", ".jpg",jpeg.getParentFile());
+            JpegProfile.header(jpeg,stub);
+            writeExif(stub,context,source);
+            return JpegProfile.readExif(stub);
+        } catch (Exception unsupported) {
+            android.util.Log.w("JCamColor","JPEG header EXIF unavailable, using full file",unsupported);
+            try { writeExif(jpeg,context,source); }
+            catch (Exception e) { android.util.Log.w("JCam","JPEG EXIF unavailable",e); }
+            return null;
+        } finally {
+            if (stub!=null && !stub.delete()) android.util.Log.w("JCam","Could not remove EXIF cache");
+            CaptureColor.logStage("exif",start);
+        }
+    }
+
+    private static void writeExif(java.io.File jpeg,android.content.Context context,android.net.Uri source)
+            throws IOException {
+        android.media.ExifInterface out=new android.media.ExifInterface(jpeg.getPath());
+        out.setAttribute("Orientation","1");
+        out.setAttribute("Software","JCam 11.3");
+        try(android.os.ParcelFileDescriptor p=context.getContentResolver().openFileDescriptor(source,"r")){
+            if(p!=null) copyTags(out,new android.media.ExifInterface(p.getFileDescriptor()));
+        }catch(Exception e){android.util.Log.w("JCam","Source EXIF unavailable",e);}
+        DngCapture capture = null;
+        if (out.getAttribute("ExposureTime") == null || out.getAttribute("ISOSpeedRatings") == null) {
+            try (java.io.InputStream in = context.getContentResolver().openInputStream(source)) {
+                if (in != null) {
+                    DngCapture root = DngCapture.read(in);
+                    for (String tag : root.attributes.keySet()) {
+                        if (out.getAttribute(tag) != null) continue;
+                        out.setAttribute(tag, root.attributes.get(tag));
+                        if ("ExposureTime".equals(tag)) capture = root;
                     }
-                } catch (Exception e) { android.util.Log.w("JCam", "DNG IFD0 unavailable", e); }
-            }
-            out.saveAttributes();
-            if (capture != null) preserveExposure(jpeg, capture);
-        }catch(Exception e){android.util.Log.w("JCam","JPEG EXIF unavailable",e);}
+                }
+            } catch (Exception e) { android.util.Log.w("JCam", "DNG IFD0 unavailable", e); }
+        }
+        out.saveAttributes();
+        if (capture != null) preserveExposure(jpeg, capture);
     }
     // Framework setAttribute converts decimal seconds to a rational with only
     // four decimal places. Restore the sensor fraction in its saved APP1 slot.
