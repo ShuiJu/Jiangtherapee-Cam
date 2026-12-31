@@ -22,7 +22,11 @@ class MainActivity extends Activity {
     int exposureLocks,currentIso;
     long currentTime;
     String cameraUnavailableMessage, parameter;
-    android.widget.Button isoButton,timeButton,autoButton,evButton;
+    android.widget.Button isoButton,timeButton,autoButton,evButton,focusButton,shutter,n7Bar;
+    boolean n7Installed;
+    native boolean burstArmed();
+    native boolean burstBusy();
+    native void rearmBurst();
     int evIndex;
     android.widget.SeekBar slider;
     android.widget.FrameLayout finder;
@@ -92,7 +96,7 @@ class CameraEngine {
     static class Lens {
         String id,openId;
         float equivalent;
-        int displayFocalLengthMm;
+        int displayFocalLengthMm,groupFocalLengthMm;
         boolean listedOwner,requiresJavaBackend,frontFacing;
         CameraNdkCatalog.Entry nativeOwner,nativeSensor;
         CameraCharacteristics characteristics,ownerCharacteristics;
@@ -127,11 +131,14 @@ class CameraEngine {
     int generation,currentOpen,iso,ev,exposureLocks;
     long exposure,captureSequence,latestCaptureTimestamp;
     android.media.ImageReader reader,discardedYuv;
+    boolean burstOutput,instantStyle;
+    native void ringRead(int generation,android.media.ImageReader source);
     android.media.Image pendingImage;
     CaptureResult pendingResult;
     CaptureStyles.Shot captureStyle;
     N7CaptureDiagnostics n7Diagnostics;
     java.util.concurrent.ExecutorService burstWriter;
+    native void setFocus(boolean manual,float distance);
     native void focusAt(Lens lens,float x,float y,float aspect,java.util.function.Consumer<Boolean> listener);
     native void powerPreview() throws CameraAccessException;
     android.view.Surface previewSurface;
@@ -148,6 +155,7 @@ class CameraEngine {
     native CaptureResult powerPhysical(TotalCaptureResult result);
     native void powerWrite();
     native void powerClear();
+    native void resolveBurst(boolean cancel);
     native void singleMetadata(JSONObject data,String preset) throws org.json.JSONException;
     native void ndkMetadata(JSONObject data) throws org.json.JSONException;
     native void deliverRaw(RawStore.Saved saved,CaptureStyles.Shot style,String preset,double ev);

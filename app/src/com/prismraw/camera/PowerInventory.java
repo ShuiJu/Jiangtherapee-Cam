@@ -112,6 +112,15 @@ final class PowerInventory {
                 area(lens.sensor(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)));
     }
 
+    static int readerDepth(CameraCatalog.Stream stream,CameraCatalog.Output output,boolean singleRaw) {
+        if (stream.highResolution() && !stream.remosaic) return 1;
+        return singleRaw && stream.format==ImageFormat.RAW_SENSOR && path(stream,output)==Path.REGULAR ? 3 : 2;
+    }
+
+    static int readerDepth(CameraEngine e,CameraCatalog.Stream stream) {
+        return readerDepth(stream,e.output,!e.burstOutput && !e.jpegMode);
+    }
+
     static Path path(CameraCatalog.Stream s,CameraCatalog.Output output) {
         if (output.dcg!=null || output.profile!=null && output.profile.dualGain!=null) return Path.DUAL_GAIN;
         if (output.profile!=null) return Path.PROFILE;
@@ -148,7 +157,7 @@ final class PowerInventory {
                     modes.add(Mode.NANO);
                     if (CameraCatalog.supportsNight(lens,s)) modes.add(Mode.NIGHT);
                 }
-                Geometry g=geometry(lens,s,s.highResolution()&&!s.remosaic ? 1 : 2,0);
+                Geometry g=geometry(lens,s,java ? readerDepth(s,out,single) : 2,0);
                 if (g.format==null) continue;
                 // The 11.3 catalog has no positive large-burst proof. Preserve that guard.
                 Streams required=new Streams(out.dcg==null?1:2,1,0);

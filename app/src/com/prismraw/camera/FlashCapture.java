@@ -33,7 +33,7 @@ final class FlashCapture {
     private volatile boolean stopped;
     private CompletableFuture<Void> settling;
     private final PhoneAssist assist;
-    private final boolean manualFocus,autoFocus;
+    private final boolean manualFocus,autoFocus,continuous;
     private boolean holdAfLock;
     private final Runnable focusTimeout=this::finishFocus;
     private CaptureRequest cleanup;
@@ -53,10 +53,13 @@ final class FlashCapture {
         CameraCharacteristics camera=owner.lens.ownerCharacteristics;
         if (camera==null) camera=route.sensor;
         int[] modes=route.sensor.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES);
-        boolean hasAuto=!route.fixed && modes!=null &&
+        continuous=!route.fixed && modes!=null && Arrays.stream(modes).anyMatch(m->
+                m==CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE ||
+                m==CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO);
+        boolean hasAuto=!continuous && !route.fixed && modes!=null &&
                 Arrays.stream(modes).anyMatch(m->m==CaptureRequest.CONTROL_AF_MODE_AUTO);
         this.autoFocus=hasAuto;
-        boolean auto=hasAuto && owner.af!=null && owner.af.trigger;
+        boolean auto=continuous || hasAuto && owner.af!=null && owner.af.trigger;
         boolean allowAssist=e.context.getSharedPreferences("preferences",0).getBoolean(PhoneAssist.PREF,true);
         assist=new PhoneAssist(arm!=null && allowAssist,manualFocus,
                 Boolean.TRUE.equals(camera.get(CameraCharacteristics.FLASH_INFO_AVAILABLE)),auto);
@@ -149,16 +152,21 @@ final class FlashCapture {
         e.powerApply(b);
         b.set(CaptureRequest.CONTROL_MODE,CaptureRequest.CONTROL_MODE_AUTO);
         b.set(CaptureRequest.CONTROL_AE_MODE,CaptureRequest.CONTROL_AE_MODE_ON);
-        b.set(CaptureRequest.CONTROL_AF_MODE,CaptureRequest.CONTROL_AF_MODE_AUTO);
-        if (p.focus.selection()!=null)
+        b.set(CaptureRequest.CONTROL_AF_MODE,continuous ? e.repeating.get(CaptureRequest.CONTROL_AF_MODE)
+                : CaptureRequest.CONTROL_AF_MODE_AUTO);
+        if (continuous || p.focus.selection()!=null)
             b.set(CaptureRequest.CONTROL_AF_REGIONS,e.repeating.get(CaptureRequest.CONTROL_AF_REGIONS));
         b.set(CaptureRequest.FLASH_MODE,CaptureRequest.FLASH_MODE_OFF);
         b.set(CaptureRequest.CONTROL_AF_TRIGGER,CaptureRequest.CONTROL_AF_TRIGGER_IDLE);
         cleanup=b.build();
         b.set(CaptureRequest.FLASH_MODE,CaptureRequest.FLASH_MODE_TORCH);
         CaptureRequest lit=b.build();
-        b.set(CaptureRequest.CONTROL_AF_TRIGGER,CaptureRequest.CONTROL_AF_TRIGGER_START);
-        CaptureRequest trigger=b.build();
+        CaptureRequest trigger;
+        if (continuous) trigger=null;
+        else {
+            b.set(CaptureRequest.CONTROL_AF_TRIGGER,CaptureRequest.CONTROL_AF_TRIGGER_START);
+            trigger=b.build();
+        }
         CameraCaptureSession.CaptureCallback callback=new CameraCaptureSession.CaptureCallback() {
             long start=Long.MAX_VALUE;
             int litFrames;
@@ -171,6 +179,20 @@ final class FlashCapture {
                 CaptureResult sensor=e.powerPhysical(result);
                 if (!route.matches(result,sensor)) {
                     stopAssist(); fail(settling,"对焦期间活动镜头改变"); return;
+                }
+                if (continuous) {
+                    if (r!=lit || ++litFrames<3) return;
+                    if (Integer.valueOf(CaptureResult.CONTROL_AF_STATE_PASSIVE_FOCUSED)
+                            .equals(sensor.get(CaptureResult.CONTROL_AF_STATE)) &&
+                            Integer.valueOf(CaptureResult.LENS_STATE_STATIONARY)
+                            .equals(sensor.get(CaptureResult.LENS_STATE))) {
+                        Float distance=sensor.get(CaptureResult.LENS_FOCUS_DISTANCE);
+                        if (distance!=null && Float.isFinite(distance) && distance>=0) {
+                            assist.observe(distance);
+                            finishFocus();
+                        }
+                    }
+                    return;
                 }
                 if (!triggered) {
                     if (r==lit) litFrames++;

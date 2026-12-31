@@ -5,9 +5,11 @@ import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CaptureRequest;
 import android.hardware.camera2.CaptureResult;
 import android.os.SystemClock;
+import android.util.Log;
 import android.util.Range;
 import android.util.Rational;
 import android.view.PixelCopy;
+import java.lang.ref.WeakReference;
 import static com.prismraw.camera.ExposurePriority.*;
 
 /** Meter the displayed stream without interleaving unlocked frames into the preview. */
@@ -23,6 +25,13 @@ final class LiveExposure {
     private int settled;
     private volatile double shownGain=1;
     private Preview preview;
+    private WeakReference<CaptureRequest.Builder> builder;
+    private Long originalFrame;
+    private Integer originalBoost;
+    private boolean frameSet, pendingLock;
+    private SmoothExposure.BoostCheck boostCheck=new SmoothExposure.BoostCheck();
+    private long nextTrace;
+    private int referenceVersion;
 
     // The UI uses this snapshot for lock changes, including while a prior
     // compensated preview frame is still in flight.
@@ -31,6 +40,11 @@ final class LiveExposure {
         live.neutral=0;
         live.assist=live.shownGain=1;
         live.preview=null;
+        live.builder=null;
+        live.frameSet=live.pendingLock=false;
+        live.boostCheck=new SmoothExposure.BoostCheck();
+        live.referenceVersion++;
+        live.nextTrace=0;
         live.settled=0;
         live.meterEv=0;
         live.reference=112;
@@ -52,8 +66,10 @@ final class LiveExposure {
     // Sample the last system-AE image before submitting the first manual pair.
     // Its brightness already includes compensation and the ISP tone curve.
     static void begin(CameraEngine e,int locks) {
-        if (e.exposureLocks!=AUTO || locks!=ISO && locks!=SHUTTER) return;
+        if (e.exposureLocks==locks) return;
         LiveExposure live=e.power.live;
+        int version=++live.referenceVersion;
+        if (e.exposureLocks!=AUTO || locks!=ISO && locks!=SHUTTER) return;
         live.reference=112;
         if (e.previewSurface==null || !e.previewSurface.isValid()) return;
         int generation=e.generation;
@@ -61,7 +77,8 @@ final class LiveExposure {
         Bitmap prior=Bitmap.createBitmap(64,48,Bitmap.Config.ARGB_8888);
         try {
             PixelCopy.request(e.previewSurface,prior,status->{
-                if (status==PixelCopy.SUCCESS && generation==e.generation) {
+                if (status==PixelCopy.SUCCESS && generation==e.generation && version==live.referenceVersion &&
+                        !flash(e) && e.exposureLocks==locks) {
                     prior.getPixels(live.pixels,0,64,0,0,64,48);
                     live.reference=Math.max(5,Math.min(180,brightness(live.pixels)/Math.pow(2,ev/2.2)));
                 }
@@ -99,20 +116,34 @@ final class LiveExposure {
         return e.power.options!=null && e.power.options.forceBaseIso && !e.power.external;
     }
 
+    private static boolean flash(CameraEngine e) {
+        return e.power.external || e.power.flashPinned || e.power.flash!=null;
+    }
+
     private double meterEv;
     // A is metered with system AE, but the HUD and DNG use the handheld still
     // pair. Measure their ratio before switching AE off, including ISP gain.
     void frame(CameraEngine e,CaptureResult result,boolean opened) {
-        if (!e.lens.manual() || e.power.external) return;
+        if (!e.lens.manual() || flash(e) || e.power.calibration!=null) return;
+        pendingLock=(opened || pendingLock) && locked(e);
         Integer gain=result.get(CaptureResult.SENSOR_SENSITIVITY);
         Long time=result.get(CaptureResult.SENSOR_EXPOSURE_TIME);
         if (gain==null || gain<=0 || time==null || time<=0) return;
+        CaptureRequest request=result.getRequest();
+        Integer applied=e.manual ? null : result.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION);
+        if (!SmoothExposure.current(e.manual,e.ev,
+                request==null ? null : request.get(CaptureRequest.CONTROL_AE_MODE),
+                result.get(CaptureResult.CONTROL_AE_MODE),
+                e.manual || request==null ? null : request.get(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION),
+                applied)) {
+            settled=0;
+            return;
+        }
         Integer boost=result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST);
-        int isp=boost==null ? 100 : boost;
+        int isp=boost==null || boost<=0 ? 100 : boost;
         double product=neutral(gain,time,isp,0);
-        if (!e.manual && !Integer.valueOf(0).equals(result.get(CaptureResult.CONTROL_AE_MODE))) {
-            Integer applied=result.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION);
-            meterEv=stops(e,applied==null ? 0 : applied);
+        if (!e.manual) {
+            meterEv=stops(e,applied==null ? e.ev : applied);
             neutral=product/Math.pow(2,meterEv);
             Range<Integer> gains=e.lens.sensor(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);
             Range<Long> times=e.lens.sensor(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE);
@@ -120,24 +151,42 @@ final class LiveExposure {
                     times.getLower(),times.getUpper(),gains.getLower(),gains.getUpper());
             shownGain=product/(still.iso*(double)still.shutterNs);
             assist=Math.max(1,shownGain);
-        } else if (e.manual) {
+        } else {
             // Don't divide a queued frame from the previous setting by the new still target.
-            if (preview==null || preview.matches(gain,time,isp))
+            boolean matches=preview==null || preview.matches(gain,time,isp);
+            if (matches)
                 shownGain=product/(e.iso*(double)e.exposure);
+            if (preview!=null && preview.frameNs!=0 && preview.boost>100 && idle(e) &&
+                    boostCheck.observe(preview,gain,time,isp,matches || requested(request,preview))) {
+                if (Log.isLoggable("Phase10",Log.DEBUG))
+                    Log.d("Phase10","preview boost ignored, retrying with sensor ISO");
+                e.powerUpdate();
+                return;
+            }
             if (active(e)) sample(e,gain,time,isp);
         }
-        if (!opened || !locked(e) || e.jpegMode || e.power.opened.session==null) return;
+        if (!pendingLock || !idle(e)) return;
+        pendingLock=false;
+        if (e.jpegMode || e.power.opened.session==null) return;
         DualIsoStore store=DualIsoCalibration.store(e);
         if (store==null || store.ceiling<store.minimum) return;
         int locks=e.exposureLocks|ISO;
-        AutoExposure seed=solve(e.lens,locks,gain,e.exposure,store.target(),
-                neutral>0 ? neutral : product,stops(e,e.ev));
+        double ev=stops(e,e.ev);
+        // A new physical lens may be selected while a reduced preview is running.
+        double meter=neutral>0 ? neutral : neutral(e.iso,e.exposure,100,ev);
+        AutoExposure seed=solve(e.lens,locks,e.iso,e.exposure,store.target(),meter,ev);
         begin(e,locks);
         e.exposureLocks=locks;
         e.manual=true;
         e.iso=seed.iso;
         e.exposure=seed.shutterNs;
         e.powerUpdate();
+    }
+
+    private static boolean requested(CaptureRequest request,Preview p) {
+        return request!=null && Integer.valueOf(p.boost).equals(request.get(CaptureRequest.CONTROL_POST_RAW_SENSITIVITY_BOOST)) &&
+                Integer.valueOf(p.iso).equals(request.get(CaptureRequest.SENSOR_SENSITIVITY)) &&
+                Long.valueOf(p.time).equals(request.get(CaptureRequest.SENSOR_EXPOSURE_TIME));
     }
 
     static void reset(MainActivity a) {
@@ -183,10 +232,14 @@ final class LiveExposure {
         return step!=null && step.isFinite() ? steps*step.doubleValue() : 0;
     }
 
+    private static boolean idle(CameraEngine e) {
+        return e.ready && !e.busy && !e.n7CapturePending && !flash(e) && e.shotAfterFocus==null &&
+                e.power.calibration==null && e.power.shot==null;
+    }
+
     private static boolean active(CameraEngine e) {
-        return e.ready && e.manual && !e.power.external && (e.exposureLocks==ISO || e.exposureLocks==SHUTTER) &&
-                automatic(e.exposureLocks,locked(e)) &&
-                !e.busy && !e.n7CapturePending && e.power.flash==null && e.shotAfterFocus==null;
+        return e.manual && (e.exposureLocks==ISO || e.exposureLocks==SHUTTER) &&
+                automatic(e.exposureLocks,locked(e)) && idle(e);
     }
 
     // Worker only. Shift immediately on EV input, including before the next sensor frame.
@@ -215,34 +268,98 @@ final class LiveExposure {
     // Called only for the repeating builder, including AF triggers. Never
     // copy these viewfinder settings into a still, RAW probe or flash scan.
     static void preview(CameraEngine e,CaptureRequest.Builder b) {
-        if (b!=e.repeating || e.power.external || !e.lens.manual()) return;
+        if (b!=e.repeating || !e.lens.manual()) return;
         LiveExposure live=e.power.live;
-        if (!e.manual) {
-            if (live.preview!=null && live.preview.boost!=100)
-                b.set(CaptureRequest.CONTROL_POST_RAW_SENSITIVITY_BOOST,100);
+        if (live.builder==null || live.builder.get()!=b) {
+            live.builder=new WeakReference<>(b);
             live.preview=null;
-            return;
+            live.frameSet=false;
         }
-        Preview p=plan(e,true);
+        // System AE owns its meter, shutter, sensitivity and ISP. PreviewPolicy
+        // negotiates its FPS range. Never turn AE off to force a display rate.
+        Preview p=e.manual && !flash(e) && e.power.calibration==null ? plan(e,true) : null;
+        live.applyOptional(e,b,p);
+        if (!e.manual && live.preview!=null && live.preview.frameNs!=0) {
+            b.set(CaptureRequest.SENSOR_EXPOSURE_TIME,null);
+            b.set(CaptureRequest.SENSOR_SENSITIVITY,null);
+        }
+        live.preview=p;
+        live.settled=0;
+        if (p==null) return;
         b.set(CaptureRequest.SENSOR_EXPOSURE_TIME,p.time);
         b.set(CaptureRequest.SENSOR_SENSITIVITY,p.iso);
-        if (p.boost!=100 || live.preview!=null && live.preview.boost!=100)
-            b.set(CaptureRequest.CONTROL_POST_RAW_SENSITIVITY_BOOST,p.boost);
-        live.settled=0;
-        live.preview=p;
         live.shownGain=neutral(p.iso,p.time,p.boost,0)/(e.iso*(double)e.exposure);
+        if (p.frameNs!=0 && Log.isLoggable("Phase10",Log.DEBUG) && SystemClock.elapsedRealtime()>=live.nextTrace) {
+            live.nextTrace=SystemClock.elapsedRealtime()+2000;
+            Log.d("Phase10","smooth locks="+e.exposureLocks+" still="+e.iso+"/"+e.exposure+
+                    " preview="+p.iso+"/"+p.time+" boost="+p.boost+" frameNs="+(live.frameSet ? p.frameNs : 0));
+        }
+    }
+
+    // The builder survives control changes. Restore the exact template values
+    // (including an absent key) when returning to AE, flash or normal preview.
+    private void applyOptional(CameraEngine e,CaptureRequest.Builder b,Preview p) {
+        boolean boosted=preview!=null && preview.boost!=100;
+        if (p!=null && p.boost!=100) {
+            if (!boosted) originalBoost=b.get(CaptureRequest.CONTROL_POST_RAW_SENSITIVITY_BOOST);
+            b.set(CaptureRequest.CONTROL_POST_RAW_SENSITIVITY_BOOST,p.boost);
+        } else if (boosted) {
+            b.set(CaptureRequest.CONTROL_POST_RAW_SENSITIVITY_BOOST,originalBoost);
+        }
+        if (p!=null && p.frameNs!=0 && canSetFrame(e.lens,p.frameNs)) {
+            if (!frameSet) originalFrame=b.get(CaptureRequest.SENSOR_FRAME_DURATION);
+            b.set(CaptureRequest.SENSOR_FRAME_DURATION,p.frameNs);
+            frameSet=true;
+        } else if (frameSet) {
+            b.set(CaptureRequest.SENSOR_FRAME_DURATION,originalFrame);
+            frameSet=false;
+        }
+    }
+
+    private static boolean canSetFrame(CameraEngine.Lens lens,long frameNs) {
+        try {
+            CameraCharacteristics owner=lens.ownerCharacteristics;
+            return frameSupported(lens.characteristics,frameNs) &&
+                    (owner==null || owner==lens.characteristics || frameSupported(owner,frameNs));
+        } catch (RuntimeException unavailable) { return false; }
+    }
+
+    private static boolean frameSupported(CameraCharacteristics c,long frameNs) {
+        if (c==null) return false;
+        Long max=c.get(CameraCharacteristics.SENSOR_INFO_MAX_FRAME_DURATION);
+        return max!=null && max>=frameNs && c.getAvailableCaptureRequestKeys().contains(CaptureRequest.SENSOR_FRAME_DURATION);
+    }
+
+    private static int boostCeiling(CameraCharacteristics c,boolean requireReadback) {
+        if (c==null) return 100;
+        try {
+            Range<Integer> range=c.get(CameraCharacteristics.CONTROL_POST_RAW_SENSITIVITY_BOOST_RANGE);
+            if (range==null || !range.contains(100) || range.getUpper()<=100 ||
+                    !c.getAvailableCaptureRequestKeys().contains(CaptureRequest.CONTROL_POST_RAW_SENSITIVITY_BOOST) ||
+                    requireReadback && !c.getAvailableCaptureResultKeys().contains(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST))
+                return 100;
+            return range.getUpper();
+        } catch (RuntimeException unavailable) { return 100; }
     }
 
     static Preview plan(CameraEngine e,boolean camera2) {
         Range<Long> times=e.lens.sensor(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE);
         Range<Integer> gains=e.lens.sensor(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);
-        Range<Integer> boost=camera2 ? e.lens.sensor(CameraCharacteristics.CONTROL_POST_RAW_SENSITIVITY_BOOST_RANGE) : null;
-        int maxBoost=boost!=null && boost.contains(100) && boost.getUpper()>100 &&
-                e.lens.characteristics.getAvailableCaptureRequestKeys().contains(CaptureRequest.CONTROL_POST_RAW_SENSITIVITY_BOOST)
-                ? boost.getUpper() : 100;
+        boolean smooth=camera2 && PreviewPolicy.smooth(e) && (e.activeStream==null || !e.activeStream.rawViewfinder());
+        int maxBoost=camera2 ? boostCeiling(e.lens.characteristics,smooth) : 100;
         // Freeze the A-to-M scale. Re-metering in M would undo manual changes
         // or a change of scene. A fixed-ISO meter already uses the still pair.
-        double aid=e.exposureLocks==MANUAL && !locked(e) ? e.power.live.assist : 1;
+        // A sparse RAW request must have the same brightness as adjacent finder frames.
+        double aid=e.exposureLocks==MANUAL && !locked(e) && !(camera2 && PreviewPolicy.ringMode(e))
+                ? e.power.live.assist : 1;
+        if (smooth) {
+            CameraCharacteristics owner=e.lens.ownerCharacteristics;
+            if (e.power.live.boostCheck.disabled) maxBoost=100;
+            else if (maxBoost>100 && owner!=null && owner!=e.lens.characteristics)
+                maxBoost=Math.min(maxBoost,boostCeiling(owner,true));
+            return SmoothExposure.plan(e.iso,e.exposure,aid,times.getLower(),gains.getUpper(),maxBoost,
+                    (e.exposureLocks&ISO)!=0 || locked(e),PreviewPolicy.fps(e));
+        }
         return new Preview(e.iso,e.exposure,aid,times.getLower(),gains.getUpper(),maxBoost);
     }
 
@@ -272,7 +389,9 @@ final class LiveExposure {
                 sample.getPixels(pixels,0,64,0,0,64,48);
                 double offset=stops(e,ev);
                 double ratio=neutral(iso,time,boost,0)/(gain*(double)shutter);
-                double delta=correction(pixels,reference,offset+Math.log(ratio)/Math.log(2),e.power.options.mode);
+                double delta=p.frameNs==0 ?
+                        correction(pixels,reference,offset+Math.log(ratio)/Math.log(2),e.power.options.mode) :
+                        correction(pixels,reference,offset,e.power.options.mode,ratio);
                 // At the handheld ISO ceiling use the settled AE-off brightness
                 // for M, accounting for different ISP tone curves in A and M.
                 if (locks==ISO && ev==0 && assist>1.1 && Math.abs(delta)<.15 &&

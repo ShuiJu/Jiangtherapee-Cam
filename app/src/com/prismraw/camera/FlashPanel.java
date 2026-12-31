@@ -83,7 +83,8 @@ final class FlashPanel {
 
     private void show(String text) {
         toggle.setTextColor(enabled?0xffffd272:Ui.FOREGROUND);
-        status.setVisibility(enabled?View.VISIBLE:View.GONE);
+        ((View)status.getParent()).setVisibility(enabled?View.VISIBLE:View.GONE);
+        if (enabled && !text.contentEquals(status.getText())) StatusNotify.state(a,text);
         status.setText(text);
         refreshRescan();
     }
@@ -92,11 +93,12 @@ final class FlashPanel {
         rescan.setVisibility(visible?View.VISIBLE:View.GONE);
         rescan.setEnabled(visible);
     }
-    private void toast(String text) { Toast.makeText(a,text,Toast.LENGTH_SHORT).show(); }
+    private void toast(String text) { StatusNotify.warn(a,text); }
 
     void off() { toggle.setChecked(false); }
 
     private void switchTo(boolean on) {
+        ShutterInput.cancel(a);
         if (on && (busy() || a.engine!=null && (a.engine.busy || a.engine.n7CapturePending || a.engine.burstWriting))) {
             toggle.setChecked(false);
             toast("请等待相机空闲");

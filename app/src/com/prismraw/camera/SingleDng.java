@@ -8,7 +8,6 @@ import android.net.Uri;
 import android.os.*;
 import android.provider.MediaStore;
 import android.util.*;
-import android.widget.Toast;
 import java.io.*;
 import java.nio.ByteBuffer;
 import java.security.MessageDigest;
@@ -34,8 +33,10 @@ final class SingleDng {
     // The serial renderer holds URIs and recipes, never sensor buffers. Bound its
     // backlog at admission as well, without discarding any accepted JPEG exports.
     private static final AtomicInteger renders=new AtomicInteger();
+    static boolean rendering() { return renders.get()>0; }
     static void postJpeg(Handler renderer,Runnable export) {
         renders.incrementAndGet();
+        ShutterProgress.changed();
         boolean accepted=false;
         try {
             accepted=renderer.post(()->{
@@ -47,7 +48,14 @@ final class SingleDng {
 
     // Main-thread shutter dispatch and the actual setEnabled transition, on the sensor clock.
     private static boolean waiting;
-    static void pressed() { waiting=true; mark("press"); }
+    private static long pressNs;
+    static void pressed() { waiting=true; pressNs=SystemClock.elapsedRealtimeNanos(); mark("press"); }
+    // Consumed synchronously on the main thread, before the single-shot worker post.
+    static long takePress() {
+        long at=pressNs;
+        pressNs=0;
+        return at;
+    }
     static void controls(boolean enabled) {
         if (waiting && enabled) { waiting=false; mark("ready"); }
     }
@@ -102,7 +110,7 @@ final class SingleDng {
                 Log.e("JCamRAW","DNG save failed",error);
                 String message=Processing.reason(error,"保存 DNG 失败");
                 task.finish(ProcessingModel.State.FAILED,message);
-                e.main.post(()->Toast.makeText(app,"保存失败："+message,Toast.LENGTH_LONG).show());
+                e.main.post(()->StatusNotify.warn(app,"保存失败："+message));
                 return;
             }
             if (preset==null) DngFirst.single(app,task,saved);

@@ -50,7 +50,7 @@
 
 .field private awbLock:Z
 
-.field private burstOutput:Z
+.field burstOutput:Z
 
 .field final burstWriter:Ljava/util/concurrent/ExecutorService;
 
@@ -96,7 +96,7 @@
 
 .field volatile instant5000K:Z
 
-.field private instantStyle:Z
+.field instantStyle:Z
 
 .field iso:I
 
@@ -1596,22 +1596,6 @@
 
     .line 972
     :cond_4
-    iget-object v3, p0, Lcom/prismraw/camera/CameraEngine;->tapFocus:Lcom/prismraw/camera/CameraEngine$TapFocus;
-
-    if-eqz v3, :cond_5
-
-    sget-object v0, Landroid/hardware/camera2/CaptureRequest;->CONTROL_AF_MODE:Landroid/hardware/camera2/CaptureRequest$Key;
-
-    invoke-static {v2}, Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;
-
-    move-result-object v3
-
-    invoke-direct {p0, p1, v0, v3}, Lcom/prismraw/camera/CameraEngine;->setIfAvailable(Landroid/hardware/camera2/CaptureRequest$Builder;Landroid/hardware/camera2/CaptureRequest$Key;Ljava/lang/Object;)V
-
-    goto :goto_1
-
-    .line 973
-    :cond_5
     const/4 v3, 0x4
 
     invoke-static {v0, v3}, Lcom/prismraw/camera/CameraEngine;->has([II)Z
@@ -1632,7 +1616,8 @@
 
     .line 974
     :cond_6
-    invoke-static {v0, v2}, Lcom/prismraw/camera/CameraEngine;->has([II)Z
+    const/4 v3, 0x3
+    invoke-static {v0, v3}, Lcom/prismraw/camera/CameraEngine;->has([II)Z
 
     move-result v0
 
@@ -1640,7 +1625,7 @@
 
     sget-object v0, Landroid/hardware/camera2/CaptureRequest;->CONTROL_AF_MODE:Landroid/hardware/camera2/CaptureRequest$Key;
 
-    invoke-static {v2}, Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;
+    invoke-static {v3}, Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;
 
     move-result-object v3
 
@@ -3193,6 +3178,11 @@
 
     iget-object v1, p0, Lcom/prismraw/camera/CameraEngine;->worker:Landroid/os/Handler;
 
+    invoke-static {p0, p1}, Lcom/prismraw/camera/RawRing;->hit(Lcom/prismraw/camera/CameraEngine;Landroid/hardware/camera2/CaptureRequest;)Z
+    move-result v5
+    if-eqz v5, :ring_fallback
+    return-void
+    :ring_fallback
     invoke-static {}, Lcom/prismraw/camera/SingleDng;->submitting()V
     invoke-virtual {v0, p1, v4, v1}, Landroid/hardware/camera2/CameraCaptureSession;->capture(Landroid/hardware/camera2/CaptureRequest;Landroid/hardware/camera2/CameraCaptureSession$CaptureCallback;Landroid/os/Handler;)I
     :try_end_2
@@ -4816,6 +4806,8 @@
     check-cast v6, Lcom/prismraw/camera/CameraCatalog$Stream;
 
     .line 624
+    invoke-static {v13, v6}, Lcom/prismraw/camera/PreviewPolicy;->prepare(Lcom/prismraw/camera/CameraEngine;Lcom/prismraw/camera/CameraCatalog$Stream;)V
+
     if-nez p4, :cond_7
 
     iget-object v1, v13, Lcom/prismraw/camera/CameraEngine;->lens:Lcom/prismraw/camera/CameraEngine$Lens;
@@ -5235,39 +5227,16 @@
     :cond_12
     iget v3, v14, Lcom/prismraw/camera/CameraCatalog$Stream;->format:I
 
-    .line 642
     :goto_9
-    invoke-virtual {v14}, Lcom/prismraw/camera/CameraCatalog$Stream;->highResolution()Z
-
-    move-result v4
+    const/4 v9, 0x2
     :try_end_7
     .catch Ljava/lang/SecurityException; {:try_start_7 .. :try_end_7} :catch_d
     .catch Landroid/hardware/camera2/CameraAccessException; {:try_start_7 .. :try_end_7} :catch_f
     .catch Ljava/lang/RuntimeException; {:try_start_7 .. :try_end_7} :catch_e
 
-    const/4 v9, 0x2
-
-    if-eqz v4, :cond_13
-
-    :try_start_8
-    iget-boolean v4, v14, Lcom/prismraw/camera/CameraCatalog$Stream;->remosaic:Z
-    :try_end_8
-    .catch Ljava/lang/SecurityException; {:try_start_8 .. :try_end_8} :catch_2
-    .catch Landroid/hardware/camera2/CameraAccessException; {:try_start_8 .. :try_end_8} :catch_1
-    .catch Ljava/lang/RuntimeException; {:try_start_8 .. :try_end_8} :catch_0
-
-    if-nez v4, :cond_13
-
-    const/4 v4, 0x1
-
-    goto :goto_a
-
-    :cond_13
-    move v4, v9
-
-    .line 641
-    :goto_a
     :try_start_9
+    invoke-static {v13, v14}, Lcom/prismraw/camera/PowerInventory;->readerDepth(Lcom/prismraw/camera/CameraEngine;Lcom/prismraw/camera/CameraCatalog$Stream;)I
+    move-result v4
     invoke-static {v1, v2, v3, v4}, Landroid/media/ImageReader;->newInstance(IIII)Landroid/media/ImageReader;
 
     move-result-object v1
@@ -7403,6 +7372,11 @@
     .line 1849
     iput-object v2, p0, Lcom/prismraw/camera/CameraEngine;->n7Diagnostics:Lcom/prismraw/camera/N7CaptureDiagnostics;
 
+    iget-boolean v0, v0, Lcom/prismraw/camera/N7CaptureDiagnostics;->preCancelled:Z
+    if-eqz v0, :notify_error
+    return-void
+
+    :notify_error
     .line 1850
     iget-object v0, p0, Lcom/prismraw/camera/CameraEngine;->main:Landroid/os/Handler;
 
@@ -7529,6 +7503,9 @@
 
     .line 2051
     :cond_0
+    invoke-static {p0}, Lcom/prismraw/camera/CameraPower;->deferBurst(Lcom/prismraw/camera/CameraEngine;)Z
+    move-result v0
+    if-nez v0, :goto_0
     const/4 v0, 0x0
 
     invoke-static {p0}, Lcom/prismraw/camera/RawTransaction;->cancel(Lcom/prismraw/camera/CameraEngine;)V
@@ -9453,6 +9430,9 @@
 
     .line 1140
     :cond_2
+    move/from16 v10, p10
+    move/from16 v11, p11
+    invoke-static {v0, v7, v10, v11}, Lcom/prismraw/camera/CameraPower;->nativeFrame(Lcom/prismraw/camera/CameraEngine;III)V
     if-lez v5, :cond_3
 
     const-wide/16 v10, 0x0
@@ -12247,226 +12227,13 @@
     .locals 9
 
     .line 1233
-    iget-object v0, p0, Lcom/prismraw/camera/CameraEngine;->tapFocus:Lcom/prismraw/camera/CameraEngine$TapFocus;
-
-    const/4 v1, 0x1
-
-    .line 1239
-    invoke-static {v1}, Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;
-
-    move-result-object v7
-
-    .line 1233
-    const/4 v2, 0x0
-
-    .line 1258
-    invoke-static {v2}, Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;
-
-    move-result-object v3
-
-    .line 1233
-    if-eqz v0, :cond_0
-
-    goto :goto_0
-
-    :cond_0
-    move v1, v2
-
-    .line 1234
-    :goto_0
     invoke-direct {p0}, Lcom/prismraw/camera/CameraEngine;->clearFocus()V
-
-    .line 1235
     iget-boolean v0, p0, Lcom/prismraw/camera/CameraEngine;->ready:Z
-
-    if-eqz v0, :cond_6
-
+    if-eqz v0, :done
     iget-boolean v0, p0, Lcom/prismraw/camera/CameraEngine;->busy:Z
-
-    if-eqz v0, :cond_1
-
-    goto/16 :goto_5
-
-    .line 1236
-    :cond_1
-    iget-object v0, p0, Lcom/prismraw/camera/CameraEngine;->ndkSession:Lcom/prismraw/camera/NdkCaptureSession;
-
-    const-string v8, "JCamFocus"
-
-    if-eqz v0, :cond_3
-
-    .line 1238
-    if-eqz v1, :cond_2
-
-    :try_start_0
-    iget-wide v0, p0, Lcom/prismraw/camera/CameraEngine;->ndkPreviewRevision:J
-
-    neg-long v3, v0
-
-    .line 1239
-    nop
-
-    .line 1238
-    const/4 v5, 0x0
-
-    const/4 v6, 0x2
-
-    move-object v2, p0
-
-    invoke-direct/range {v2 .. v7}, Lcom/prismraw/camera/CameraEngine;->submitNdk(JZILjava/lang/Integer;)V
-    :try_end_0
-    .catch Ljava/io/IOException; {:try_start_0 .. :try_end_0} :catch_0
-
-    goto :goto_1
-
-    .line 1240
-    :catch_0
-    move-exception v0
-
-    .line 1241
-    const-string v1, "Could not release NDK autofocus"
-
-    invoke-static {v8, v1, v0}, Landroid/util/Log;->w(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)I
-
-    goto :goto_2
-
-    .line 1242
-    :cond_2
-    :goto_1
-    nop
-
-    .line 1243
-    :goto_2
+    if-nez v0, :done
     invoke-direct {p0}, Lcom/prismraw/camera/CameraEngine;->update()V
-
-    .line 1244
-    return-void
-
-    .line 1246
-    :cond_3
-    iget-object v0, p0, Lcom/prismraw/camera/CameraEngine;->session:Landroid/hardware/camera2/CameraCaptureSession;
-
-    if-nez v0, :cond_4
-
-    return-void
-
-    .line 1247
-    :cond_4
-    if-nez v1, :cond_5
-
-    invoke-direct {p0}, Lcom/prismraw/camera/CameraEngine;->update()V
-
-    return-void
-
-    .line 1250
-    :cond_5
-    :try_start_1
-    iget-object v0, p0, Lcom/prismraw/camera/CameraEngine;->repeating:Landroid/hardware/camera2/CaptureRequest$Builder;
-
-    const/4 v1, 0x0
-
-    invoke-virtual {v0, v1}, Landroid/hardware/camera2/CaptureRequest$Builder;->setTag(Ljava/lang/Object;)V
-
-    .line 1251
-    iget-object v0, p0, Lcom/prismraw/camera/CameraEngine;->repeating:Landroid/hardware/camera2/CaptureRequest$Builder;
-
-    sget-object v2, Landroid/hardware/camera2/CaptureRequest;->CONTROL_AF_MODE:Landroid/hardware/camera2/CaptureRequest$Key;
-
-    invoke-direct {p0, v0, v2, v7}, Lcom/prismraw/camera/CameraEngine;->setIfAvailable(Landroid/hardware/camera2/CaptureRequest$Builder;Landroid/hardware/camera2/CaptureRequest$Key;Ljava/lang/Object;)V
-
-    .line 1252
-    iget-object v0, p0, Lcom/prismraw/camera/CameraEngine;->repeating:Landroid/hardware/camera2/CaptureRequest$Builder;
-
-    sget-object v2, Landroid/hardware/camera2/CaptureRequest;->LENS_FOCUS_DISTANCE:Landroid/hardware/camera2/CaptureRequest$Key;
-
-    invoke-direct {p0, v0, v2, v1}, Lcom/prismraw/camera/CameraEngine;->setIfAvailable(Landroid/hardware/camera2/CaptureRequest$Builder;Landroid/hardware/camera2/CaptureRequest$Key;Ljava/lang/Object;)V
-
-    .line 1253
-    iget-object v0, p0, Lcom/prismraw/camera/CameraEngine;->repeating:Landroid/hardware/camera2/CaptureRequest$Builder;
-
-    sget-object v1, Landroid/hardware/camera2/CaptureRequest;->CONTROL_AF_TRIGGER:Landroid/hardware/camera2/CaptureRequest$Key;
-
-    const/4 v2, 0x2
-
-    invoke-static {v2}, Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;
-
-    move-result-object v2
-
-    invoke-virtual {v0, v1, v2}, Landroid/hardware/camera2/CaptureRequest$Builder;->set(Landroid/hardware/camera2/CaptureRequest$Key;Ljava/lang/Object;)V
-
-    .line 1254
-    iget-object v0, p0, Lcom/prismraw/camera/CameraEngine;->session:Landroid/hardware/camera2/CameraCaptureSession;
-
-    iget-object v1, p0, Lcom/prismraw/camera/CameraEngine;->repeating:Landroid/hardware/camera2/CaptureRequest$Builder;
-
-    invoke-virtual {v1}, Landroid/hardware/camera2/CaptureRequest$Builder;->build()Landroid/hardware/camera2/CaptureRequest;
-
-    move-result-object v1
-
-    iget-object v2, p0, Lcom/prismraw/camera/CameraEngine;->previewCallback:Landroid/hardware/camera2/CameraCaptureSession$CaptureCallback;
-
-    iget-object v4, p0, Lcom/prismraw/camera/CameraEngine;->worker:Landroid/os/Handler;
-
-    invoke-virtual {v0, v1, v2, v4}, Landroid/hardware/camera2/CameraCaptureSession;->capture(Landroid/hardware/camera2/CaptureRequest;Landroid/hardware/camera2/CameraCaptureSession$CaptureCallback;Landroid/os/Handler;)I
-    :try_end_1
-    .catch Landroid/hardware/camera2/CameraAccessException; {:try_start_1 .. :try_end_1} :catch_1
-    .catch Ljava/lang/RuntimeException; {:try_start_1 .. :try_end_1} :catch_1
-    .catchall {:try_start_1 .. :try_end_1} :catchall_0
-
-    goto :goto_3
-
-    .line 1258
-    :catchall_0
-    move-exception v0
-
-    goto :goto_4
-
-    .line 1255
-    :catch_1
-    move-exception v0
-
-    .line 1256
-    :try_start_2
-    const-string v1, "Could not release autofocus"
-
-    invoke-static {v8, v1, v0}, Landroid/util/Log;->w(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)I
-    :try_end_2
-    .catchall {:try_start_2 .. :try_end_2} :catchall_0
-
-    .line 1258
-    :goto_3
-    iget-object v0, p0, Lcom/prismraw/camera/CameraEngine;->repeating:Landroid/hardware/camera2/CaptureRequest$Builder;
-
-    sget-object v1, Landroid/hardware/camera2/CaptureRequest;->CONTROL_AF_TRIGGER:Landroid/hardware/camera2/CaptureRequest$Key;
-
-    invoke-virtual {v0, v1, v3}, Landroid/hardware/camera2/CaptureRequest$Builder;->set(Landroid/hardware/camera2/CaptureRequest$Key;Ljava/lang/Object;)V
-
-    .line 1259
-    invoke-direct {p0}, Lcom/prismraw/camera/CameraEngine;->update()V
-
-    .line 1260
-    nop
-
-    .line 1261
-    return-void
-
-    .line 1258
-    :goto_4
-    iget-object v1, p0, Lcom/prismraw/camera/CameraEngine;->repeating:Landroid/hardware/camera2/CaptureRequest$Builder;
-
-    sget-object v2, Landroid/hardware/camera2/CaptureRequest;->CONTROL_AF_TRIGGER:Landroid/hardware/camera2/CaptureRequest$Key;
-
-    invoke-virtual {v1, v2, v3}, Landroid/hardware/camera2/CaptureRequest$Builder;->set(Landroid/hardware/camera2/CaptureRequest$Key;Ljava/lang/Object;)V
-
-    .line 1259
-    invoke-direct {p0}, Lcom/prismraw/camera/CameraEngine;->update()V
-
-    .line 1260
-    throw v0
-
-    .line 1235
-    :cond_6
-    :goto_5
+    :done
     return-void
 .end method
 
@@ -13388,6 +13155,8 @@
 
     .line 1958
     :cond_5
+    # N7 keeps the AF-C mode and region from CameraPower.still, including for a tapped point.
+    if-nez v15, :cond_6
     iget-object v3, v1, Lcom/prismraw/camera/CameraEngine;->focusHold:Lcom/prismraw/camera/CameraEngine$FocusHold;
 
     if-nez v3, :cond_6
@@ -13865,125 +13634,27 @@
 
     const/4 v5, 0x1
 
-    if-eqz p5, :cond_0
-
-    invoke-virtual/range {p5 .. p5}, Ljava/lang/Integer;->intValue()I
-
-    move-result v1
-
-    move v15, v1
-
-    goto :goto_0
-
-    :cond_0
     iget-object v6, v0, Lcom/prismraw/camera/CameraEngine;->focusHold:Lcom/prismraw/camera/CameraEngine$FocusHold;
-
-    if-eqz v6, :cond_1
-
+    if-eqz v6, :auto_area
     move v15, v4
-
-    goto :goto_0
-
-    .line 1103
-    :cond_1
-    iget-object v6, v0, Lcom/prismraw/camera/CameraEngine;->tapFocus:Lcom/prismraw/camera/CameraEngine$TapFocus;
-
-    if-eqz v6, :cond_2
-
-    move v15, v5
-
-    goto :goto_0
-
-    .line 1104
-    :cond_2
+    goto :area
+    :auto_area
     invoke-static {v1, v3}, Lcom/prismraw/camera/CameraEngine;->has([II)Z
-
     move-result v6
-
-    if-eqz v6, :cond_3
-
+    if-eqz v6, :video_area
     move v15, v3
-
-    goto :goto_0
-
-    .line 1105
-    :cond_3
-    invoke-static {v1, v5}, Lcom/prismraw/camera/CameraEngine;->has([II)Z
-
-    move-result v1
-
-    if-eqz v1, :cond_4
-
-    move v15, v5
-
-    goto :goto_0
-
-    :cond_4
+    goto :area
+    :video_area
+    const/4 v15, 0x3
+    invoke-static {v1, v15}, Lcom/prismraw/camera/CameraEngine;->has([II)Z
+    move-result v6
+    if-nez v6, :area
     move v15, v2
-
-    .line 1106
-    :goto_0
-    nop
-
-    .line 1107
-    iget-object v1, v0, Lcom/prismraw/camera/CameraEngine;->tapFocus:Lcom/prismraw/camera/CameraEngine$TapFocus;
-
-    const/4 v6, 0x0
-
-    if-eqz v1, :cond_5
-
-    .line 1108
-    iget-object v1, v0, Lcom/prismraw/camera/CameraEngine;->tapFocus:Lcom/prismraw/camera/CameraEngine$TapFocus;
-
-    iget-object v1, v1, Lcom/prismraw/camera/CameraEngine$TapFocus;->region:[Landroid/hardware/camera2/params/MeteringRectangle;
-
-    aget-object v1, v1, v4
-
-    .line 1109
-    invoke-virtual {v1}, Landroid/hardware/camera2/params/MeteringRectangle;->getRect()Landroid/graphics/Rect;
-
-    move-result-object v7
-
-    .line 1110
-    const/4 v8, 0x5
-
-    new-array v8, v8, [I
-
-    iget v9, v7, Landroid/graphics/Rect;->left:I
-
-    aput v9, v8, v4
-
-    iget v9, v7, Landroid/graphics/Rect;->top:I
-
-    aput v9, v8, v5
-
-    const/4 v9, 0x2
-
-    iget v10, v7, Landroid/graphics/Rect;->right:I
-
-    aput v10, v8, v9
-
-    const/4 v9, 0x3
-
-    iget v7, v7, Landroid/graphics/Rect;->bottom:I
-
-    aput v7, v8, v9
-
-    invoke-virtual {v1}, Landroid/hardware/camera2/params/MeteringRectangle;->getMeteringWeight()I
-
-    move-result v1
-
-    aput v1, v8, v3
-
-    move-object/from16 v18, v8
-
-    goto :goto_1
-
-    .line 1107
-    :cond_5
+    :area
+    invoke-static {v0}, Lcom/prismraw/camera/CameraPower;->nativeArea(Lcom/prismraw/camera/CameraEngine;)[I
+    move-result-object v6
     move-object/from16 v18, v6
-
-    .line 1112
+    const/4 v6, 0x0
     :goto_1
     const-wide/16 v7, 0x0
 
@@ -16656,7 +16327,7 @@
 
     invoke-direct {v1, p0, p1}, Lcom/prismraw/camera/CameraEngine$$ExternalSyntheticLambda52;-><init>(Lcom/prismraw/camera/CameraEngine;Lcom/prismraw/camera/CaptureStyles$Shot;)V
 
-    invoke-virtual {v0, v1}, Landroid/os/Handler;->post(Ljava/lang/Runnable;)Z
+    invoke-static {p0, v1}, Lcom/prismraw/camera/RawRing;->post(Lcom/prismraw/camera/CameraEngine;Ljava/lang/Runnable;)V
 
     .line 1392
     return-void
@@ -17451,7 +17122,7 @@
     const/4 p1, 0x0
 
     :try_start_0
-    invoke-virtual {p2}, Landroid/media/ImageReader;->acquireNextImage()Landroid/media/Image;
+    invoke-static {p0, p2}, Lcom/prismraw/camera/RawRing;->acquire(Lcom/prismraw/camera/CameraEngine;Landroid/media/ImageReader;)Landroid/media/Image;
 
     move-result-object p2
     :try_end_0
@@ -18925,532 +18596,8 @@
     :cond_1
     invoke-static {v7, v0}, Lcom/prismraw/camera/CameraPower;->tap(Lcom/prismraw/camera/CameraEngine;Ljava/util/function/Consumer;)Z
     move-result v1
-    if-eqz v1, :legacy_focus
+    if-eqz v1, :cond_b
     return-void
-    :legacy_focus
-
-    iget-object v1, v7, Lcom/prismraw/camera/CameraEngine;->focusCrop:Landroid/graphics/Rect;
-
-    .line 1172
-    if-nez v1, :cond_2
-
-    iget-object v1, v7, Lcom/prismraw/camera/CameraEngine;->lens:Lcom/prismraw/camera/CameraEngine$Lens;
-
-    sget-object v2, Landroid/hardware/camera2/CameraCharacteristics;->SENSOR_INFO_ACTIVE_ARRAY_SIZE:Landroid/hardware/camera2/CameraCharacteristics$Key;
-
-    invoke-virtual {v1, v2}, Lcom/prismraw/camera/CameraEngine$Lens;->sensor(Landroid/hardware/camera2/CameraCharacteristics$Key;)Ljava/lang/Object;
-
-    move-result-object v1
-
-    check-cast v1, Landroid/graphics/Rect;
-
-    .line 1173
-    :cond_2
-    const-string v8, "JCamFocus"
-
-    if-eqz v1, :cond_a
-
-    invoke-virtual {v1}, Landroid/graphics/Rect;->isEmpty()Z
-
-    move-result v2
-
-    if-nez v2, :cond_a
-
-    iget-object v2, v7, Lcom/prismraw/camera/CameraEngine;->lens:Lcom/prismraw/camera/CameraEngine$Lens;
-
-    invoke-virtual {v2}, Lcom/prismraw/camera/CameraEngine$Lens;->supportsTapFocus()Z
-
-    move-result v2
-
-    if-nez v2, :cond_3
-
-    goto/16 :goto_6
-
-    .line 1178
-    :cond_3
-    new-instance v2, Landroid/graphics/RectF;
-
-    invoke-direct {v2, v1}, Landroid/graphics/RectF;-><init>(Landroid/graphics/Rect;)V
-
-    .line 1179
-    invoke-virtual {v2}, Landroid/graphics/RectF;->width()F
-
-    move-result v3
-
-    invoke-virtual {v2}, Landroid/graphics/RectF;->height()F
-
-    move-result v4
-
-    mul-float v4, v4, p3
-
-    sub-float/2addr v3, v4
-
-    .line 1180
-    const/4 v4, 0x0
-
-    cmpl-float v5, v3, v4
-
-    const/high16 v6, 0x40000000    # 2.0f
-
-    if-lez v5, :cond_4
-
-    div-float/2addr v3, v6
-
-    invoke-virtual {v2, v3, v4}, Landroid/graphics/RectF;->inset(FF)V
-
-    goto :goto_0
-
-    .line 1181
-    :cond_4
-    invoke-virtual {v2}, Landroid/graphics/RectF;->height()F
-
-    move-result v3
-
-    invoke-virtual {v2}, Landroid/graphics/RectF;->width()F
-
-    move-result v5
-
-    div-float v5, v5, p3
-
-    sub-float/2addr v3, v5
-
-    div-float/2addr v3, v6
-
-    invoke-virtual {v2, v4, v3}, Landroid/graphics/RectF;->inset(FF)V
-
-    .line 1182
-    :goto_0
-    invoke-virtual {v2}, Landroid/graphics/RectF;->width()F
-
-    move-result v3
-
-    invoke-virtual {v2}, Landroid/graphics/RectF;->height()F
-
-    move-result v4
-
-    invoke-static {v3, v4}, Ljava/lang/Math;->min(FF)F
-
-    move-result v3
-
-    const v4, 0x3df5c28f    # 0.12f
-
-    mul-float/2addr v3, v4
-
-    invoke-static {v3}, Ljava/lang/Math;->round(F)I
-
-    move-result v3
-
-    const/4 v4, 0x1
-
-    invoke-static {v4, v3}, Ljava/lang/Math;->max(II)I
-
-    move-result v13
-
-    .line 1183
-    iget v3, v1, Landroid/graphics/Rect;->left:I
-
-    iget v5, v1, Landroid/graphics/Rect;->right:I
-
-    sub-int/2addr v5, v13
-
-    iget v9, v2, Landroid/graphics/RectF;->left:F
-
-    invoke-virtual {v2}, Landroid/graphics/RectF;->width()F
-
-    move-result v10
-
-    mul-float v10, v10, p4
-
-    add-float/2addr v9, v10
-
-    int-to-float v10, v13
-
-    div-float/2addr v10, v6
-
-    sub-float/2addr v9, v10
-
-    invoke-static {v9}, Ljava/lang/Math;->round(F)I
-
-    move-result v6
-
-    invoke-static {v5, v6}, Ljava/lang/Math;->min(II)I
-
-    move-result v5
-
-    invoke-static {v3, v5}, Ljava/lang/Math;->max(II)I
-
-    move-result v3
-
-    .line 1184
-    iget v5, v1, Landroid/graphics/Rect;->top:I
-
-    iget v1, v1, Landroid/graphics/Rect;->bottom:I
-
-    sub-int/2addr v1, v13
-
-    iget v6, v2, Landroid/graphics/RectF;->top:F
-
-    invoke-virtual {v2}, Landroid/graphics/RectF;->height()F
-
-    move-result v2
-
-    mul-float v2, v2, p5
-
-    add-float/2addr v6, v2
-
-    sub-float/2addr v6, v10
-
-    invoke-static {v6}, Ljava/lang/Math;->round(F)I
-
-    move-result v2
-
-    invoke-static {v1, v2}, Ljava/lang/Math;->min(II)I
-
-    move-result v1
-
-    invoke-static {v5, v1}, Ljava/lang/Math;->max(II)I
-
-    move-result v11
-
-    .line 1185
-    new-instance v1, Landroid/hardware/camera2/params/MeteringRectangle;
-
-    const/16 v14, 0x3e8
-
-    move-object v9, v1
-
-    move v10, v3
-
-    move v12, v13
-
-    invoke-direct/range {v9 .. v14}, Landroid/hardware/camera2/params/MeteringRectangle;-><init>(IIIII)V
-
-    .line 1186
-    iget-object v2, v7, Lcom/prismraw/camera/CameraEngine;->tapFocus:Lcom/prismraw/camera/CameraEngine$TapFocus;
-
-    const/4 v9, 0x0
-
-    if-eqz v2, :cond_5
-
-    move v2, v4
-
-    goto :goto_1
-
-    :cond_5
-    move v2, v9
-
-    .line 1187
-    :goto_1
-    invoke-direct {p0}, Lcom/prismraw/camera/CameraEngine;->clearFocus()V
-
-    .line 1188
-    new-instance v3, Lcom/prismraw/camera/CameraEngine$TapFocus;
-
-    invoke-direct {v3, v1, v0}, Lcom/prismraw/camera/CameraEngine$TapFocus;-><init>(Landroid/hardware/camera2/params/MeteringRectangle;Ljava/util/function/Consumer;)V
-
-    iput-object v3, v7, Lcom/prismraw/camera/CameraEngine;->tapFocus:Lcom/prismraw/camera/CameraEngine$TapFocus;
-
-    .line 1189
-    iget-object v0, v7, Lcom/prismraw/camera/CameraEngine;->ndkSession:Lcom/prismraw/camera/NdkCaptureSession;
-
-    const-wide/16 v10, 0x7d0
-
-    if-eqz v0, :cond_7
-
-    .line 1191
-    if-eqz v2, :cond_6
-
-    :try_start_0
-    iget-wide v0, v7, Lcom/prismraw/camera/CameraEngine;->ndkPreviewRevision:J
-
-    neg-long v2, v0
-
-    const/4 v5, 0x2
-
-    const/4 v6, 0x0
-
-    const/4 v4, 0x0
-
-    move-object v1, p0
-
-    invoke-direct/range {v1 .. v6}, Lcom/prismraw/camera/CameraEngine;->submitNdk(JZILjava/lang/Integer;)V
-
-    .line 1192
-    :cond_6
-    iget-wide v0, v7, Lcom/prismraw/camera/CameraEngine;->ndkPreviewRevision:J
-
-    const-wide/16 v2, 0x1
-
-    add-long/2addr v0, v2
-
-    neg-long v2, v0
-
-    const/4 v5, 0x1
-
-    const/4 v6, 0x0
-
-    const/4 v4, 0x0
-
-    move-object v1, p0
-
-    invoke-direct/range {v1 .. v6}, Lcom/prismraw/camera/CameraEngine;->submitNdk(JZILjava/lang/Integer;)V
-
-    .line 1193
-    invoke-direct {p0}, Lcom/prismraw/camera/CameraEngine;->submitNdkPreview()V
-
-    .line 1194
-    iget-object v0, v7, Lcom/prismraw/camera/CameraEngine;->worker:Landroid/os/Handler;
-
-    iget-object v1, v7, Lcom/prismraw/camera/CameraEngine;->focusTimeout:Ljava/lang/Runnable;
-
-    invoke-virtual {v0, v1, v10, v11}, Landroid/os/Handler;->postDelayed(Ljava/lang/Runnable;J)Z
-    :try_end_0
-    .catch Ljava/io/IOException; {:try_start_0 .. :try_end_0} :catch_0
-
-    .line 1198
-    goto :goto_2
-
-    .line 1195
-    :catch_0
-    move-exception v0
-
-    .line 1196
-    invoke-direct {p0, v9}, Lcom/prismraw/camera/CameraEngine;->finishTapFocus(Z)V
-
-    .line 1197
-    const-string v1, "Could not trigger NDK autofocus"
-
-    invoke-static {v8, v1, v0}, Landroid/util/Log;->w(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)I
-
-    .line 1199
-    :goto_2
-    return-void
-
-    .line 1202
-    :cond_7
-    :try_start_1
-    iget-object v0, v7, Lcom/prismraw/camera/CameraEngine;->repeating:Landroid/hardware/camera2/CaptureRequest$Builder;
-
-    invoke-direct {p0, v0}, Lcom/prismraw/camera/CameraEngine;->apply(Landroid/hardware/camera2/CaptureRequest$Builder;)V
-
-    .line 1203
-    iget-object v0, v7, Lcom/prismraw/camera/CameraEngine;->repeating:Landroid/hardware/camera2/CaptureRequest$Builder;
-
-    iget-object v3, v7, Lcom/prismraw/camera/CameraEngine;->tapFocus:Lcom/prismraw/camera/CameraEngine$TapFocus;
-
-    invoke-virtual {v0, v3}, Landroid/hardware/camera2/CaptureRequest$Builder;->setTag(Ljava/lang/Object;)V
-
-    .line 1204
-    nop
-
-    .line 1205
-    if-eqz v2, :cond_8
-
-    .line 1206
-    iget-object v0, v7, Lcom/prismraw/camera/CameraEngine;->repeating:Landroid/hardware/camera2/CaptureRequest$Builder;
-
-    sget-object v2, Landroid/hardware/camera2/CaptureRequest;->CONTROL_AF_TRIGGER:Landroid/hardware/camera2/CaptureRequest$Key;
-
-    const/4 v3, 0x2
-
-    invoke-static {v3}, Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;
-
-    move-result-object v3
-
-    invoke-virtual {v0, v2, v3}, Landroid/hardware/camera2/CaptureRequest$Builder;->set(Landroid/hardware/camera2/CaptureRequest$Key;Ljava/lang/Object;)V
-
-    .line 1207
-    iget-object v0, v7, Lcom/prismraw/camera/CameraEngine;->repeating:Landroid/hardware/camera2/CaptureRequest$Builder;
-
-    invoke-virtual {v0}, Landroid/hardware/camera2/CaptureRequest$Builder;->build()Landroid/hardware/camera2/CaptureRequest;
-
-    move-result-object v0
-
-    goto :goto_3
-
-    .line 1205
-    :cond_8
-    const/4 v0, 0x0
-
-    .line 1209
-    :goto_3
-    iget-object v2, v7, Lcom/prismraw/camera/CameraEngine;->repeating:Landroid/hardware/camera2/CaptureRequest$Builder;
-
-    sget-object v3, Landroid/hardware/camera2/CaptureRequest;->CONTROL_AF_TRIGGER:Landroid/hardware/camera2/CaptureRequest$Key;
-
-    invoke-static {v4}, Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;
-
-    move-result-object v4
-
-    invoke-virtual {v2, v3, v4}, Landroid/hardware/camera2/CaptureRequest$Builder;->set(Landroid/hardware/camera2/CaptureRequest$Key;Ljava/lang/Object;)V
-
-    .line 1210
-    iget-object v2, v7, Lcom/prismraw/camera/CameraEngine;->repeating:Landroid/hardware/camera2/CaptureRequest$Builder;
-
-    invoke-virtual {v2}, Landroid/hardware/camera2/CaptureRequest$Builder;->build()Landroid/hardware/camera2/CaptureRequest;
-
-    move-result-object v2
-
-    .line 1211
-    if-nez v0, :cond_9
-
-    iget-object v0, v7, Lcom/prismraw/camera/CameraEngine;->session:Landroid/hardware/camera2/CameraCaptureSession;
-
-    iget-object v3, v7, Lcom/prismraw/camera/CameraEngine;->previewCallback:Landroid/hardware/camera2/CameraCaptureSession$CaptureCallback;
-
-    iget-object v4, v7, Lcom/prismraw/camera/CameraEngine;->worker:Landroid/os/Handler;
-
-    invoke-virtual {v0, v2, v3, v4}, Landroid/hardware/camera2/CameraCaptureSession;->capture(Landroid/hardware/camera2/CaptureRequest;Landroid/hardware/camera2/CameraCaptureSession$CaptureCallback;Landroid/os/Handler;)I
-
-    goto :goto_4
-
-    .line 1212
-    :cond_9
-    iget-object v3, v7, Lcom/prismraw/camera/CameraEngine;->session:Landroid/hardware/camera2/CameraCaptureSession;
-
-    filled-new-array {v0, v2}, [Landroid/hardware/camera2/CaptureRequest;
-
-    move-result-object v0
-
-    invoke-static {v0}, Ljava/util/Arrays;->asList([Ljava/lang/Object;)Ljava/util/List;
-
-    move-result-object v0
-
-    iget-object v2, v7, Lcom/prismraw/camera/CameraEngine;->previewCallback:Landroid/hardware/camera2/CameraCaptureSession$CaptureCallback;
-
-    iget-object v4, v7, Lcom/prismraw/camera/CameraEngine;->worker:Landroid/os/Handler;
-
-    invoke-virtual {v3, v0, v2, v4}, Landroid/hardware/camera2/CameraCaptureSession;->captureBurst(Ljava/util/List;Landroid/hardware/camera2/CameraCaptureSession$CaptureCallback;Landroid/os/Handler;)I
-
-    .line 1213
-    :goto_4
-    iget-object v0, v7, Lcom/prismraw/camera/CameraEngine;->repeating:Landroid/hardware/camera2/CaptureRequest$Builder;
-
-    sget-object v2, Landroid/hardware/camera2/CaptureRequest;->CONTROL_AF_TRIGGER:Landroid/hardware/camera2/CaptureRequest$Key;
-
-    invoke-static {v9}, Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;
-
-    move-result-object v3
-
-    invoke-virtual {v0, v2, v3}, Landroid/hardware/camera2/CaptureRequest$Builder;->set(Landroid/hardware/camera2/CaptureRequest$Key;Ljava/lang/Object;)V
-
-    .line 1214
-    invoke-direct {p0}, Lcom/prismraw/camera/CameraEngine;->submitPreview()V
-
-    .line 1215
-    iget-object v0, v7, Lcom/prismraw/camera/CameraEngine;->worker:Landroid/os/Handler;
-
-    iget-object v2, v7, Lcom/prismraw/camera/CameraEngine;->focusTimeout:Ljava/lang/Runnable;
-
-    invoke-virtual {v0, v2, v10, v11}, Landroid/os/Handler;->postDelayed(Ljava/lang/Runnable;J)Z
-
-    .line 1216
-    new-instance v0, Ljava/lang/StringBuilder;
-
-    invoke-direct {v0}, Ljava/lang/StringBuilder;-><init>()V
-
-    const-string v2, "START lens="
-
-    invoke-virtual {v0, v2}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    move-result-object v0
-
-    iget-object v2, v7, Lcom/prismraw/camera/CameraEngine;->lens:Lcom/prismraw/camera/CameraEngine$Lens;
-
-    iget-object v2, v2, Lcom/prismraw/camera/CameraEngine$Lens;->id:Ljava/lang/String;
-
-    invoke-virtual {v0, v2}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    move-result-object v0
-
-    const-string v2, " region="
-
-    invoke-virtual {v0, v2}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    move-result-object v0
-
-    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;
-
-    move-result-object v0
-
-    invoke-virtual {v0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
-
-    move-result-object v0
-
-    invoke-static {v8, v0}, Landroid/util/Log;->i(Ljava/lang/String;Ljava/lang/String;)I
-    :try_end_1
-    .catch Landroid/hardware/camera2/CameraAccessException; {:try_start_1 .. :try_end_1} :catch_1
-    .catch Ljava/lang/RuntimeException; {:try_start_1 .. :try_end_1} :catch_1
-
-    .line 1221
-    goto :goto_5
-
-    .line 1217
-    :catch_1
-    move-exception v0
-
-    .line 1218
-    iget-object v1, v7, Lcom/prismraw/camera/CameraEngine;->repeating:Landroid/hardware/camera2/CaptureRequest$Builder;
-
-    sget-object v2, Landroid/hardware/camera2/CaptureRequest;->CONTROL_AF_TRIGGER:Landroid/hardware/camera2/CaptureRequest$Key;
-
-    invoke-static {v9}, Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;
-
-    move-result-object v3
-
-    invoke-virtual {v1, v2, v3}, Landroid/hardware/camera2/CaptureRequest$Builder;->set(Landroid/hardware/camera2/CaptureRequest$Key;Ljava/lang/Object;)V
-
-    .line 1219
-    invoke-direct {p0, v9}, Lcom/prismraw/camera/CameraEngine;->finishTapFocus(Z)V
-
-    .line 1220
-    const-string v1, "Could not trigger autofocus"
-
-    invoke-static {v8, v1, v0}, Landroid/util/Log;->w(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)I
-
-    .line 1222
-    :goto_5
-    return-void
-
-    .line 1174
-    :cond_a
-    :goto_6
-    new-instance v1, Ljava/lang/StringBuilder;
-
-    invoke-direct {v1}, Ljava/lang/StringBuilder;-><init>()V
-
-    const-string v2, "Point AF unavailable lens="
-
-    invoke-virtual {v1, v2}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    move-result-object v1
-
-    iget-object v2, v7, Lcom/prismraw/camera/CameraEngine;->lens:Lcom/prismraw/camera/CameraEngine$Lens;
-
-    iget-object v2, v2, Lcom/prismraw/camera/CameraEngine$Lens;->id:Ljava/lang/String;
-
-    invoke-virtual {v1, v2}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    move-result-object v1
-
-    invoke-virtual {v1}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
-
-    move-result-object v1
-
-    invoke-static {v8, v1}, Landroid/util/Log;->i(Ljava/lang/String;Ljava/lang/String;)I
-
-    .line 1175
-    iget-object v1, v7, Lcom/prismraw/camera/CameraEngine;->main:Landroid/os/Handler;
-
-    new-instance v2, Lcom/prismraw/camera/CameraEngine$$ExternalSyntheticLambda24;
-
-    invoke-direct {v2, v0}, Lcom/prismraw/camera/CameraEngine$$ExternalSyntheticLambda24;-><init>(Ljava/util/function/Consumer;)V
-
-    invoke-virtual {v1, v2}, Landroid/os/Handler;->post(Ljava/lang/Runnable;)Z
-
-    .line 1176
-    return-void
-
     .line 1168
     :cond_b
     :goto_7
@@ -21614,6 +20761,37 @@
 .end method
 
 # Package bridges preserve private direct-call dispatch in the original engine.
+
+.method final resolveBurst(Z)V
+    .locals 3
+    if-nez p1, :cancel
+    invoke-direct {p0}, Lcom/prismraw/camera/CameraEngine;->finishJsrSfIfReady()V
+    return-void
+
+    :cancel
+    # Invalidate queued focus, AE and PixelCopy callbacks before releasing the RAW transaction.
+    const/4 v0, 0x0
+    iput-object v0, p0, Lcom/prismraw/camera/CameraEngine;->shotAfterFocus:Ljava/lang/Runnable;
+    iget-object v1, p0, Lcom/prismraw/camera/CameraEngine;->worker:Landroid/os/Handler;
+    iget-object v2, p0, Lcom/prismraw/camera/CameraEngine;->n7MeterTimeout:Ljava/lang/Runnable;
+    if-eqz v2, :no_readback
+    invoke-virtual {v1, v2}, Landroid/os/Handler;->removeCallbacks(Ljava/lang/Runnable;)V
+    iput-object v0, p0, Lcom/prismraw/camera/CameraEngine;->n7MeterTimeout:Ljava/lang/Runnable;
+    :no_readback
+    iget-object v2, p0, Lcom/prismraw/camera/CameraEngine;->jsrSfMeteringTimeout:Ljava/lang/Runnable;
+    invoke-virtual {v1, v2}, Landroid/os/Handler;->removeCallbacks(Ljava/lang/Runnable;)V
+    const-wide/16 v0, 0x0
+    iput-wide v0, p0, Lcom/prismraw/camera/CameraEngine;->pendingJsrSfShutterAt:J
+    const-string v0, "已取消连拍"
+    invoke-direct {p0, v0}, Lcom/prismraw/camera/CameraEngine;->failCapture(Ljava/lang/String;)V
+    return-void
+.end method
+
+.method final ringRead(ILandroid/media/ImageReader;)V
+    .locals 0
+    invoke-virtual {p0, p1, p2}, Lcom/prismraw/camera/CameraEngine;->lambda$configure$20$com-prismraw-camera-CameraEngine(ILandroid/media/ImageReader;)V
+    return-void
+.end method
 
 .method final powerClear()V
     .locals 0

@@ -53,6 +53,8 @@ final class N7Htp {
     private boolean flushOnIdle;
     private static boolean attemptedCacheFlush;
 
+    static boolean ready() { return active!=null && !warming.get(); }
+
     static void prewarm(Context context, Consumer<Fallback> onFallback) {
         N7Htp cached = active;
         if (cached != null) {

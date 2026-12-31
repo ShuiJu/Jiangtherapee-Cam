@@ -12,6 +12,7 @@ final class DualIsoPanel {
     private final LinearLayout selector;
     private final Button measure;
     private final Switch lock;
+    private final ThemePalette colors;
     private AlertDialog dialog;
     private DualIsoCalibration running;
 
@@ -19,13 +20,14 @@ final class DualIsoPanel {
         a=activity;
         this.prefs=prefs;
         this.lock=lock;
+        colors=Ui.palette(a);
         selector=Ui.row(a);
-        selector.setBackground(Ui.shape(a,0xff29333f,12));
         int pad=Ui.dp(a,4);
         selector.setPadding(pad,pad,pad,pad);
         body.addView(selector);
         measure=Ui.button(a,"测量第二档 ISO",false,true,v->confirm());
-        measure.setTextColor(0xffa6ceff);
+        measure.setTextColor(colors.accent);
+        measure.setTextSize(15.5f);
         measure.setBackground(Ui.ripple(a,0x00000000,Ui.RADIUS));
         measure.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
         measure.setPadding(0,0,0,0);
@@ -42,7 +44,7 @@ final class DualIsoPanel {
     void refresh() {
         DualIsoStore store=current();
         boolean locked=lock.isChecked();
-        selector.setBackground(Ui.shape(a,locked ? 0xff29333f : 0xff1e252e,12));
+        selector.setBackground(Ui.shape(a,colors.pale,Ui.RADIUS));
         selector.removeAllViews();
         boolean split=store!=null && store.second>0;
         segment(split ? "最低 ISO · "+store.minimum : "最低 ISO",store,false,locked);
@@ -61,14 +63,15 @@ final class DualIsoPanel {
             if (!lock.isChecked()) lock.setChecked(true);
         });
         b.setSelected(locked && active);
-        int textColor=locked ? (active ? 0xff102336 : 0xffc9d7e6) : (active ? 0xff93adc8 : 0xff6e7f93);
-        int bgColor=active ? (locked ? 0xffa6ceff : 0xff2a3644) : 0x00000000;
+        int textColor=locked && active ? colors.onAccent : active ? colors.accent : colors.ink;
+        int bgColor=locked && active ? colors.accent : active ? colors.card : 0;
+        b.setEnabled(record!=null);
+        b.setAlpha(b.isEnabled()?1f:.48f);
         b.setTextColor(textColor);
         b.setBackground(Ui.ripple(a,bgColor,Ui.RADIUS));
         b.setPadding(Ui.dp(a,2),0,Ui.dp(a,2),0);
-        b.setSingleLine();
-        b.setAutoSizeTextTypeUniformWithConfiguration(10,14,1,android.util.TypedValue.COMPLEX_UNIT_SP);
-        selector.addView(b,new LinearLayout.LayoutParams(0,Ui.dp(a,48),1));
+        b.setTextSize(15.5f);
+        selector.addView(b,new LinearLayout.LayoutParams(0,-2,1));
     }
 
     private void save(DualIsoStore store,String value) {
@@ -88,7 +91,7 @@ final class DualIsoPanel {
         }
         String previous=store.second>0 ? "实用快门下噪声下降 "+store.drop+"%，第二档 ISO · "+store.second+"。\n\n" :
                 store.measured ? "上次未检测到稳定的噪声骤降。\n\n" : "";
-        AlertDialog.Builder prompt=new AlertDialog.Builder(a,android.R.style.Theme_Material_Dialog_Alert)
+        AlertDialog.Builder prompt=new AlertDialog.Builder(a,Ui.alertTheme(a))
                 .setTitle("测量第二档 ISO · "+a.lens.label())
                 .setMessage(previous+"请遮住当前镜头，保持手机静止。测量会在不同快门下对比 RAW 噪声，期间不闪光、不保存照片。")
                 .setNegativeButton("取消",null)
@@ -103,7 +106,7 @@ final class DualIsoPanel {
     private void start(DualIsoStore store) {
         DualIsoStore latest=current();
         if (latest==null || !latest.key.equals(store.key) || running!=null) return;
-        AlertDialog progress=new AlertDialog.Builder(a,android.R.style.Theme_Material_Dialog_Alert)
+        AlertDialog progress=new AlertDialog.Builder(a,Ui.alertTheme(a))
                 .setTitle("测量第二档 ISO · "+a.lens.label()).setMessage("准备 RAW 暗场测量…")
                 .setNegativeButton("取消",(d,w)->cancel()).setOnCancelListener(d->cancel()).show();
         dialog=progress;
@@ -123,7 +126,7 @@ final class DualIsoPanel {
                 if (result!=null && latest!=null && latest.key.equals(store.key)) {
                     save(store,store.record(result.iso,result.drop,store.selected && store.second==result.iso));
                 } else if (result!=null) message="镜头已切换，未保存本次结果";
-                dialog=new AlertDialog.Builder(a,android.R.style.Theme_Material_Dialog_Alert)
+                dialog=new AlertDialog.Builder(a,Ui.alertTheme(a))
                         .setTitle("第二档 ISO · "+a.lens.label()).setMessage(message)
                         .setPositiveButton("知道了",null).show();
             }

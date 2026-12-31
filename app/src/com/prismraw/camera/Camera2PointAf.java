@@ -18,11 +18,11 @@ final class Camera2PointAf {
         int[] modes = camera.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES);
         List<CaptureRequest.Key<?>> keys = camera.getAvailableCaptureRequestKeys();
         trigger = keys.contains(CaptureRequest.CONTROL_AF_TRIGGER);
-        mode = PointAfController.chooseMode(count == null ? 0 : count,
-                keys.contains(CaptureRequest.CONTROL_AF_REGIONS), keys.contains(CaptureRequest.CONTROL_AF_MODE),
-                trigger, has(modes, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE),
-                has(modes, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO),
-                has(modes, CaptureRequest.CONTROL_AF_MODE_AUTO));
+        mode = count!=null && count>0 && keys.contains(CaptureRequest.CONTROL_AF_REGIONS)
+                && keys.contains(CaptureRequest.CONTROL_AF_MODE)
+                ? AfAreaMode.continuous(has(modes,CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE),
+                        has(modes,CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO))
+                : PointAfController.Mode.OFF;
         Float max = camera.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE);
         maxDistance = max == null || !Float.isFinite(max) ? 0 : max;
         canSetDistance = maxDistance > 0 && has(modes, CaptureRequest.CONTROL_AF_MODE_OFF)
@@ -34,35 +34,28 @@ final class Camera2PointAf {
         return false;
     }
 
-    private void region(CaptureRequest.Builder request, PointAfController.Selection tap) {
-        if (mode != tap.mode || mode == PointAfController.Mode.OFF)
-            throw new IllegalArgumentException("Point AF unavailable");
-        PointAfController.Region r = tap.region;
-        request.set(CaptureRequest.CONTROL_AF_MODE, mode == PointAfController.Mode.CONTINUOUS_PICTURE
+    void area(CaptureRequest.Builder request, PointAfController.Region r) {
+        if (mode==PointAfController.Mode.OFF) return;
+        request.set(CaptureRequest.CONTROL_AF_MODE,mode==PointAfController.Mode.CONTINUOUS_PICTURE
                 ? CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
-                : mode == PointAfController.Mode.CONTINUOUS_VIDEO
-                ? CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO : CaptureRequest.CONTROL_AF_MODE_AUTO);
-        request.set(CaptureRequest.CONTROL_AF_REGIONS, new MeteringRectangle[]{
-                new MeteringRectangle(r.left, r.top, r.size, r.size, MeteringRectangle.METERING_WEIGHT_MAX)});
-        if (trigger) request.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_IDLE);
+                : CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO);
+        request.set(CaptureRequest.CONTROL_AF_REGIONS,r==null ? null : new MeteringRectangle[]{
+                new MeteringRectangle(r.left,r.top,r.size,r.size,MeteringRectangle.METERING_WEIGHT_MAX)});
+        if (trigger) request.set(CaptureRequest.CONTROL_AF_TRIGGER,CaptureRequest.CONTROL_AF_TRIGGER_IDLE);
     }
 
     void preview(CaptureRequest.Builder repeating, PointAfController.Selection tap) {
-        region(repeating, tap);
+        area(repeating,tap.region);
         repeating.setTag(tap);
     }
 
-    // Call once after installing the region. AUTO needs START, AF-C must never receive START.
-    CaptureRequest triggerOnce(CaptureRequest.Builder repeating, PointAfController.Selection tap) {
-        preview(repeating, tap);
-        if (!trigger) return null;
-        try {
-            repeating.set(CaptureRequest.CONTROL_AF_TRIGGER, tap.continuous()
-                    ? CaptureRequest.CONTROL_AF_TRIGGER_CANCEL : CaptureRequest.CONTROL_AF_TRIGGER_START);
-            return repeating.build();
-        } finally {
-            repeating.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_IDLE);
-        }
+    static boolean continuous(CaptureRequest request,CaptureResult result) {
+        Integer mode=request.get(CaptureRequest.CONTROL_AF_MODE);
+        Integer trigger=request.get(CaptureRequest.CONTROL_AF_TRIGGER);
+        return mode!=null && (mode==CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE ||
+                mode==CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO) &&
+                mode.equals(result.get(CaptureResult.CONTROL_AF_MODE)) &&
+                (trigger==null || trigger==CaptureRequest.CONTROL_AF_TRIGGER_IDLE);
     }
 
     boolean observe(PointAfController controller, Object owner, long generation,
@@ -94,7 +87,7 @@ final class Camera2PointAf {
     void still(CaptureRequest.Builder still, PointAfController.Capture capture) {
         if (capture == null) return;
         if (capture.fixedDiopters == null) {
-            region(still, capture.selection);
+            area(still, capture.selection.region);
             return;
         }
         if (!canSetDistance || capture.fixedDiopters > maxDistance)

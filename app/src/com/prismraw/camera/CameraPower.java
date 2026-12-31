@@ -17,6 +17,7 @@ final class CameraPower {
         final int generation, request, depth;
         final boolean jpeg;
         final Camera2PointAf af;
+        final boolean areaSupported;
         volatile String flashRefusal;
         volatile long physicalRevision;
         volatile boolean previewSeen;
@@ -36,11 +37,52 @@ final class CameraPower {
                 catch (RuntimeException missing) { /* optional camera metadata */ }
             }
             af=adapter;
+            areaSupported=adapter!=null ? adapter.mode!=PointAfController.Mode.OFF :
+                    session==null && nativeAreaAvailable(lens);
         }
     }
 
     final CameraEngine e;
+    final PreviewPolicy previewPolicy=new PreviewPolicy();
+    RawRing ring;
+    Object shutterArm;
+    volatile BurstArm burstArm;
+    private Boolean armFocused;
+
+    static void arm(CameraEngine e,Opened owner,Object token) {
+        e.worker.post(()->{
+            CameraPower p=e.power;
+            if (!p.current(owner) || p.external || e.busy) return;
+            p.shutterArm=token;
+            p.armFocused=null;
+            RawRing.cadence(e,true);
+        });
+    }
+
+    static void disarm(CameraEngine e,Object token) {
+        e.worker.post(()->{
+            if (token!=e.power.shutterArm) return;
+            e.power.shutterArm=null;
+            RawRing.cadence(e,false);
+        });
+    }
+
+    // Require a fresh tagged AF-C result. No trigger pulse or distance override.
+    private void confirm(CaptureRequest request,CaptureResult result) {
+        Object token=shutterArm;
+        PowerPanel.Target point=target;
+        PowerPanel panel=ui;
+        if (token==null || panel==null || request.getTag()!=focus.selection() || e.focusHold!=null) return;
+        boolean focused=Integer.valueOf(CaptureResult.CONTROL_AF_STATE_PASSIVE_FOCUSED)
+                .equals(result.get(CaptureResult.CONTROL_AF_STATE)) &&
+                Camera2PointAf.continuous(request,result) &&
+                Integer.valueOf(CaptureResult.LENS_STATE_STATIONARY).equals(result.get(CaptureResult.LENS_STATE));
+        if (armFocused!=null && armFocused==focused) return;
+        armFocused=focused;
+        e.main.post(()->panel.shutter.confirm(token,point,focused));
+    }
     final LiveExposure live=new LiveExposure();
+    volatile AfAreaMode area=AfAreaMode.WIDE_AUTO;
     final PointAfController focus=new PointAfController();
     volatile Opened opened;
     volatile PowerPanel ui;
@@ -57,6 +99,7 @@ final class CameraPower {
     long capturedBytes;
     PointAfController.Capture snapshot;
     private PowerPanel.Target target;
+    private PointAfController.State nativeState;
     private long lastFrame=-1;
     private Runnable timeout;
     private Runnable waiting;
@@ -92,7 +135,8 @@ final class CameraPower {
         try {
             java.util.List<CaptureRequest.Key<?>> keys=lens.ownerCharacteristics.getAvailableSessionKeys();
             if (keys!=null && keys.contains(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE))
-                return e.powerRequest(CameraDevice.TEMPLATE_PREVIEW).get(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE);
+                return PreviewPolicy.startup(e,e.powerRequest(CameraDevice.TEMPLATE_PREVIEW)
+                        .get(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE));
         } catch (CameraAccessException | RuntimeException unavailable) {
             // Optional hint. The normal startup range and retry without parameters still apply.
         }
@@ -104,6 +148,8 @@ final class CameraPower {
         p.clear();
         p.restored=null; p.lastFrame=-1; p.physical=null; p.previewDistance=null;
         p.opened=new Opened(e);
+        RawRing.retire(e);
+        p.ring=new RawRing(e);
     }
 
     boolean current(Opened o) {
@@ -120,20 +166,24 @@ final class CameraPower {
     private void select(PowerPanel.Target next) {
         Opened o=opened;
         if (!current(o) || next.owner!=o || e.busy || e.focusHold!=null || e.shotAfterFocus!=null ||
-                e.n7CapturePending || e.repeating==null) return;
+                e.n7CapturePending || o.session!=null && e.repeating==null) return;
         clear();
         target=next;
         try {
-            if (o.af==null || o.af.mode==PointAfController.Mode.OFF) throw new IllegalStateException();
+            if (!o.areaSupported) throw new IllegalStateException();
+            if (o.session==null) {
+                next.show(PointAfController.State.SEARCHING,true);
+                e.powerUpdate();
+                return;
+            }
             Rect r=e.focusCrop;
             if (r==null || r.isEmpty()) r=o.lens.characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
             Size size=o.stream.preview;
             if (r==null || size==null) throw new IllegalStateException();
             PointAfController.Region region=PointAfController.Region.fromTap(r.left,r.top,r.right,r.bottom,
-                    next.x,next.y,(float)size.getWidth()/size.getHeight());
+                    next.x,next.y,(float)size.getWidth()/size.getHeight(),next.area.fraction);
             PointAfController.Selection selection=focus.select(o.session,o.generation,region,o.af.mode,lastFrame+1);
-            CaptureRequest trigger=o.af.triggerOnce(e.repeating,selection);
-            if (trigger!=null) o.session.capture(trigger,e.previewCallback,e.worker);
+            o.af.preview(e.repeating,selection);
             e.powerPreview();
             notifyTarget();
             arm(selection);
@@ -169,6 +219,8 @@ final class CameraPower {
             o.physicalRevision++;
         }
         p.live.frame(e,result,changed || !o.previewSeen);
+        PreviewPolicy.observe(e,request,result);
+        RawRing.observe(e,request,result);
         if (changed || !o.previewSeen) {
             o.previewSeen=true;
             PowerPanel panel=p.ui;
@@ -188,7 +240,13 @@ final class CameraPower {
         if (o.af==null) return;
         p.lastFrame=Math.max(p.lastFrame,result.getFrameNumber());
         PointAfController.State before=p.focus.state();
-        if (!o.af.observe(p.focus,o.session,o.generation,request,result) || before==p.focus.state()) return;
+        if (p.focus.selection()==null) {
+            p.confirm(request,result);
+            return;
+        }
+        if (!o.af.observe(p.focus,o.session,o.generation,request,result)) return;
+        p.confirm(request,result);
+        if (before==p.focus.state()) return;
         if (p.focus.state()==PointAfController.State.SEARCHING) {
             p.notifyTarget();
             p.arm(p.focus.selection());
@@ -220,6 +278,21 @@ final class CameraPower {
                 .append(r.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION)).append("/")
                 .append(r.get(CaptureResult.CONTROL_MODE)).append("/").append(r.get(CaptureResult.TONEMAP_MODE))
                 .append(" frame=").append(r.getFrameNumber()).append(" dt=").append(r.get(CaptureResult.SENSOR_FRAME_DURATION));
+        s.append(" fpsReq=").append(q.get(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE))
+                .append(" fpsRes=").append(r.get(CaptureResult.CONTROL_AE_TARGET_FPS_RANGE))
+                .append(" active=").append((Object)l.sensor(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE))
+                .append(" pixels=").append((Object)l.sensor(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE))
+                .append(" cropReq=").append(q.get(CaptureRequest.SCALER_CROP_REGION))
+                .append(" cropRes=").append(r.get(CaptureResult.SCALER_CROP_REGION))
+                .append(" focal=").append(r.get(CaptureResult.LENS_FOCAL_LENGTH))
+                .append(" skewNs=").append(r.get(CaptureResult.SENSOR_ROLLING_SHUTTER_SKEW))
+                .append(" afMode=").append(q.get(CaptureRequest.CONTROL_AF_MODE)).append("/")
+                .append(r.get(CaptureResult.CONTROL_AF_MODE)).append(" trigger=").append(q.get(CaptureRequest.CONTROL_AF_TRIGGER))
+                .append(" afRegions=").append(java.util.Arrays.toString(q.get(CaptureRequest.CONTROL_AF_REGIONS)))
+                .append(" sensorNs=").append(r.get(CaptureResult.SENSOR_TIMESTAMP));
+        if (android.os.Build.VERSION.SDK_INT>=30) s.append(" zoom=").append(r.get(CaptureResult.CONTROL_ZOOM_RATIO));
+        if (android.os.Build.VERSION.SDK_INT>=31) s.append(" pixelMode=").append(r.get(CaptureResult.SENSOR_PIXEL_MODE))
+                .append(" binned=").append(r.get(CaptureResult.SENSOR_RAW_BINNING_FACTOR_USED));
         android.util.Log.d("JCamExposure",s.toString());
     }
 
@@ -242,13 +315,42 @@ final class CameraPower {
     }
 
     private void freeze() {
-        snapshot=focus.selection()==null ? null : focus.snapshot(opened.af.canSetDistance);
+        snapshot=focus.selection()==null ? null : e.burstOutput ? focus.snapshot(opened.af.canSetDistance) : focus.tracking();
     }
 
     static void beginBurst(CameraEngine e) {
         e.power.snapshot=null;
         e.power.shotOptions=null;
         e.power.burstJob=null;
+    }
+
+    static void resolve(CameraEngine e,BurstArm shot,boolean cancel) {
+        e.worker.post(()->{
+            if (e.power.burstArm!=shot || !e.n7CapturePending) return;
+            if (cancel) e.power.waiting=null;
+            e.resolveBurst(cancel);
+            if (cancel) trimBurstReader(e);
+            if (cancel && android.util.Log.isLoggable("Phase10",android.util.Log.DEBUG))
+                android.util.Log.d("Phase10","burst retired busy="+e.busy+" pending="+e.n7CapturePending+
+                        " image="+(e.pendingImage!=null)+" lease="+e.power.leases.inUse(e.reader)+
+                        " transaction="+(e.power.shot!=null));
+        });
+    }
+
+    // The burst reader does not feed the repeating preview. Its free slots can
+    // be returned once the spool is complete or the sequence has been aborted.
+    static void trimBurstReader(CameraEngine e) {
+        if (e.reader==null || !e.burstOutput) return;
+        try { e.reader.discardFreeBuffers(); }
+        catch (IllegalStateException closed) { /* Reader already retired. */ }
+    }
+
+    // Called at the existing image/result join, after every Image has been closed.
+    static boolean deferBurst(CameraEngine e) {
+        BurstArm shot=e.power.burstArm;
+        if (shot==null) return false;
+        e.worker.removeCallbacks(e.captureTimeout);
+        return !shot.claimFusion(android.os.SystemClock.elapsedRealtime());
     }
 
     static boolean beforeShot(CameraEngine e,Runnable run) {
@@ -275,6 +377,15 @@ final class CameraPower {
             if (e.n7CapturePending) e.powerFailN7("对焦会话已更换，请重试");
             return true;
         }
+        if (e.n7CapturePending && p.focus.selection().continuous()) {
+            p.snapshot=p.focus.tracking();
+            return false;
+        }
+        if (RawRing.dispatching(e) && p.focus.selection().continuous() && !p.external &&
+                !e.burstOutput && !e.n7CapturePending && p.options!=null && !CameraAdvice.active(p.options)) {
+            p.snapshot=p.focus.tracking();
+            return false;
+        }
         if (p.focus.state()==PointAfController.State.SEARCHING) {
             p.waiting=e.shotAfterFocus=run;
             p.arm(p.focus.selection());
@@ -285,15 +396,82 @@ final class CameraPower {
     }
 
     static void preview(CameraEngine e,CaptureRequest.Builder b) {
+        PreviewPolicy.apply(e,b);
+        if (b==e.repeating) RawRing.refresh(e);
         CameraPower p=e.power;
-        if (b==e.repeating && p.focus.selection()!=null && p.current(p.opened))
-            p.opened.af.preview(b,p.focus.selection());
+        if (b!=e.repeating || !p.current(p.opened)) return;
+        if (p.focus.selection()!=null) p.opened.af.preview(b,p.focus.selection());
+        else p.defaultArea(b);
+    }
+
+    private static boolean nativeAreaAvailable(CameraEngine.Lens lens) {
+        Integer count=lens.sensor(CameraCharacteristics.CONTROL_MAX_REGIONS_AF);
+        int[] modes=lens.sensor(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES);
+        if (count!=null && count>0 && modes!=null) for (int mode:modes)
+            if (mode==CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE ||
+                    mode==CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO) return true;
+        return false;
+    }
+
+    // NDK sessions carry their own revision instead of a Camera2 request tag.
+    static int[] nativeArea(CameraEngine e) {
+        CameraPower p=e.power;
+        Opened o=p.opened;
+        if (!p.current(o) || !o.areaSupported || e.focusHold!=null || o.stream==null) return null;
+        Rect crop=e.focusCrop;
+        if (crop==null || crop.isEmpty()) crop=o.lens.sensor(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
+        Size size=o.stream.preview==null ? o.stream.raw : o.stream.preview;
+        if (crop==null || crop.isEmpty() || size==null) return null;
+        float aspect=(float)size.getWidth()/size.getHeight();
+        PowerPanel.Target t=p.target;
+        PointAfController.Region r=t==null ?
+                p.area.initial(crop.left,crop.top,crop.right,crop.bottom,aspect) :
+                PointAfController.Region.fromTap(crop.left,crop.top,crop.right,crop.bottom,t.x,t.y,aspect,t.area.fraction);
+        return r==null ? null : new int[]{r.left,r.top,r.left+r.size,r.top+r.size,1000};
+    }
+
+    static void nativeFrame(CameraEngine e,int state,int lensState,int mode) {
+        CameraPower p=e.power;
+        Opened o=p.opened;
+        if (!p.current(o)) return;
+        if (!o.previewSeen) {
+            o.previewSeen=true;
+            if (p.ui!=null) e.main.post(p.ui::physicalChanged);
+        }
+        if (!o.areaSupported || e.focusHold!=null || mode!=CaptureResult.CONTROL_AF_MODE_CONTINUOUS_PICTURE &&
+                mode!=CaptureResult.CONTROL_AF_MODE_CONTINUOUS_VIDEO) return;
+        boolean focused=state==CaptureResult.CONTROL_AF_STATE_PASSIVE_FOCUSED &&
+                lensState==CaptureResult.LENS_STATE_STATIONARY;
+        PointAfController.State next=focused ? PointAfController.State.FOCUSED :
+                state==CaptureResult.CONTROL_AF_STATE_PASSIVE_UNFOCUSED ? PointAfController.State.UNFOCUSED :
+                PointAfController.State.SEARCHING;
+        PowerPanel.Target point=p.target;
+        if (point!=null && next!=p.nativeState) point.show(next,true);
+        p.nativeState=next;
+        Object token=p.shutterArm;
+        PowerPanel panel=p.ui;
+        if (token!=null && panel!=null && !Boolean.valueOf(focused).equals(p.armFocused)) {
+            p.armFocused=focused;
+            e.main.post(()->panel.shutter.confirm(token,point,focused));
+        }
+    }
+
+    private void defaultArea(CaptureRequest.Builder b) {
+        Opened o=opened;
+        if (!current(o) || o.af==null || o.af.mode==PointAfController.Mode.OFF ||
+                e.focusHold!=null || o.stream==null || o.stream.preview==null) return;
+        Rect r=e.focusCrop;
+        if (r==null || r.isEmpty()) r=o.lens.characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
+        Size size=o.stream.preview;
+        if (r!=null && !r.isEmpty()) o.af.area(b,area.initial(r.left,r.top,r.right,r.bottom,
+                (float)size.getWidth()/size.getHeight()));
     }
 
     static void still(CameraEngine e,CaptureRequest.Builder b) {
         CameraPower p=e.power;
+        PreviewPolicy.capture(e,b);
         PointAfController.Capture locked=p.snapshot;
-        if (locked==null) return;
+        if (locked==null) { p.defaultArea(b); return; }
         if (!p.current(p.opened) || locked.selection.owner!=e.session ||
                 locked.selection.generation!=e.generation || locked.selection!=p.focus.selection())
             throw new IllegalStateException("对焦目标已失效，请重试");
@@ -322,6 +500,7 @@ final class CameraPower {
         }
         focus.clear();
         target=null;
+        nativeState=null;
         snapshot=null;
     }
 
@@ -341,6 +520,8 @@ final class CameraPower {
     static void retire(CameraEngine e) {
         CameraPower p=e.power;
         p.appliedNs=0;
+        p.shutterArm=null;
+        RawRing.retire(e);
         p.opened=null;
         if (p.calibration!=null) p.calibration.retire();
         RawTransaction.cancel(e);

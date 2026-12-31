@@ -179,6 +179,8 @@
     .line 1999
     :cond_1
     iget-object v0, p0, Lcom/prismraw/camera/CameraEngine$8;->this$0:Lcom/prismraw/camera/CameraEngine;
+    const-string v1, "burst"
+    invoke-static {v0, p2, p1, v1}, Lcom/prismraw/camera/CameraPower;->traceExposure(Lcom/prismraw/camera/CameraEngine;Landroid/hardware/camera2/CaptureRequest;Landroid/hardware/camera2/CaptureResult;Ljava/lang/String;)V
     invoke-static {v0, p1}, Lcom/prismraw/camera/RawTransaction;->burstResult(Lcom/prismraw/camera/CameraEngine;Landroid/hardware/camera2/CaptureResult;)Z
     move-result v0
     if-nez v0, :verified_result

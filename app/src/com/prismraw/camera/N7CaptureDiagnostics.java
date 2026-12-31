@@ -52,20 +52,26 @@ final class N7CaptureDiagnostics {
     private final long started = SystemClock.elapsedRealtime();
     ProcessingModel.Job task;
     private CameraEngine owner;
+    private BurstArm arm;
+    boolean preCancelled;
 
     void track(CameraEngine engine) {
         owner=engine;
+        arm=engine.power.burstArm;
         task=Processing.begin(context,engine.night602 ? ProcessingModel.Kind.NIGHT :
                 ProcessingModel.Kind.NANO,ProcessingModel.Stage.PROBE,policy);
     }
 
     void queued() {
+        if (owner.power.burstArm==arm) owner.power.burstArm=null;
         owner=null;
         task.processing(null);
         task.stage(ProcessingModel.Stage.QUEUE);
     }
 
     void received(int done,int total) {
+        if (arm!=null) arm.received(done,SystemClock.elapsedRealtime());
+        if (done==total) CameraPower.trimBurstReader(owner);
         task.count(ProcessingModel.Stage.CAPTURE,done,total);
     }
 
@@ -183,17 +189,27 @@ final class N7CaptureDiagnostics {
     }
 
     void finish(String message, Throwable error,Uri saved) {
+        if (arm!=null) {
+            synchronized (arm) {
+                preCancelled=arm.state()==BurstArm.State.CANCELLED;
+                Log.i(TAG,"burst "+name+" "+arm.finish(saved==null ? 0 : SystemClock.elapsedRealtime()));
+            }
+            if (owner!=null && owner.power.burstArm==arm) owner.power.burstArm=null;
+        }
         if (task!=null) {
             ProcessingModel.State result=ProcessingModel.State.FAILED;
             if (saved!=null) result=ProcessingModel.State.DONE;
-            else if (task.stopping()) result=ProcessingModel.State.CANCELLED;
+            else if (preCancelled || task.stopping()) result=ProcessingModel.State.CANCELLED;
             else if (task.snapshot().stage==ProcessingModel.Stage.PUBLISH) result=ProcessingModel.State.UNCERTAIN;
             task.finish(result,result==ProcessingModel.State.CANCELLED ? "处理已取消" :
                     Processing.reason(error,Processing.clean(message)));
             owner=null;
         }
         if (report == null) return;
-        stage(message + (error == null ? "" : "\n" + Log.getStackTraceString(error)));
+        if (preCancelled) {
+            try { context.getContentResolver().delete(report,null,null); }
+            catch (RuntimeException ex) { Log.w(TAG,"Cannot retire cancelled burst report",ex); }
+        } else stage(message + (error == null ? "" : "\n" + Log.getStackTraceString(error)));
         context.getSharedPreferences(PENDING, Context.MODE_PRIVATE).edit().remove(report.toString()).apply();
     }
 

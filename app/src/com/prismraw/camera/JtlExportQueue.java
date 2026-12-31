@@ -205,6 +205,7 @@ final class JtlExportQueue {
             rows.add(new Item(lastId+1,owner.key,serial,command,0,State.QUEUED,""));
             save(rows,lastId+1);
             owners.put(lastId,owner);
+            owner.activity.changed(lastId,true);
             return lastId;
         }
 
@@ -216,13 +217,18 @@ final class JtlExportQueue {
                 if (item.attempts>0 && !cpu) throw new IOException("JTL recovery requires CPU");
                 Item running=replace(item,item.to(State.RUNNING,item.command));
                 owners.put(item.id,owner);
+                if (assigned==null) owner.activity.changed(item.id,true); // recovered by this editor
                 return running;
             }
             return null;
         }
 
         private synchronized void release(JtlExportQueue owner) {
-            owners.values().removeIf(candidate -> candidate==owner);
+            owners.entrySet().removeIf(entry -> {
+                if (entry.getValue()!=owner) return false;
+                owner.activity.changed(entry.getKey(),false);
+                return true;
+            });
         }
 
         private synchronized Item replace(Item old, Item next) throws IOException {
@@ -231,7 +237,10 @@ final class JtlExportQueue {
             ArrayList<Item> rows=new ArrayList<>(items);
             rows.set(index,next);
             save(rows,lastId);
-            if (!next.live()) owners.remove(next.id);
+            if (!next.live()) {
+                JtlExportQueue owner=owners.remove(next.id);
+                if (owner!=null) owner.activity.changed(next.id,false);
+            }
             return next;
         }
     }
@@ -239,17 +248,21 @@ final class JtlExportQueue {
     private final Journal store;
     private final String key;
     interface Cancel { boolean request(long id) throws IOException; }
+    // Only live, owned exports count. Never report idle previews or abandoned journal rows.
+    interface Activity { void changed(long id,boolean active); }
+    private final Activity activity;
     private final Cancel cancel;
     private Item preview, current;
 
     JtlExportQueue(Journal store, String key) {
-        this(store,key,null);
+        this(store,key,null,(id,active)->{});
     }
 
-    JtlExportQueue(Journal store, String key, Cancel cancel) {
+    JtlExportQueue(Journal store, String key, Cancel cancel, Activity activity) {
         this.store=store;
         this.key=key;
         this.cancel=cancel;
+        this.activity=activity;
     }
 
     synchronized long export(int serial, String command) throws IOException {

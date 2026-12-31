@@ -122,6 +122,7 @@ final class FirstRun {
         return mode==11 ? state.state(FirstRunState.Backend.NIGHT_CPU)==FirstRunState.State.READY
                 : mode==10 && state.nanoCpu();
     }
+    static boolean ready(int mode) { return state.ready(mode); }
     static boolean waiting(int mode) {return state.waiting(mode);}
     static boolean hold(Activity activity,int mode){
         if(mode!=10 && mode!=11 || state.ready(mode))return false;

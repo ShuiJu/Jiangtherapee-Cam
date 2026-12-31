@@ -11,7 +11,15 @@ import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
+import android.hardware.display.DisplayManager;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
+import android.view.Choreographer;
+import android.view.Display;
 import android.view.View;
+import android.view.Window;
+import android.view.WindowManager;
 import java.lang.ref.WeakReference;
 import java.util.Locale;
 import java.util.WeakHashMap;
@@ -22,6 +30,8 @@ import java.util.WeakHashMap;
  */
 final class HudLevel implements SensorEventListener {
     static final String PREF_ENABLED = "hudLevel";
+    private static final String LOG_TAG = "Phase10";
+    private static final long METRIC_LOG_PERIOD_NS = 2_000_000_000L;
 
     private static final int COLOR_WHITE = 0xEEF3F4EF;
     private static final int COLOR_LADDER = 0xB8F3F4EF;
@@ -36,23 +46,88 @@ final class HudLevel implements SensorEventListener {
     private final SensorManager sensorManager;
     private final Sensor sensor;
     private final boolean filteredSensor;
+    private final DisplayManager displayManager;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final LevelMath.State state = new LevelMath.State();
     private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint casingPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path waterlinePath = new Path();
+    private final DisplayManager.DisplayListener displayListener = new DisplayManager.DisplayListener() {
+        @Override
+        public void onDisplayAdded(int displayId) {
+            // The view remains on its original display. A later resume resolves it again.
+        }
+
+        @Override
+        public void onDisplayRemoved(int displayId) {
+            if (displayId == trackedDisplayId) refreshDisplayState();
+        }
+
+        @Override
+        public void onDisplayChanged(int displayId) {
+            if (!resumed || !enabled) return;
+            Display current = resolveDisplay();
+            if (current == null || current.getDisplayId() != displayId) return;
+            float oldHz = activeDisplayHz;
+            if (!refreshDisplayState()) return;
+            applyPreferredWindowMode();
+            if (Math.abs(activeDisplayHz - oldHz) >= 0.25f) registerSensorForDisplay();
+        }
+    };
+    private final Choreographer.FrameCallback frameCallback = new Choreographer.FrameCallback() {
+        @Override
+        public void doFrame(long frameTimeNanos) {
+            frameScheduled = false;
+            View grid = gridRef != null ? gridRef.get() : null;
+            if (!resumed || !enabled || !registered || grid == null || sampleNs == 0L) return;
+            // Gravity samples and VSYNC drift in and out of phase. Integrate toward the
+            // latest sample on the display clock, including one short gap between samples.
+            if (frameTimeNanos - sampleNs > requestedSensorIntervalUs * 2000L) return;
+            float dt = lastFrameNs == 0L ? 0f : (frameTimeNanos - lastFrameNs) * 1e-9f;
+            lastFrameNs = frameTimeNanos;
+            if (state.update(ax, ay, az, dt, filteredSensor)) grid.invalidate();
+            scheduleVsyncInvalidate();
+        }
+    };
 
     private WeakReference<View> gridRef;
     private WeakReference<View> buttonRef;
+    private Window window;
+    private Display trackedDisplay;
+    private int trackedDisplayId = Display.INVALID_DISPLAY;
+    private int activeDisplayModeId;
+    private int activeDisplayWidth;
+    private int activeDisplayHeight;
+    private float activeDisplayHz;
+    private boolean displayListening;
+    private boolean windowModeOverridden;
+    private int savedPreferredModeId = -1;
+    private int selectedPreferredModeId = -1;
     private boolean enabled;
     private boolean resumed;
     private boolean registered;
-    private long lastTimestampNs;
+    private boolean frameScheduled;
+    private int requestedSensorIntervalUs;
+    private long sampleNs, lastFrameNs;
+    private float ax, ay, az;
+
+    private long metricWindowStartNs;
+    private long metricLastLogNs;
+    private int sensorCallbackCount;
+    private long sensorFirstTimestampNs;
+    private long sensorLastTimestampNs;
+    private long callbackFirstNs;
+    private long callbackLastNs;
+    private int drawCount;
+    private long drawFirstNs;
+    private long drawLastNs;
 
     private HudLevel(Context context) {
         this.context = context;
         this.sensorManager = (SensorManager) context.getSystemService(Context.SENSOR_SERVICE);
+        this.displayManager = (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
         Sensor g = sensorManager != null ? sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY) : null;
         if (g != null) {
             this.sensor = g;
@@ -97,6 +172,7 @@ final class HudLevel implements SensorEventListener {
         HudLevel level = of(activity);
         level.gridRef = gridView != null ? new WeakReference<>(gridView) : null;
         level.buttonRef = gridButton != null ? new WeakReference<>(gridButton) : null;
+        level.window = activity.getWindow();
         level.enabled = isEnabled(activity);
         level.resumed = true;
         int gridMode = activity.grid != null ? activity.grid.mode : CompositionFrame.OFF;
@@ -112,6 +188,7 @@ final class HudLevel implements SensorEventListener {
         if (level == null) return;
         level.resumed = false;
         level.syncRegistration();
+        level.window = null;
     }
 
     static void destroy(MainActivity activity) {
@@ -121,6 +198,10 @@ final class HudLevel implements SensorEventListener {
         if (level != null) {
             level.resumed = false;
             level.unregister();
+            level.unregisterDisplayListener();
+            level.restoreWindowMode();
+            level.cancelFrameCallback();
+            level.window = null;
         }
     }
 
@@ -145,16 +226,20 @@ final class HudLevel implements SensorEventListener {
         if (level == null || !level.enabled || !level.state.initialized) return;
         float dp = gridView.getResources().getDisplayMetrics().density;
         level.drawState(canvas, bounds, dp);
+        level.recordDraw(System.nanoTime());
     }
 
     private void syncRegistration() {
-        if (resumed && enabled && sensorManager != null && sensor != null) {
-            if (!registered) {
-                lastTimestampNs = 0L;
-                registered = sensorManager.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME);
-            }
+        if (resumed && enabled) {
+            refreshDisplayState();
+            registerDisplayListener();
+            applyPreferredWindowMode();
+            registerSensorForDisplay();
         } else {
             unregister();
+            unregisterDisplayListener();
+            restoreWindowMode();
+            cancelFrameCallback();
         }
     }
 
@@ -163,26 +248,243 @@ final class HudLevel implements SensorEventListener {
             sensorManager.unregisterListener(this);
         }
         registered = false;
-        lastTimestampNs = 0L;
+        requestedSensorIntervalUs = 0;
+        sampleNs = lastFrameNs = 0L;
+    }
+
+    private void registerDisplayListener() {
+        if (displayListening || displayManager == null) return;
+        try {
+            displayManager.registerDisplayListener(displayListener, mainHandler);
+            displayListening = true;
+        } catch (RuntimeException ignored) {
+            // Some vendor display services reject listeners during a window transition.
+        }
+    }
+
+    private void unregisterDisplayListener() {
+        if (!displayListening || displayManager == null) return;
+        displayManager.unregisterDisplayListener(displayListener);
+        displayListening = false;
+    }
+
+    private Display resolveDisplay() {
+        View grid = gridRef != null ? gridRef.get() : null;
+        Display display = grid != null ? grid.getDisplay() : null;
+        if (display != null) return display;
+        if (displayManager != null) {
+            display = displayManager.getDisplay(Display.DEFAULT_DISPLAY);
+            if (display != null) return display;
+        }
+        WindowManager manager = (WindowManager) context.getSystemService(Context.WINDOW_SERVICE);
+        return manager != null ? manager.getDefaultDisplay() : null;
+    }
+
+    private boolean refreshDisplayState() {
+        Display display = resolveDisplay();
+        if (display == null) return false;
+        Display.Mode mode = display.getMode();
+        float hz = display.getRefreshRate();
+        if (!Float.isFinite(hz) || hz <= 0f) hz = 0f;
+        int modeId = mode != null ? mode.getModeId() : 0;
+        int width = mode != null ? mode.getPhysicalWidth() : display.getWidth();
+        int height = mode != null ? mode.getPhysicalHeight() : display.getHeight();
+        boolean changed = display.getDisplayId() != trackedDisplayId
+                || Math.abs(hz - activeDisplayHz) >= 0.01f
+                || modeId != activeDisplayModeId
+                || width != activeDisplayWidth || height != activeDisplayHeight;
+        trackedDisplay = display;
+        trackedDisplayId = display.getDisplayId();
+        activeDisplayModeId = modeId;
+        activeDisplayWidth = width;
+        activeDisplayHeight = height;
+        activeDisplayHz = hz;
+        return changed;
+    }
+
+    private void applyPreferredWindowMode() {
+        if (window == null || trackedDisplay == null || activeDisplayWidth <= 0 || activeDisplayHeight <= 0) {
+            return;
+        }
+        Display.Mode[] modes = trackedDisplay.getSupportedModes();
+        if (modes == null || modes.length == 0) return;
+        int[] ids = new int[modes.length];
+        int[] widths = new int[modes.length];
+        int[] heights = new int[modes.length];
+        float[] refreshRates = new float[modes.length];
+        for (int i = 0; i < modes.length; i++) {
+            Display.Mode mode = modes[i];
+            ids[i] = mode.getModeId();
+            widths[i] = mode.getPhysicalWidth();
+            heights[i] = mode.getPhysicalHeight();
+            refreshRates[i] = mode.getRefreshRate();
+        }
+        int bestId = LevelMath.highestSameResolutionModeId(activeDisplayWidth, activeDisplayHeight,
+                ids, widths, heights, refreshRates);
+        selectedPreferredModeId = bestId;
+        if (bestId < 0) return;
+
+        int currentPreferred = window.getAttributes().preferredDisplayModeId;
+        if (currentPreferred == bestId) return;
+        if (!windowModeOverridden) savedPreferredModeId = currentPreferred;
+        try {
+            WindowManager.LayoutParams attributes = window.getAttributes();
+            attributes.preferredDisplayModeId = bestId;
+            window.setAttributes(attributes);
+            windowModeOverridden = true;
+        } catch (RuntimeException ignored) {
+            // Unsupported vendor window implementations keep their current mode.
+        }
+    }
+
+    private void restoreWindowMode() {
+        if (!windowModeOverridden || window == null) {
+            windowModeOverridden = false;
+            savedPreferredModeId = -1;
+            selectedPreferredModeId = -1;
+            return;
+        }
+        try {
+            WindowManager.LayoutParams attributes = window.getAttributes();
+            attributes.preferredDisplayModeId = Math.max(0, savedPreferredModeId);
+            window.setAttributes(attributes);
+        } catch (RuntimeException ignored) {
+            // The window may already be detached during activity teardown.
+        }
+        windowModeOverridden = false;
+        savedPreferredModeId = -1;
+        selectedPreferredModeId = -1;
+    }
+
+    private void registerSensorForDisplay() {
+        if (!resumed || !enabled || sensorManager == null || sensor == null) return;
+        int minDelayUs = Math.max(0, sensor.getMinDelay());
+        int desiredUs = LevelMath.chooseSensorPeriodUs(activeDisplayHz, minDelayUs);
+        if (registered && requestedSensorIntervalUs == desiredUs) return;
+        unregister();
+
+        for (int slot = 0; slot < 4; slot++) {
+            int requestedHz = LevelMath.sensorRateCandidateHz(activeDisplayHz, slot);
+            if (!LevelMath.sensorRateSupported(requestedHz, minDelayUs)) continue;
+            int intervalUs = LevelMath.sensorPeriodUsForHz(requestedHz, minDelayUs);
+            try {
+                if (sensorManager.registerListener(this, sensor, intervalUs, 0, mainHandler)) {
+                    requestedSensorIntervalUs = intervalUs;
+                    registered = true;
+                    return;
+                }
+            } catch (RuntimeException ignored) {
+                // Continue through the documented current -> 120 -> 72 -> 60 fallback.
+            }
+        }
+
+        // A sensor with a very large hardware minimum can be slower than 60 Hz.
+        if (minDelayUs > 0) {
+            try {
+                if (sensorManager.registerListener(this, sensor, minDelayUs, 0, mainHandler)) {
+                    requestedSensorIntervalUs = minDelayUs;
+                    registered = true;
+                }
+            } catch (RuntimeException ignored) {
+                // Leave the HUD idle when the hardware refuses registration.
+            }
+        }
+    }
+
+    private void cancelFrameCallback() {
+        if (!frameScheduled) return;
+        try {
+            Choreographer.getInstance().removeFrameCallback(frameCallback);
+        } catch (RuntimeException ignored) {
+            // No UI looper is available during teardown.
+        }
+        frameScheduled = false;
+    }
+
+    private void scheduleVsyncInvalidate() {
+        if (!resumed || !enabled || frameScheduled) return;
+        try {
+            frameScheduled = true;
+            Choreographer.getInstance().postFrameCallback(frameCallback);
+        } catch (RuntimeException ignored) {
+            frameScheduled = false;
+            View grid = gridRef != null ? gridRef.get() : null;
+            if (grid != null) grid.postInvalidateOnAnimation();
+        }
     }
 
     @Override
     public void onSensorChanged(SensorEvent event) {
         if (!enabled || !resumed || event == null || event.values == null || event.values.length < 3) return;
-        float dtSec = 0f;
-        if (lastTimestampNs != 0L && event.timestamp > lastTimestampNs) {
-            dtSec = (event.timestamp - lastTimestampNs) * 1e-9f;
-        }
-        lastTimestampNs = event.timestamp;
-        if (state.update(event.values[0], event.values[1], event.values[2], dtSec, filteredSensor)) {
-            View grid = gridRef != null ? gridRef.get() : null;
-            if (grid != null) grid.invalidate();
-        }
+        long callbackNs = System.nanoTime();
+        recordSensorMetric(event.timestamp, callbackNs);
+        sampleNs = callbackNs;
+        ax = event.values[0];
+        ay = event.values[1];
+        az = event.values[2];
+        scheduleVsyncInvalidate();
     }
 
     @Override
     public void onAccuracyChanged(Sensor sensor, int accuracy) {
         // Not needed for visual horizon indicator.
+    }
+
+    private void recordSensorMetric(long sensorTimestampNs, long callbackNs) {
+        if (metricWindowStartNs == 0L) metricWindowStartNs = callbackNs;
+        sensorCallbackCount++;
+        if (sensorTimestampNs > 0L) {
+            if (sensorFirstTimestampNs == 0L) sensorFirstTimestampNs = sensorTimestampNs;
+            sensorLastTimestampNs = sensorTimestampNs;
+        }
+        if (callbackFirstNs == 0L) callbackFirstNs = callbackNs;
+        callbackLastNs = callbackNs;
+        maybeLog(callbackNs);
+    }
+
+    private void recordDraw(long drawNs) {
+        if (metricWindowStartNs == 0L) metricWindowStartNs = drawNs;
+        drawCount++;
+        if (drawFirstNs == 0L) drawFirstNs = drawNs;
+        drawLastNs = drawNs;
+        maybeLog(drawNs);
+    }
+
+    private void maybeLog(long nowNs) {
+        if (metricWindowStartNs == 0L || nowNs - metricWindowStartNs < METRIC_LOG_PERIOD_NS) return;
+        if (metricLastLogNs != 0L && nowNs - metricLastLogNs < METRIC_LOG_PERIOD_NS) return;
+        metricLastLogNs = nowNs;
+        if (Log.isLoggable(LOG_TAG, Log.DEBUG)) {
+            float sensorHz = rateFromTimestamps(sensorCallbackCount, sensorFirstTimestampNs,
+                    sensorLastTimestampNs);
+            float callbackHz = rateFromTimestamps(sensorCallbackCount, callbackFirstNs, callbackLastNs);
+            float drawHz = rateFromTimestamps(drawCount, drawFirstNs, drawLastNs);
+            Log.d(LOG_TAG, String.format(Locale.US,
+                    "sensorTsHz=%.1f callbacksHz=%.1f drawHz=%.1f displayHz=%.1f reqUs=%d state=%s",
+                    sensorHz, callbackHz, drawHz, activeDisplayHz, requestedSensorIntervalUs,
+                    measurementState()));
+        }
+        metricWindowStartNs = nowNs;
+        sensorCallbackCount = 0;
+        sensorFirstTimestampNs = 0L;
+        sensorLastTimestampNs = 0L;
+        callbackFirstNs = 0L;
+        callbackLastNs = 0L;
+        drawCount = 0;
+        drawFirstNs = 0L;
+        drawLastNs = 0L;
+    }
+
+    private static float rateFromTimestamps(int count, long firstNs, long lastNs) {
+        if (count < 2 || firstNs <= 0L || lastNs <= firstNs) return 0f;
+        return (count - 1) * 1_000_000_000f / (lastNs - firstNs);
+    }
+
+    private String measurementState() {
+        if (!enabled) return "off";
+        if (!resumed) return "paused";
+        if (!registered) return "sensor-missing";
+        return "on";
     }
 
     private void drawState(Canvas canvas, RectF bounds, float dp) {
@@ -395,13 +697,19 @@ final class HudLevel implements SensorEventListener {
         textPaint.setTextAlign(Paint.Align.CENTER);
         textPaint.setColor(ringColor);
         textPaint.setShadowLayer(2.5f * dp, 0f, 0.8f * dp, withAlpha(0xD8000000, masterAlpha));
-        String angle = String.format(Locale.US, "%.1f\u00b0", state.tiltFromVerticalDeg);
+        String angle = formatAngle(state.tiltFromVerticalDeg);
         canvas.drawText(angle, 0f, outerR + 18f * dp, textPaint);
         canvas.restore();
     }
 
+    private static String formatAngle(float degrees) {
+        int tenths = Math.max(0, Math.round(degrees * 10f));
+        return (tenths / 10) + "." + (tenths % 10) + "\u00b0";
+    }
+
     private void drawCasedLine(Canvas canvas, float x1, float y1, float x2, float y2,
                                float strokeWidth, int color, int casingColor, float dp) {
+        if (((color >>> 24) | (casingColor >>> 24)) == 0) return;
         casingPaint.setColor(casingColor);
         casingPaint.setStrokeWidth(strokeWidth + 2.0f * dp);
         canvas.drawLine(x1, y1, x2, y2, casingPaint);

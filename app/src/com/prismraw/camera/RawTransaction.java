@@ -141,6 +141,7 @@ final class RawTransaction implements MeteredCapture.Listener {
                     if (!valid(s)) return;
                     CaptureResult physical=e.powerPhysical(result);
                     if (physical==null) { failed(plan); return; }
+                    CameraPower.traceExposure(e,r,physical,"meter");
                     e.pendingResult=physical;
                     e.powerWrite();
                 }

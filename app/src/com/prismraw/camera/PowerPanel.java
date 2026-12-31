@@ -16,11 +16,86 @@ final class PowerPanel {
     private final MainActivity a;
     private final SharedPreferences prefs;
     private final TextView focus;
+    private final LinearLayout badges;
+    private final ThemePalette colors;
+    private AfAreaMode area;
     private ExposureMetering.Options options;
     private PowerInventory inventory;
     private String planRefusal;
     private int visibleMode;
     private Target target;
+    ShutterInput shutter;
+    private final android.graphics.drawable.GradientDrawable halo=new android.graphics.drawable.GradientDrawable();
+    private android.animation.ValueAnimator pulse;
+    private boolean highlighting,confirmed;
+    private final CropNotice cropNotice=new CropNotice();
+    private TextView cropView;
+    private final Runnable expireCrop=()->{
+        if (cropNotice.expired(android.os.SystemClock.uptimeMillis())) dismissCrop();
+    };
+
+    void dismissCrop() {
+        if (cropView==null) return;
+        cropView.removeCallbacks(expireCrop);
+        cropNotice.cancel();
+        if (cropView.getParent() instanceof ViewGroup) ((ViewGroup)cropView.getParent()).removeView(cropView);
+        cropView=null;
+        if (android.util.Log.isLoggable("Phase10",android.util.Log.DEBUG))
+            android.util.Log.d("Phase10","crop=hide uptime="+android.os.SystemClock.uptimeMillis());
+    }
+
+    void showCrop(int mm) {
+        dismissCrop();
+        if (!a.resumed || a.isFinishing() || a.isDestroyed() || sheet!=null) return;
+        FrameLayout root=a.findViewById(android.R.id.content);
+        if (root==null || !root.isAttachedToWindow()) return;
+        cropView=Ui.text(a,"预览画面被传感器输出限制，裁切为 "+mm+" mm",14,0xffffffff);
+        cropView.setBackground(Ui.shape(a,0xee1e252e,Ui.RADIUS));
+        cropView.setPadding(dp(16),dp(10),dp(16),dp(10));
+        cropView.setGravity(Gravity.CENTER);
+        cropView.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        FrameLayout.LayoutParams params=new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER);
+        params.setMargins(dp(12),0,dp(12),0);
+        root.addView(cropView,params);
+        long now=android.os.SystemClock.uptimeMillis();
+        cropView.getHandler().postAtTime(expireCrop,cropNotice.show(now));
+        if (android.util.Log.isLoggable("Phase10",android.util.Log.DEBUG))
+            android.util.Log.d("Phase10","crop=show mm="+mm+" uptime="+now);
+    }
+
+    boolean isTarget(Target point) { return target==point; }
+
+    void highlight(boolean focused) {
+        if (a.manualFocus || target!=null && !target.tracking) return;
+        highlighting=true;
+        confirmed=focused;
+        if (pulse!=null) pulse.cancel();
+        halo.setCornerRadius(dp(6));
+        halo.setStroke(dp(focused ? 2 : 1),focused ? 0xff36ff79 : 0xaaffd176);
+        a.grid.getOverlay().add(halo);
+        if (focused) {
+            pulse=android.animation.ValueAnimator.ofFloat(1.32f,1f);
+            pulse.setDuration(230);
+            pulse.addUpdateListener(v->redraw());
+            pulse.start();
+        }
+        redraw();
+    }
+
+    private void redraw() {
+        if (target!=null) target.draw(); else {
+            a.grid.clearFocusMark();
+            a.grid.invalidate();
+        }
+    }
+
+    void unhighlight() {
+        if (!highlighting) return;
+        highlighting=confirmed=false;
+        if (pulse!=null) { pulse.cancel(); pulse=null; }
+        a.grid.getOverlay().remove(halo);
+        redraw();
+    }
     private Dialog sheet;
     private DualIsoPanel isoPanel;
     final FlashPanel flash;
@@ -36,6 +111,16 @@ final class PowerPanel {
     private PowerPanel(MainActivity activity,LinearLayout top,LinearLayout bottom) {
         a=activity;
         prefs=a.getSharedPreferences("preferences",0);
+        colors=Ui.palette(a);
+        area=AfAreaMode.load(prefs.getAll().get(AfAreaMode.PREF));
+        View info=bottom.getChildAt(0);
+        info.setLayoutParams(new LinearLayout.LayoutParams(-1,dp(28)));
+        for (int i=0;i<((ViewGroup)info).getChildCount();i++)
+            ((TextView)((ViewGroup)info).getChildAt(i)).setSingleLine();
+        badges=Ui.column(a);
+        FrameLayout.LayoutParams topOverlay=new FrameLayout.LayoutParams(-1,-2,Gravity.TOP);
+        topOverlay.setMargins(dp(10),dp(10),dp(10),0);
+        a.finder.addView(badges,topOverlay);
         history=new FlashHistory(a);
         history.migrate();
         options=ExposureMetering.Options.load(Camera2Metering.preferences(prefs));
@@ -78,17 +163,26 @@ final class PowerPanel {
         statusRow.setPadding(dp(6),0,dp(6),0);
         statusRow.addView(status,new LinearLayout.LayoutParams(0,dp(48),1));
         statusRow.addView(rescan,new LinearLayout.LayoutParams(-2,dp(42)));
-        bottom.addView(statusRow,1);
+        statusRow.setClickable(true);
+        statusRow.setBackground(Ui.shape(a,0xd9171c23,Ui.RADIUS));
+        badges.addView(statusRow,new LinearLayout.LayoutParams(-1,-2));
         flash=new FlashPanel(a,this,toggle,status,rescan);
         rescan.setOnClickListener(v->flash.rescan());
         focus=Ui.text(a,"",13,Ui.FOREGROUND);
         focus.setGravity(Gravity.CENTER);
         focus.setMinHeight(dp(32));
-        bottom.addView(focus,2);
+        focus.setContentDescription("撤销对焦指示");
+        focus.setPadding(dp(12),dp(6),dp(12),dp(6));
+        focus.setBackground(Ui.ripple(a,0xdf171c23,20));
+        LinearLayout.LayoutParams pill=new LinearLayout.LayoutParams(-2,-2);
+        pill.topMargin=dp(6);
+        badges.addView(focus,pill);
         focus.setVisibility(View.GONE);
         focus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         focus.setOnClickListener(v->{
-            if (target!=null && a.engine!=null && a.cameraReady) a.engine.power.resetTarget(target);
+            if (a.engine==null || !a.cameraReady) return;
+            if (a.manualFocus) resetFocus();
+            else if (target!=null) a.engine.power.resetTarget(target);
         });
         update();
         a.grid.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
@@ -98,8 +192,33 @@ final class PowerPanel {
 
     int dp(int value) { return Math.round(value*a.getResources().getDisplayMetrics().density); }
 
+    static void drawer(MainActivity a,LinearLayout drawer) {
+        drawer.setClickable(true);
+        drawer.setBackground(Ui.shape(a,0xd91b2027,Ui.RADIUS));
+        FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM);
+        int margin=Ui.dp(a,8);
+        lp.setMargins(margin,0,margin,margin);
+        a.finder.addView(drawer,lp);
+    }
+
+    static void badge(MainActivity a,Button bar) {
+        bar.setPadding(Ui.dp(a,12),0,Ui.dp(a,12),0);
+        bar.setTextSize(13);
+        bar.setSingleLine();
+        bar.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        a.power.badges.addView(bar,0,new LinearLayout.LayoutParams(-2,Ui.dp(a,36)));
+    }
+
+    private void resetFocus() {
+        clear();
+        a.manualFocus=false;
+        a.focusButton.setText("对焦");
+        if (a.engine!=null) a.engine.setFocus(false,0);
+    }
+
     private void update() {
         if (a.engine!=null) {
+            a.engine.power.area=area;
             a.engine.power.options=options;
             a.engine.power.external=flash.enabled();
             a.engine.power.clipping=RawClipping.enabled(prefs.getAll());
@@ -124,9 +243,15 @@ final class PowerPanel {
     static void refresh(MainActivity a) { if (a.power!=null) a.power.update(); }
     void physicalChanged() {
         flash.configureSoon();
+        ShutterProgress.changed();
         if (isoPanel!=null) isoPanel.refresh();
     }
     static void pause(MainActivity a) {
+        PreviewPolicy.focus(a,false);
+        if (a.power!=null) {
+            a.power.dismissCrop();
+            if (a.power.shutter!=null) a.power.shutter.progress.stop();
+        }
         if (a.power==null || a.power.sheet==null) return;
         if (a.power.isoPanel!=null) a.power.isoPanel.close();
         a.power.sheet.dismiss();
@@ -145,6 +270,7 @@ final class PowerPanel {
     }
 
     void clear() {
+        ShutterInput.cancel(a);
         target=null;
         focus.setVisibility(View.GONE);
         a.grid.clearFocusMark();
@@ -156,6 +282,8 @@ final class PowerPanel {
         final float x,y,u,v;
         final int version;
         int color;
+        boolean tracking;
+        final AfAreaMode area=PowerPanel.this.area;
         Target(CameraPower.Opened o,float px,float py,float x,float y) {
             owner=o;
             this.x=x; this.y=y;
@@ -170,6 +298,7 @@ final class PowerPanel {
                 if (target!=this || a.engine==null || a.engine.power.opened!=owner ||
                         a.engine.requestedOpen!=owner.request || !a.resumed || a.manualFocus ||
                         a.focusTapVersion!=version) return;
+                this.tracking=tracking;
                 color=state==PointAfController.State.FOCUSED ? 0xff83e5a9 :
                         state==PointAfController.State.SEARCHING ? 0xffffd176 : 0xffff918a;
                 boolean unavailable=state==PointAfController.State.IDLE;
@@ -185,8 +314,38 @@ final class PowerPanel {
         }
         void draw() {
             RectF b=a.grid.imageBounds;
-            if (target==this && color!=0 && !b.isEmpty())
-                a.grid.showFocus(b.left+u*b.width(),b.top+v*b.height(),color,0);
+            if (target!=this || color==0 || b.isEmpty()) return;
+            float x=b.left+u*b.width(),y=b.top+v*b.height();
+            a.grid.showFocus(x,y,highlighting ? (confirmed ? 0xff36ff79 : 0xffffd176) : color,0);
+        }
+    }
+
+    // Both the sensor square and this mark use the short edge of the visible image.
+    static void reticle(MainActivity a,android.graphics.Canvas canvas,android.graphics.Paint paint) {
+        PowerPanel p=a.power;
+        if (p==null || a.manualFocus || !a.cameraReady || a.engine==null) return;
+        Target point=p.target;
+        CameraPower.Opened o=a.engine.power.opened;
+        if (o==null || !o.areaSupported || o.lens!=a.lens) return;
+        if (point==null && p.area==AfAreaMode.WIDE_AUTO && !p.highlighting) return;
+        if (point!=null && (point.owner!=o || point.color==0)) return;
+        RectF b=a.grid.imageBounds;
+        float r=Math.min(b.width(),b.height())*p.area.fraction/2;
+        float x=point==null ? b.centerX() : b.left+point.u*b.width();
+        float y=point==null ? b.centerY() : b.top+point.v*b.height();
+        x=Math.max(b.left+r,Math.min(b.right-r,x));
+        y=Math.max(b.top+r,Math.min(b.bottom-r,y));
+        int color=p.highlighting ? (p.confirmed ? 0xff36ff79 : 0xffffd176) :
+                point==null ? 0xb3ffffff : point.color;
+        paint.setStyle(android.graphics.Paint.Style.STROKE);
+        paint.setStrokeWidth(p.dp(point!=null || p.highlighting ? 2 : 1));
+        paint.setColor(color);
+        paint.setShadowLayer(p.dp(2),0,p.dp(1),0x99000000);
+        canvas.drawRoundRect(x-r,y-r,x+r,y+r,p.dp(4),p.dp(4),paint);
+        if (p.highlighting) {
+            float scale=p.confirmed && p.pulse!=null ? (float)p.pulse.getAnimatedValue() : 1f;
+            float outer=(r+p.dp(4))*scale;
+            p.halo.setBounds(Math.round(x-outer),Math.round(y-outer),Math.round(x+outer),Math.round(y+outer));
         }
     }
 
@@ -194,9 +353,13 @@ final class PowerPanel {
         PowerPanel panel=a.power;
         if (a.manualFocus) { manual(a); return true; }
         CameraPower.Opened o=a.engine.power.opened;
-        if (o==null || o.session==null) return false; // Keep the existing native AF trigger.
+        if (o==null || !o.areaSupported) {
+            StatusNotify.warn(a,"当前镜头不支持区域连续对焦");
+            return true;
+        }
         if (!a.resumed || o.lens!=a.lens || o.request!=a.engine.requestedOpen) return true;
         Target t=panel.new Target(o,px,py,x,y);
+        ShutterInput.cancel(a);
         panel.target=t;
         a.engine.focusAt(a.lens,x,y,o.stream.preview==null ? 1 :
                 (float)o.stream.preview.getWidth()/o.stream.preview.getHeight(),t);
@@ -255,6 +418,9 @@ final class PowerPanel {
     static int plan(MainActivity a) { return a.power.plan(); }
 
     private int plan() {
+        ShutterInput.cancel(a);
+        dismissCrop();
+        PreviewPolicy.load(a,prefs);
         flash.routeChanged();
         planRefusal=null;
         CameraPower p=a.engine.power;
@@ -314,6 +480,12 @@ final class PowerPanel {
         a.power.clear();
         a.power.update();
         a.power.flash.configureSoon();
+        if (CaptureUiPolicy.burst(a.captureMode)) FirstRun.select(a,a.captureMode);
+        if (a.power.area!=AfAreaMode.WIDE_AUTO && !a.manualFocus) {
+            CameraEngine e=a.engine;
+            CameraPower.Opened current=e.power.opened;
+            e.worker.post(()->{ if (e.power.current(current)) e.powerUpdate(); });
+        }
     }
 
     static String problem(MainActivity a) {
@@ -328,7 +500,90 @@ final class PowerPanel {
         return d.accepted() ? null : CameraAdvice.verdict(d);
     }
 
+    private boolean sessionReady() {
+        CameraEngine e=a.engine;
+        CameraPower.Opened o=e==null ? null : e.power.opened;
+        return a.resumed && a.cameraReady && a.n7Installed && e!=null && e.burstOutput &&
+                e.power.current(o) && o.lens==a.lens && !o.jpeg && o.previewSeen;
+    }
+
+    private boolean prepared() {
+        return FirstRun.ready(a.captureMode) && (a.captureMode!=10 || N7Htp.ready());
+    }
+
+    static void controls(MainActivity a,int captured) {
+        int mode=a.captureMode;
+        boolean burst=CaptureUiPolicy.burst(mode);
+        // Keep a disarmed burst button interactive so touch, keys and accessibility
+        // all get the refusal. No blocked press is queued for a later frame.
+        boolean enabled=burst || mode==7 || a.cameraReady && captured<0;
+        a.shutter.setEnabled(enabled);
+        SingleDng.controls(enabled);
+        a.shutter.setAlpha(enabled ? 1f : .4f);
+        String name=mode==10 ? "Nano" : "Night";
+        a.shutter.setContentDescription(burst ? name+" 连拍并合成" : mode==7 ? "拍摄夜景" :
+                mode==9 ? "拍摄 SuperRAW" : "拍摄并保存原始 DNG");
+        a.n7Bar.setVisibility(burst ? View.VISIBLE : View.GONE);
+        if (burst && captured>=0) {
+            int count=a.powerFrames(mode);
+            a.n7Bar.getBackground().setLevel(captured*10000/count);
+            String progress="请稳住手机 · "+captured+"/"+count;
+            a.n7Bar.setText(progress);
+            a.n7Bar.setContentDescription(progress);
+        }
+        ShutterProgress.changed();
+    }
+
+    private String burstIssue(boolean busy) {
+        CameraEngine e=a.engine;
+        if (e!=null && (e.power.burstArm!=null || e.power.leases.inUse(e.reader))) busy=true;
+        String issue=!a.n7Installed ? "缺少多帧重建组件" : planRefusal;
+        if (issue==null && e!=null) issue=e.n7StreamProblem;
+        boolean session=sessionReady();
+        if (session && issue==null && !busy) {
+            issue=problem(a);
+            if (issue==null) issue=RawTransaction.problem(e.power.opened,options,a.captureMode,
+                    a.exposureLocks==ExposurePriority.MANUAL);
+        }
+        return CaptureUiPolicy.refusal(a.captureMode,a.burstArmed(),session,prepared(),busy,issue);
+    }
+
+    int refreshBurst(boolean busy) {
+        if (!CaptureUiPolicy.burst(a.captureMode)) return 0;
+        String issue=burstIssue(busy);
+        boolean ready=issue==null;
+        a.shutter.setAlpha(ready || busy ? 1f : .52f);
+        if (!a.burstBusy()) {
+            String name=a.captureMode==10 ? "Nano" : "Night";
+            boolean preparing=FirstRun.waiting(a.captureMode) || !sessionReady() && planRefusal==null &&
+                    a.n7Installed && a.engine!=null && a.engine.n7StreamProblem==null;
+            String label=name+(ready ? " · 就绪" : busy ? " · 处理中" : preparing ? " · 准备中" :
+                    !a.burstArmed() ? " · 轻点就绪" : " · 暂不可用");
+            if (!label.contentEquals(a.n7Bar.getText())) {
+                a.n7Bar.setText(label);
+                a.n7Bar.setContentDescription(label);
+            }
+            a.n7Bar.getBackground().setLevel(ready ? 10000 : 0);
+        }
+        // A resource refusal may recover without a new session or a user action.
+        return FirstRun.waiting(a.captureMode) ? 300 : 1800;
+    }
+
+    static boolean blockBurst(MainActivity a) {
+        if (!CaptureUiPolicy.burst(a.captureMode)) return false;
+        PowerPanel p=a.power;
+        CameraEngine e=a.engine;
+        boolean busy=a.burstBusy() || Processing.capturing() || p.flash.enabled() ||
+                e!=null && (e.busy || e.n7CapturePending || e.burstWriting);
+        String why=p.burstIssue(busy);
+        if (why==null) return false;
+        if (!busy && a.n7Installed && !p.prepared()) FirstRun.select(a,a.captureMode);
+        p.toast(why);
+        return true;
+    }
+
     static boolean hold(MainActivity a) {
+        if (CaptureUiPolicy.burst(a.captureMode)) return blockBurst(a);
         if (a.power!=null && a.power.flash.busy()) return true;
         if (a.engine==null || !a.cameraReady) return false;
         PowerPanel p=a.power;
@@ -337,7 +592,6 @@ final class PowerPanel {
         // Applied flash requests explicitly set sensor exposure and suspend ambient metering.
         if (p.flash.enabled()) return false;
         String why=RawTransaction.problem(power.opened,p.options,mode,a.exposureLocks==ExposurePriority.MANUAL);
-        if (why==null && (mode==10 || mode==11)) why=problem(a);
         if (why!=null) { p.toast(why+"。请在拍摄设置中调整"); return true; }
         return false;
     }
@@ -356,47 +610,152 @@ final class PowerPanel {
         return a.power.inventory.visible(lens,a.power.job(a.captureMode),PowerInventory.resources(a));
     }
 
-    private void toast(String text) { Toast.makeText(a,text,Toast.LENGTH_LONG).show(); }
+    private void toast(String text) { StatusNotify.warn(a,text); }
     void measurement(String text) { toast(text); }
 
-    TextView label(String value,int sp,int color) {
-        TextView t=new TextView(a);
-        t.setText(value);
+    private TextView label(String value,float sp,int color) {
+        TextView t=Ui.text(a,value,14,color);
         t.setTextSize(sp);
-        t.setTextColor(color);
-        t.setLineSpacing(dp(2),1);
-        t.setPadding(dp(12),dp(8),dp(12),dp(8));
+        t.setLineSpacing(dp(3),1.05f);
         return t;
     }
 
-    private void section(LinearLayout root,String value) {
-        TextView title=label(value,16,0xffa6ceff);
+    private LinearLayout section(LinearLayout root,String value) {
+        LinearLayout card=Ui.column(a);
+        card.setBackground(Ui.shape(a,colors.card,Ui.RADIUS));
+        card.setPadding(dp(16),dp(14),dp(16),dp(12));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
+        lp.topMargin=dp(12);
+        root.addView(card,lp);
+        TextView title=label(value,17,colors.accent);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        title.setPadding(dp(12),dp(20),dp(12),dp(8));
-        root.addView(title);
+        title.setPadding(dp(4),0,0,dp(8));
+        card.addView(title);
+        Ui.line(card,colors.divider);
+        return card;
+    }
+
+    private TextView note(LinearLayout card,String text) {
+        TextView t=label(text,13.5f,colors.secondary);
+        t.setPadding(dp(8),dp(3),0,dp(4));
+        card.addView(t);
+        return t;
+    }
+
+    private static void enable(View control,boolean enabled) {
+        control.setEnabled(enabled);
+        control.setAlpha(enabled ? 1f : .45f);
+    }
+
+    private Switch toggle(LinearLayout card,String text,boolean checked) {
+        Switch sw=new Switch(a);
+        sw.setText(text);
+        sw.setTextSize(15.5f);
+        sw.setMinHeight(dp(48));
+        sw.setSwitchPadding(dp(8));
+        sw.setPadding(dp(4),0,0,0);
+        Ui.tint(sw);
+        sw.setBackground(Ui.ripple(a,0,Ui.RADIUS));
+        sw.setChecked(checked);
+        card.addView(sw);
+        return sw;
+    }
+
+    private void previewOptions(LinearLayout body) {
+        LinearLayout card=section(body,"取景与快门 · 实验性");
+        Switch fast=toggle(card,"60 FPS 取景",prefs.getBoolean(PreviewPolicy.FAST,false));
+        Switch smooth=toggle(card,"关闭曝光预览",prefs.getBoolean(PreviewPolicy.SMOOTH,false));
+        Switch ring=toggle(card,"单帧 RAW 零延迟快门",prefs.getBoolean(PreviewPolicy.ZSL,false));
+        TextView note=note(card,"");
+        boolean supported=PreviewPolicy.available(a.engine);
+        boolean fastRaw=supported && PreviewPolicy.fastRawAvailable(a.engine);
+        enable(fast,supported);
+        Runnable refresh=()->{
+            boolean allowed=CaptureUiPolicy.zslAllowed(smooth.isChecked(),supported && fast.isChecked(),fastRaw);
+            enable(ring,allowed && a.captureMode==0 && !flash.enabled());
+            String rate=!supported ? "当前镜头或输出不支持 60 FPS。" :
+                    "手动曝光超过 16.7 ms 时降至 30 FPS。"+
+                    (fastRaw ? "" : "60 FPS 取景时暂停零延迟快门。");
+            note.setText(rate+"\n关闭曝光预览会停用零延迟快门。Nano 和 Night 仅在就绪后可拍摄。");
+        };
+        refresh.run();
+        fast.setOnCheckedChangeListener((v,on)->{
+            prefs.edit().putBoolean(PreviewPolicy.FAST,on).apply();
+            refresh.run();
+        });
+        smooth.setOnCheckedChangeListener((v,on)->{
+            if (on) ring.setChecked(false);
+            prefs.edit().putBoolean(PreviewPolicy.SMOOTH,on).apply();
+            refresh.run();
+        });
+        ring.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean(PreviewPolicy.ZSL,on).apply());
+    }
+
+    private void areaOptions(LinearLayout body) {
+        LinearLayout card=section(body,"连续对焦区域 · AF-C");
+        Ui.gap(card,10);
+        LinearLayout row=Ui.row(a);
+        row.setBackground(Ui.shape(a,colors.pale,Ui.RADIUS));
+        row.setPadding(dp(3),dp(3),dp(3),dp(3));
+        card.addView(row);
+        Runnable refresh=()->{
+            for (int i=0;i<row.getChildCount();i++) {
+                Button b=(Button)row.getChildAt(i);
+                boolean selected=b.getTag()==area;
+                b.setSelected(selected);
+                b.setTextColor(selected ? colors.onAccent : colors.ink);
+                b.setBackground(Ui.ripple(a,selected ? colors.accent : 0,Ui.RADIUS));
+            }
+        };
+        for (AfAreaMode mode:AfAreaMode.values()) {
+            Button b=Ui.button(a,mode==AfAreaMode.CENTER_30 ? "中心 30%" : mode.label,false,colors.dark,v->{
+                if (a.engine!=null && (a.engine.busy || a.engine.n7CapturePending)) {
+                    toast("请等待拍摄完成");
+                    return;
+                }
+                area=mode;
+                prefs.edit().putString(AfAreaMode.PREF,area.name()).apply();
+                if (a.engine!=null) a.engine.power.area=area;
+                resetFocus();
+                refresh.run();
+            });
+            b.setTag(mode);
+            b.setContentDescription(mode.label+" AF-C");
+            b.setTextSize(15.5f);
+            b.setPadding(dp(2),dp(4),dp(2),dp(4));
+            row.addView(b,new LinearLayout.LayoutParams(0,-2,mode==AfAreaMode.CENTER_30 ? 1.24f : 1));
+        }
+        refresh.run();
+        note(card,"轻点画面移动对焦区域。广域和中心区域使用 30% 方框，中心点使用 12% 方框。");
     }
 
     private void open() {
         if (flash.busy()) return;
         if (sheet!=null && sheet.isShowing()) return;
-        Dialog dialog=sheet=new Dialog(a,android.R.style.Theme_Material_Dialog_NoActionBar);
+        dismissCrop();
+        PreviewPolicy.focus(a,false);
+        Dialog dialog=sheet=new Dialog(a,colors.dark ? android.R.style.Theme_Material_Dialog_NoActionBar : android.R.style.Theme_Material_Light_Dialog_NoActionBar);
         ScrollView scroll=new ScrollView(a);
         LinearLayout body=new LinearLayout(a);
         body.setOrientation(LinearLayout.VERTICAL);
         body.setPadding(dp(16),dp(14),dp(16),dp(24));
         scroll.addView(body);
-        scroll.setBackground(Ui.shape(a,0xff171c23,16));
-        LinearLayout header=new LinearLayout(a);
-        TextView title=label("拍摄设置",20,0xffffffff);
+        scroll.setBackground(Ui.shape(a,colors.background,Ui.RADIUS));
+        LinearLayout header=Ui.row(a);
+        TextView title=label("拍摄设置",22,colors.ink);
+        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         header.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-        TextView close=label("完成",16,0xffa6ceff);
+        TextView close=label("完成",15.5f,colors.accent);
+        close.setMinWidth(dp(56));
         close.setGravity(Gravity.CENTER);
         close.setMinHeight(dp(48));
         close.setBackground(Ui.ripple(a,0x00000000,Ui.RADIUS));
         close.setOnClickListener(v->dialog.dismiss());
         header.addView(close);
         body.addView(header);
-        section(body,"曝光保护");
+        previewOptions(body);
+        areaOptions(body);
+        LinearLayout exposure=section(body,"曝光保护");
         RadioGroup group=new RadioGroup(a);
         String[] names={"标准","高光优先","严格高光保护"};
         for (ExposureMetering mode:ExposureMetering.values()) {
@@ -404,62 +763,39 @@ final class PowerPanel {
             b.setId(View.generateViewId());
             b.setTag(mode);
             b.setText(names[mode.ordinal()]);
-            b.setTextColor(0xfff2f5fa);
+            b.setTextSize(15.5f);
+            b.setTextColor(colors.ink);
+            b.setButtonTintList(Ui.checked(colors.accent,colors.secondary));
             b.setMinHeight(dp(48));
             group.addView(b);
             if (options.mode==mode) group.check(b.getId());
         }
-        body.addView(group);
-        Switch iso=new Switch(a);
-        iso.setText("锁定指定 ISO");
-        iso.setMinHeight(dp(48));
-        iso.setTextColor(0xfff2f5fa);
-        iso.setChecked(options.forceBaseIso);
-        body.addView(iso);
-        isoPanel=new DualIsoPanel(a,prefs,body,iso);
-        Switch assist=new Switch(a);
-        assist.setText("闪光灯辅助对焦");
-        assist.setMinHeight(dp(48));
-        assist.setTextColor(0xfff2f5fa);
-        assist.setChecked(prefs.getBoolean(PhoneAssist.PREF,true));
+        exposure.addView(group);
+        LinearLayout isoCard=section(body,"锁定指定 ISO");
+        Switch iso=toggle(isoCard,"锁定 ISO",options.forceBaseIso);
+        isoPanel=new DualIsoPanel(a,prefs,isoCard,iso);
+        LinearLayout assistCard=section(body,"闪光灯辅助对焦");
+        Switch assist=toggle(assistCard,"暗光辅助对焦",prefs.getBoolean(PhoneAssist.PREF,true));
         assist.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean(PhoneAssist.PREF,on).apply());
-        body.addView(assist);
-        section(body,"Nano 实验性选项");
-        LinearLayout motionCard=Ui.column(a);
-        motionCard.setBackground(Ui.shape(a,0xff1e252e,Ui.RADIUS));
-        motionCard.setPadding(dp(12),dp(6),dp(12),dp(10));
-        Switch motion=new Switch(a);
-        motion.setText("Nano 运动加权（实验性）");
-        motion.setMinHeight(dp(48));
-        motion.setTextColor(0xfff2f5fa);
-        motion.setBackground(Ui.ripple(a,0x00000000,Ui.RADIUS));
+        LinearLayout motionCard=section(body,"Nano 实验性选项");
+        Switch motion=toggle(motionCard,"Nano 运动加权",prefs.getBoolean(MotionWeightingStatus.PREF_ENABLED,false));
         motion.setTag("n7_motion_weighting_switch");
-        boolean motionOn=prefs.getBoolean(MotionWeightingStatus.PREF_ENABLED,false);
-        motion.setChecked(motionOn);
-        motionCard.addView(motion);
-        TextView motionDesc=label("仅作用于下次 Nano 连拍：按运动与帧间残差动态降权运动区域，缓解重影；默认关闭，不影响夜景与单帧。",12,0xff9eb0c4);
-        motionDesc.setPadding(0,0,0,dp(6));
-        motionCard.addView(motionDesc);
-        TextView motionState=label("",12,motionOn ? 0xffa6ceff : 0xff8a99aa);
-        motionState.setPadding(0,0,0,dp(2));
+        note(motionCard,"仅对下次 Nano 连拍生效，降低运动区域的权重以缓解重影。");
+        TextView motionState=note(motionCard,"");
         motionState.setTag("n7_motion_weighting_state");
-        TextView motionDiag=label(MotionWeightingStatus.formatLastRecord(
-                prefs.getString(MotionWeightingStatus.PREF_LAST_SUMMARY,"")),12,0xffc9d7e6);
-        motionDiag.setPadding(0,0,0,0);
+        TextView motionDiag=note(motionCard,MotionWeightingStatus.formatLastRecord(
+                prefs.getString(MotionWeightingStatus.PREF_LAST_SUMMARY,"")));
         motionDiag.setTag("n7_motion_weighting_diag");
         Runnable refreshMotion=()->{
             boolean on=motion.isChecked();
             motionState.setText(MotionWeightingStatus.toggleState(on));
-            motionState.setTextColor(on ? 0xffa6ceff : 0xff8a99aa);
+            motionState.setTextColor(on ? colors.accent : colors.secondary);
         };
         refreshMotion.run();
         motion.setOnCheckedChangeListener((v,on)->{
             prefs.edit().putBoolean(MotionWeightingStatus.PREF_ENABLED,on).apply();
             refreshMotion.run();
         });
-        motionCard.addView(motionState);
-        motionCard.addView(motionDiag);
-        body.addView(motionCard);
         Runnable change=()->{
             RadioButton b=group.findViewById(group.getCheckedRadioButtonId());
             if (b==null) return;
@@ -480,6 +816,7 @@ final class PowerPanel {
             isoPanel.close();
             isoPanel=null;
             sheet=null;
+            PreviewPolicy.load(a,prefs);
         });
         dialog.show();
         Window w=dialog.getWindow();

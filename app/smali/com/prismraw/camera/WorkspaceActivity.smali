@@ -130,39 +130,6 @@
     return-void
 .end method
 
-.method private ColorStateListCompat()Landroid/content/res/ColorStateList;
-    .locals 4
-
-    .line 165
-    new-instance v0, Landroid/content/res/ColorStateList;
-
-    const v1, 0x10100a0
-
-    filled-new-array {v1}, [I
-
-    move-result-object v1
-
-    const/4 v2, 0x0
-
-    new-array v2, v2, [I
-
-    filled-new-array {v1, v2}, [[I
-
-    move-result-object v1
-
-    const v2, -0x4ad4d5
-
-    const v3, -0x5b5559
-
-    filled-new-array {v2, v3}, [I
-
-    move-result-object v2
-
-    invoke-direct {v0, v1, v2}, Landroid/content/res/ColorStateList;-><init>([[I[I)V
-
-    return-object v0
-.end method
-
 .method private about()V
     .locals 14
 
@@ -380,7 +347,9 @@
 
     invoke-direct {v1, p0}, Landroid/widget/FrameLayout;-><init>(Landroid/content/Context;)V
 
-    const v2, -0xf181d
+    invoke-static {p0}, Lcom/prismraw/camera/Ui;->palette(Landroid/content/Context;)Lcom/prismraw/camera/ThemePalette;
+    move-result-object v2
+    iget v2, v2, Lcom/prismraw/camera/ThemePalette;->pale:I
 
     const/16 v3, 0x1c
 
@@ -517,6 +486,9 @@
 
     const/16 v2, 0x18
 
+    invoke-static {p0}, Lcom/prismraw/camera/Ui;->palette(Landroid/content/Context;)Lcom/prismraw/camera/ThemePalette;
+    move-result-object v5
+    iget v5, v5, Lcom/prismraw/camera/ThemePalette;->card:I
     invoke-static {p0, v5, v2}, Lcom/prismraw/camera/Ui;->shape(Landroid/content/Context;II)Landroid/graphics/drawable/GradientDrawable;
 
     move-result-object v2
@@ -525,7 +497,9 @@
 
     const-string v2, "JCam 11.3 MEMBERSHIP"
 
-    const v5, -0x564501
+    invoke-static {p0}, Lcom/prismraw/camera/Ui;->palette(Landroid/content/Context;)Lcom/prismraw/camera/ThemePalette;
+    move-result-object v5
+    iget v5, v5, Lcom/prismraw/camera/ThemePalette;->accent:I
 
     invoke-static {p0, v2, v5}, Lcom/prismraw/camera/Ui;->overline(Landroid/content/Context;Ljava/lang/String;I)Landroid/widget/TextView;
 
@@ -539,7 +513,9 @@
 
     const-string v2, "\u4e3a\u521b\u4f5c\uff0c\u7559\u66f4\u591a\u53ef\u80fd\u3002"
 
-    const/4 v5, -0x1
+    invoke-static {p0}, Lcom/prismraw/camera/Ui;->palette(Landroid/content/Context;)Lcom/prismraw/camera/ThemePalette;
+    move-result-object v5
+    iget v5, v5, Lcom/prismraw/camera/ThemePalette;->ink:I
 
     invoke-static {p0, v2, v4, v5}, Lcom/prismraw/camera/Ui;->title(Landroid/content/Context;Ljava/lang/String;II)Landroid/widget/TextView;
 
@@ -553,7 +529,9 @@
 
     const/16 v2, 0xd
 
-    const v4, -0x595c62
+    invoke-static {p0}, Lcom/prismraw/camera/Ui;->palette(Landroid/content/Context;)Lcom/prismraw/camera/ThemePalette;
+    move-result-object v4
+    iget v4, v4, Lcom/prismraw/camera/ThemePalette;->secondary:I
 
     const-string v8, "\u4f1a\u5458\u670d\u52a1\u51c6\u5907\u4e2d\uff0c\u6743\u76ca\u4e0e\u4ef7\u683c\u5c06\u968f\u670d\u52a1\u516c\u5e03\u3002"
 
@@ -3061,9 +3039,7 @@
 
     invoke-virtual {v1, p2}, Landroid/widget/Switch;->setText(Ljava/lang/CharSequence;)V
 
-    const p2, -0xe6dedb
-
-    invoke-virtual {v1, p2}, Landroid/widget/Switch;->setTextColor(I)V
+    invoke-static {v1}, Lcom/prismraw/camera/Ui;->tint(Landroid/widget/Switch;)V
 
     const/high16 p2, 0x41700000    # 15.0f
 
@@ -3077,11 +3053,6 @@
 
     invoke-virtual {v1, v2}, Landroid/widget/Switch;->setMinimumHeight(I)V
 
-    invoke-direct {p0}, Lcom/prismraw/camera/WorkspaceActivity;->ColorStateListCompat()Landroid/content/res/ColorStateList;
-
-    move-result-object v2
-
-    invoke-virtual {v1, v2}, Landroid/widget/Switch;->setThumbTintList(Landroid/content/res/ColorStateList;)V
 
     const-string v2, "preferences"
 
@@ -3194,7 +3165,8 @@
 
     iput v0, p0, Lcom/prismraw/camera/WorkspaceActivity;->generation:I
 
-    const/4 v0, 0x0
+    invoke-static {p0}, Lcom/prismraw/camera/Ui;->night(Landroid/content/Context;)Z
+    move-result v0
 
     invoke-static {p0, v0}, Lcom/prismraw/camera/Ui;->window(Landroid/app/Activity;Z)V
 
@@ -3206,17 +3178,21 @@
 
     iget-object v2, p0, Lcom/prismraw/camera/WorkspaceActivity;->root:Landroid/widget/LinearLayout;
 
-    const v3, -0xa0c12
+    invoke-static {p0}, Lcom/prismraw/camera/Ui;->palette(Landroid/content/Context;)Lcom/prismraw/camera/ThemePalette;
+    move-result-object v3
+    iget v3, v3, Lcom/prismraw/camera/ThemePalette;->background:I
 
     invoke-virtual {v2, v3}, Landroid/widget/LinearLayout;->setBackgroundColor(I)V
 
     iget-object v2, p0, Lcom/prismraw/camera/WorkspaceActivity;->root:Landroid/widget/LinearLayout;
 
-    invoke-static {p0, v2, v0}, Lcom/prismraw/camera/Ui;->insets(Landroid/app/Activity;Landroid/view/View;I)V
+    const/4 v4, 0x0
+    invoke-static {p0, v2, v4}, Lcom/prismraw/camera/Ui;->insets(Landroid/app/Activity;Landroid/view/View;I)V
 
     iget-object v2, p0, Lcom/prismraw/camera/WorkspaceActivity;->root:Landroid/widget/LinearLayout;
 
     invoke-static {p0, v2, v0}, Lcom/prismraw/camera/SupportPanel;->content(Landroid/app/Activity;Landroid/view/View;Z)V
+    const/4 v0, 0x0
 
     .line 38
     invoke-static {p0}, Lcom/prismraw/camera/Ui;->row(Landroid/content/Context;)Landroid/widget/LinearLayout;
@@ -3798,6 +3774,8 @@
 
     iget-object v2, p0, Lcom/prismraw/camera/WorkspaceActivity;->tab:Ljava/lang/String;
 
+    invoke-static {p0}, Lcom/prismraw/camera/Ui;->night(Landroid/content/Context;)Z
+    move-result v0
     invoke-static {p0, v2, v0}, Lcom/prismraw/camera/Ui;->nav(Landroid/app/Activity;Ljava/lang/String;Z)Landroid/widget/LinearLayout;
 
     move-result-object v0
@@ -4268,7 +4246,9 @@
 
     const/16 v1, 0x12
 
-    const/4 v2, -0x1
+    invoke-static {p0}, Lcom/prismraw/camera/Ui;->palette(Landroid/content/Context;)Lcom/prismraw/camera/ThemePalette;
+    move-result-object v2
+    iget v2, v2, Lcom/prismraw/camera/ThemePalette;->card:I
 
     invoke-static {p0, v2, v1}, Lcom/prismraw/camera/Ui;->ripple(Landroid/content/Context;II)Landroid/graphics/drawable/Drawable;
 
@@ -4459,6 +4439,8 @@
 
     new-instance p2, Landroid/widget/LinearLayout$LayoutParams;
 
+    # v2 previously held the card color. Width is always MATCH_PARENT.
+    const/4 v2, -0x1
     invoke-direct {p2, v2, v3}, Landroid/widget/LinearLayout$LayoutParams;-><init>(II)V
 
     invoke-virtual {p1, v0, p2}, Landroid/widget/LinearLayout;->addView(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V

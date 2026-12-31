@@ -21,7 +21,10 @@ final class JtlSession {
     private final Uri source;
     private JtlSession(JtlWorker w,JtlExportQueue.Journal store,String key,Uri source) {
         this.source=source;
-        queue=new JtlExportQueue(store,key,id->cancel(w,id));
+        queue=new JtlExportQueue(store,key,id->cancel(w,id),(id,active)->{
+            if (active) ProcessingService.begin(w.app,"E"+id,ProcessingModel.Kind.EXPORT);
+            else ProcessingService.finish("E"+id);
+        });
     }
 
     static synchronized JtlExportQueue.Journal journal(android.content.Context app,boolean inspect) throws IOException {
@@ -112,16 +115,17 @@ final class JtlSession {
             Log.e(TAG,"JTL exports disabled",damaged);
         }
         JtlSession session=new JtlSession(w,store,key,source);
-        synchronized (w) {
-            w.commands=session;
-            if (w.waiting!=null) {
-                JSONObject early=w.waiting;
-                w.waiting=null;
-                session.request(w,early);
+        try {
+            synchronized (w) {
+                w.commands=session;
+                if (w.waiting!=null) {
+                    JSONObject early=w.waiting;
+                    w.waiting=null;
+                    session.request(w,early);
+                }
             }
-        }
-        try { session.serve(w,pb,store!=null && store.needsCpu(key) ? 1 : 0); }
-        finally {
+            session.serve(w,pb,store!=null && store.needsCpu(key) ? 1 : 0);
+        } finally {
             synchronized (w) {
                 session.ended=true;
                 w.inFlight=null;

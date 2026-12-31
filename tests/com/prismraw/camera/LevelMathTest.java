@@ -104,6 +104,40 @@ public final class LevelMathTest {
         assert !s.update(Float.NaN, G, 0f, 0.02f, true);
         assert !s.update(0f, 0f, 0f, 0.02f, true);
 
+        // 11. Adaptive smoothing keeps high-rate gravity responsive and accel fallback calmer.
+        float tau144 = LevelMath.adaptiveSmoothingTau(1f / 144f, true);
+        float tau60 = LevelMath.adaptiveSmoothingTau(1f / 60f, true);
+        assert tau144 < tau60;
+        assert LevelMath.adaptiveSmoothingTau(Float.NaN, true) > 0f;
+        assert LevelMath.adaptiveSmoothingTau(1f / 120f, false)
+                > LevelMath.adaptiveSmoothingTau(1f / 120f, true);
+
+        // 12. Sensor request order is current display, then 120, 72, and 60 Hz.
+        assert LevelMath.sensorRateCandidateHz(144f, 0) == 144;
+        assert LevelMath.sensorRateCandidateHz(144f, 1) == 120;
+        assert LevelMath.sensorRateCandidateHz(144f, 2) == 72;
+        assert LevelMath.sensorRateCandidateHz(144f, 3) == 60;
+        assert LevelMath.sensorRateCandidateHz(Float.NaN, 0) == 0;
+        assert LevelMath.sensorRateCandidateHz(240f, 0) == LevelMath.MAX_DISPLAY_HZ;
+        assert !LevelMath.sensorRateSupported(144, 8333);
+        assert LevelMath.sensorRateSupported(120, 8333);
+        assert LevelMath.chooseSensorPeriodUs(144f, 8333) == 8333;
+        assert LevelMath.chooseSensorPeriodUs(144f, 14000) == 16667;
+        assert LevelMath.chooseSensorPeriodUs(144f, 20000) == 20000;
+        assert LevelMath.chooseSensorPeriodUs(240f, 0) == 5000;
+
+        // 13. Preferred display mode is highest same-resolution mode at or below 200 Hz.
+        int[] modeIds = {60, 120, 144, 240, 90};
+        int[] modeWidths = {1080, 1080, 1080, 1080, 1440};
+        int[] modeHeights = {2400, 2400, 2400, 2400, 2560};
+        float[] modeHz = {60f, 120f, 144f, 240f, 90f};
+        assert LevelMath.highestSameResolutionModeId(1080, 2400,
+                modeIds, modeWidths, modeHeights, modeHz) == 144;
+        assert LevelMath.highestSameResolutionModeId(1440, 2560,
+                modeIds, modeWidths, modeHeights, modeHz) == 90;
+        assert LevelMath.highestSameResolutionModeId(720, 1600,
+                modeIds, modeWidths, modeHeights, modeHz) == -1;
+
         System.out.println("LevelMathTest PASS");
     }
 

@@ -17,6 +17,11 @@ final class Processing {
     private static final Map<String,Job> live=new ConcurrentHashMap<>();
     private static final int LIMIT=16;
 
+    static boolean capturing() {
+        for (Job job:live.values()) if (job.kind!=Kind.EXPORT && job.kind!=Kind.SETUP) return true;
+        return false;
+    }
+
     static ProcessingPolicy policy(Context context) {
         try {
             return ProcessingPolicy.resolve(context.getSharedPreferences("preferences",0)
@@ -33,6 +38,7 @@ final class Processing {
         String id=UUID.randomUUID().toString().replace("-","").substring(0,12);
         Job job=new Job(id,kind,SystemClock::elapsedRealtime,row->record(app,row),policy);
         live.put(id,job);
+        ProcessingService.begin(app,id,kind);
         job.stage(stage);
         return job;
     }
@@ -67,7 +73,10 @@ final class Processing {
             }
             edit.apply();
         } catch (Exception problem) { Log.w("JCam","Processing history",problem); }
-        finally { if (!row.state.active()) live.remove(row.id); }
+        finally {
+            if (!row.state.active() && live.remove(row.id)!=null) ProcessingService.finish(row.id);
+            ShutterProgress.changed();
+        }
     }
 
     static void forget(Context app,String id) {

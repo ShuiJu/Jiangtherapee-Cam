@@ -7,7 +7,16 @@ final class InstantPerformance {
     private final ArrayList<Double> idle=new ArrayList<>(),processing=new ArrayList<>();
     private long last;private int mode;
     void reset(int mode){idle.clear();processing.clear();last=0;this.mode=mode;}
-    void frame(boolean busy){long now=System.nanoTime();if(last!=0){ArrayList<Double> a=busy?processing:idle;if(a.size()<9000)a.add((now-last)/1e6);}last=now;}
+    void frame(boolean busy) {
+        long now=System.nanoTime();
+        if(last!=0) {
+            ArrayList<Double> a=busy?processing:idle;
+            if(a.size()<9000)a.add((now-last)/1e6);
+            if(android.util.Log.isLoggable("Phase10",android.util.Log.DEBUG))
+                android.util.Log.d("Phase10","tex dt="+(now-last)+" now="+now);
+        }
+        last=now;
+    }
     private static JSONObject stats(ArrayList<Double> values)throws JSONException{
         JSONObject o=new JSONObject();o.put("count",values.size());if(values.isEmpty())return o;Collections.sort(values);
         double sum=0;int over50=0;for(double x:values){sum+=x;if(x>50)over50++;}

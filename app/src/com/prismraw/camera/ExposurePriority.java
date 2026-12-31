@@ -16,8 +16,9 @@ final class ExposurePriority {
     // so a fixed sensor gain is retained on cameras with post-RAW control.
     static final class Preview {
         final int iso,boost;
-        final long time;
+        final long time,frameNs;
         Preview(int gain,long ns,double assist,long minTime,int maxIso,int maxBoost) {
+            frameNs=0;
             double desired=ns*assist;
             time=Math.min(Math.max(minTime,AutoExposure.PREVIEW_NS),Math.round(desired));
             double ratio=desired/time;
@@ -25,10 +26,20 @@ final class ExposurePriority {
             boost=(int)Math.max(100,Math.min(maxBoost,Math.round(ratio*100*gain/iso)));
         }
 
-        boolean matches(int deliveredIso,long deliveredTime,int deliveredBoost) {
+        Preview(int iso,long time,int boost,long frameNs) {
+            this.iso=iso;
+            this.time=time;
+            this.boost=boost;
+            this.frameNs=frameNs;
+        }
+
+        boolean matchesSensor(int deliveredIso,long deliveredTime) {
             return Math.abs(deliveredIso-iso)<=Math.max(2,iso*.04) &&
-                    Math.abs(deliveredTime-time)<=Math.max(50000,time*.04) &&
-                    Math.abs(deliveredBoost-boost)<=Math.max(2,boost*.03);
+                    Math.abs(deliveredTime-time)<=Math.max(50000,time*.04);
+        }
+
+        boolean matches(int deliveredIso,long deliveredTime,int deliveredBoost) {
+            return matchesSensor(deliveredIso,deliveredTime) && Math.abs(deliveredBoost-boost)<=Math.max(2,boost*.03);
         }
     }
 
@@ -66,12 +77,20 @@ final class ExposurePriority {
     }
 
     static double correction(int[] pixels,double reference,double ev,ExposureMetering mode) {
-        double change=ev+2.2*Math.log(reference/brightness(pixels))/Math.log(2);
+        return correction(pixels,reference,ev,mode,1);
+    }
+
+    // A gain-limited finder can look safe even when the longer still would clip.
+    // Project both the average and the peak back to the still exposure. Never
+    // relax the highlight guard on the strength of a brighter finder.
+    static double correction(int[] pixels,double reference,double ev,ExposureMetering mode,double previewRatio) {
+        double shift=Math.log(previewRatio)/Math.log(2);
+        double change=ev+shift+2.2*Math.log(reference/brightness(pixels))/Math.log(2);
         if (mode!=ExposureMetering.STANDARD) {
             int peak=0;
             for (int p:pixels) peak=Math.max(peak,Math.max((p>>16)&255,Math.max((p>>8)&255,p&255)));
             double limit=mode==ExposureMetering.STRICT ? 224 : 244;
-            change=Math.min(change,2.2*Math.log(limit/Math.max(1,peak))/Math.log(2));
+            change=Math.min(change,Math.min(0,shift)+2.2*Math.log(limit/Math.max(1,peak))/Math.log(2));
         }
         return Math.abs(change)<.075 ? 0 : Math.max(-2,Math.min(2,.7*change));
     }

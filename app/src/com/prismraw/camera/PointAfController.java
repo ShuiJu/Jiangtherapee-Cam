@@ -27,14 +27,23 @@ final class PointAfController {
         // the center crop between the sensor crop region and preview stream.
         static Region fromTap(int left, int top, int right, int bottom,
                               float x, float y, float previewAspect) {
-            if (left < 0 || top < 0 || right <= left || bottom <= top
+            return fromTap(left,top,right,bottom,x,y,previewAspect,.12f);
+        }
+
+        static Region centered(int left,int top,int right,int bottom,float aspect,float fraction) {
+            return fromTap(left,top,right,bottom,.5f,.5f,aspect,fraction);
+        }
+
+        static Region fromTap(int left,int top,int right,int bottom,
+                              float x,float y,float previewAspect,float fraction) {
+            if (!(fraction>0 && fraction<=1) || left < 0 || top < 0 || right <= left || bottom <= top
                     || !(x >= 0 && x <= 1 && y >= 0 && y <= 1)
                     || !Float.isFinite(previewAspect) || previewAspect <= 0)
                 throw new IllegalArgumentException("Invalid AF crop or tap coordinates");
             double w = right - left, h = bottom - top;
             double visibleW = Math.min(w, h * previewAspect);
             double visibleH = Math.min(h, w / previewAspect);
-            int size = Math.max(1, (int) Math.round(Math.min(visibleW, visibleH) * .12));
+            int size = Math.max(1, (int) Math.round(Math.min(visibleW, visibleH) * (double)fraction));
             int dx = (int) Math.round((w - size) / 2 + (x - .5) * visibleW);
             int dy = (int) Math.round((h - size) / 2 + (y - .5) * visibleH);
             return new Region(left + Math.max(0, Math.min(right - left - size, dx)),
@@ -108,6 +117,12 @@ final class PointAfController {
         state = State.UNFOCUSED;
         converged = null;
         return true;
+    }
+
+    // A single shutter follows the live point even while scanning. Keep AF-C and
+    // its region on the still request, without pinning a stale focus distance.
+    Capture tracking() {
+        return current!=null && current.continuous() ? new Capture(current,null) : null;
     }
 
     Capture snapshot(boolean canSetDistance) {
