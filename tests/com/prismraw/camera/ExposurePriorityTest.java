@@ -8,7 +8,41 @@ public final class ExposurePriorityTest {
         assert a.shutterNs==time && a.iso==iso : a.shutterNs+" "+a.iso;
     }
 
+    private static void softwareAuto() {
+        AutoBoost check=new AutoBoost();
+        for (int i=0;i<10;i++) {
+            assert !check.observe(true,100,100);
+            assert !check.observe(true,100,null);
+            assert !check.observe(true,null,222);
+            assert !check.observe(true,222,222);
+            assert !check.observe(false,100,222);
+        }
+        for (int i=0;i<5;i++) assert !check.observe(true,100,222);
+        assert !check.observe(true,100,100);
+        for (int i=0;i<5;i++) assert !check.observe(true,100,240);
+        assert check.observe(true,100,222);
+        check.reset();
+        assert !check.observe(true,100,222);
+
+        // NX737J 74 mm: pay for the metered product at the sensor, including
+        // when 1/16 s at maximum ISO would make the finder too dark.
+        double meter=neutral(1550,33_113_277,222,0);
+        for (int ev:new int[]{-1,0}) {
+            AutoExposure target=solve(AUTO,100,1,0,meter,ev,73_341,30_000_000_000L,100,1594);
+            assert target.iso==100 && target.shutterNs==Math.round(meter*Math.pow(2,ev)/100);
+            Preview p=autoPreview(target.iso,target.shutterNs,73_341,1594);
+            assert p.boost==100 && p.iso<=1594 && p.frameNs==0;
+            assert (p.time>AutoExposure.PREVIEW_NS)==(ev==0);
+            assert Math.abs(p.iso*(double)p.time/(target.iso*(double)target.shutterNs)-1)<.001;
+        }
+        Preview bright=autoPreview(100,4_000_000,73_341,1594);
+        assert bright.iso==100 && bright.time==4_000_000 && bright.boost==100;
+        Preview dark=autoPreview(1594,30_000_000_000L,73_341,1594);
+        assert dark.iso==1594 && dark.time==125_000_000 && dark.boost==100;
+    }
+
     public static void main(String[] args) {
+        softwareAuto();
         long max=30_000_000_000L;
         assert AutoExposure.manualLimit(101_385_007_252L)==max;
         assert AutoExposure.manualLimit(max)==max;

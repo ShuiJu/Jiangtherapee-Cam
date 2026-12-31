@@ -2,8 +2,8 @@
 
 基于 [y-g-jiang/Jiangtherapee-Cam](https://github.com/y-g-jiang/Jiangtherapee-Cam) 上游 `main` 分支 **`v11.3`**（提交 **`05d54f0`**，`05d54f038731e1a9a66122ddec47283c2962dfea`，原版 JCam 11.3 / `versionCode 83`，原版 APK SHA-256 `21af2d0e9b127c621ba55b81931ef544138d707f6920ed68c7877998fbe797cc`）分叉改造的个人维护版本。
 
-- **最新发行**：[JCAM v0.2 Release](https://github.com/ShuiJu/Jiangtherapee-Cam/releases/tag/v0.2)（Android 10+ ARM64，`versionName = "0.2"`，`versionCode = 85`，包名保留 `com.jcam.camera.beta`）
-- **APK 校验**：`JCAM-0.2.apk`（`573,750,892` 字节），SHA-256 `5b337d972aee679fdf570e7a3b8f83dfd2e3632196841d1e9a054ec0109c2d96`（开发签名；同签名版本可覆盖安装保留数据，首次从上游原版迁移请先备份）
+- **最新发行**：[JCAM v0.2.1 Release](https://github.com/ShuiJu/Jiangtherapee-Cam/releases/tag/v0.2.1)（Android 10+ ARM64，`versionName = "0.2.1"`，`versionCode = 86`，包名保留 `com.jcam.camera.beta`）
+- **APK 校验**：`JCAM-0.2.1.apk`（`573,750,892` 字节），SHA-256 `8693c987c9f93d6cd85c03c233ddfdb3b106d7e1be68ac2f2ecc71e197ba73cb`（开发签名；同签名版本可覆盖安装保留数据，首次从上游原版迁移请先备份）
 - **主要测试机型**：Sony Xperia XQ-CQ72（Android 14 / API 34，8 GB RAM，120 Hz，17 / 25 / 62 mm）、Nubia Z70S Ultra / NX737J（Android 16 / API 36，15.5 GB RAM，144 Hz，SM8750，13 / 36 / 74 mm）。其他机型按运行时能力自动探测，不设硬编码机型白名单。
 
 仓库只存放源码、测试与文档；模型权重、设备推理缓存和签名私钥不随仓库分发。
@@ -11,6 +11,14 @@
 ## 致谢与上游溯源
 
 本分支的相机客户端、N7/Nano、Night、JTL、M9 以及早期 PR #3 相关功能设计均源于原作者 **[y-g-jiang](https://github.com/y-g-jiang/Jiangtherapee-Cam)**，仓库原有目录结构与组件声明均予保留。
+
+## 0.2.1 修复与改进
+
+- **修复锁定 ISO / 高光保护 / 外部引闪下的校准与滤镜快照**：在 `RawTransaction.single()` 与 `FlashCapture.publish()` 补齐 `CaptureColor.snapshot()`，确保锁定 ISO、高光优先、严格高光保护及外部引闪单帧拍摄时，镜头色彩校准 / XMP 预设与「直出 JPEG 滤镜」开关均正常生效。
+- **新增「真实曝光」开关（默认关闭）**：开启时取消单帧 `A` 模式 `1/f` 安全快门上限并关闭预览数码增益（HAL 在 `AE_MODE_ON` 下无视 `boost=100` 时自动切入软件 `A` 测光，Nubia 74 mm 预览/成片曝光比 `2.22× -> 0.9724×`）；关闭时保留 `1/f` 安全快门防糊，并对直出 JPEG 自动补回欠曝亮度（RAW DNG 逐字节不动）：
+  - `s5m2x` 先由 `captureMeter` 补光再仅补差值 `residualEv`（Nubia 74 mm `77.84 -> 101.06`，`p99=229.0`）；
+  - 光谱胶片（`Portra 400` 等）在 `filmInput` 线性 ProPhoto 矩阵乘以 `2^boostEv`（`41.75 -> 103.12`，`p99=213.0`）；
+  - 绿色黑白叠加至 `recipe.exposureEv`。
 
 ## 命名与入口清理（0.2）
 

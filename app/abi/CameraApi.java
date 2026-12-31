@@ -68,7 +68,7 @@ class CameraNdkCatalog { static class Entry {} }
 class DualGainProfile {}
 class CameraProfile { DualGainProfile dualGain; }
 class CaptureStyles {
-    static class Shot { int style,stock; ColorCalibration calibration; boolean skipFilter; }
+    static class Shot { int style,stock; ColorCalibration calibration; boolean skipFilter; double jpegBoostEv; }
     static native String instantPreset(int style);
 }
 class CameraCatalog {

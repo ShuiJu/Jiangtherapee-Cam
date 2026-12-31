@@ -28,9 +28,13 @@ final class CaptureColor {
         recipe.mode=DirectJpegLook.mode(shot.style,shot.skipFilter);
         if (recipe.mode==3) recipe.filmStock=shot.stock;
         recipe.captureCalibration=shot.calibration;
+        recipe.jpegBoostEv=shot.jpegBoostEv;
         if (shot.calibration!=null && recipe.mode!=0) recipe.exposureEv=shot.calibration.exposureEv;
+        if (shot.jpegBoostEv>0 && recipe.mode==2)
+            recipe.exposureEv=Math.max(-5,Math.min(5,recipe.exposureEv+shot.jpegBoostEv));
         Log.i("JCamColor","mode="+recipe.mode+" stock="+recipe.filmStock+" calibration="+
-                (shot.calibration==null?"off":shot.calibration.source));
+                (shot.calibration==null?"off":shot.calibration.source)+
+                (shot.jpegBoostEv>0?String.format(java.util.Locale.US," boostEv=%.2f",shot.jpegBoostEv):""));
     }
 
     private static double[][] rows(double[] v) {
@@ -42,20 +46,49 @@ final class CaptureColor {
         return flat(product(rows(p.matrix()),rows(camera)));
     }
     static double[] filmInput(EditRecipe r,double[] prophoto) {
+        if (r.mode!=3) return prophoto;
+        double[] out=prophoto;
         ColorCalibration p=r.captureCalibration;
-        if (r.mode!=3 || p==null || p.matrix()==null) return prophoto;
-        double[][] srgb=rows(toSrgb());
-        return flat(product(ColorMath.inverse(srgb),product(rows(p.matrix()),product(srgb,rows(prophoto)))));
+        if (p!=null && p.matrix()!=null) {
+            double[][] srgb=rows(toSrgb());
+            out=flat(product(ColorMath.inverse(srgb),product(rows(p.matrix()),product(srgb,rows(out)))));
+        }
+        if (r.jpegBoostEv>0 && Double.isFinite(r.jpegBoostEv)) {
+            double gain=Math.pow(2,Math.min(3.5,r.jpegBoostEv));
+            double[] scaled=out.clone();
+            for (int i=0;i<scaled.length;i++) scaled[i]*=gain;
+            return scaled;
+        }
+        return out;
     }
-    static void finish(EditRecipe r,Bitmap bitmap) {
+    static double residualEv(int mode,double boostEv,double appliedEv) {
+        if (mode!=0 || !(boostEv>0) || !Double.isFinite(boostEv)) return 0;
+        double base=Double.isFinite(appliedEv) ? appliedEv : 0;
+        return Math.max(0,Math.min(2.0,boostEv-base));
+    }
+    static void finish(EditRecipe r,Bitmap bitmap,float appliedEv) {
+        double boost=residualEv(r.mode,r.jpegBoostEv,appliedEv);
         ColorCalibration p=r.captureCalibration;
-        if (p==null) return;
+        if (p==null) {
+            if (boost>0) {
+                Log.i("JCamColor",String.format(java.util.Locale.US,"JPEG residual boostEv=%.2f",boost));
+                apply(new ColorCalibration(ColorCalibration.Source.XMP,"JPEG boost",0,true,boost,0,new double[24],null,0,0),bitmap);
+            }
+            return;
+        }
         // Native film uses the scene matrix and exposure before spectral simulation.
         // The non-linear, display-referred XMP sliders run on the resulting sRGB.
         if (r.mode!=0) p=p.residual();
         else if (p.matrix()!=null) p=new ColorCalibration(p.source,p.label,p.timestamp,true,
-                p.exposureEv,0,new double[24],null,0,0);
+                boost+p.exposureEv,0,new double[24],null,0,0);
+        else if (boost>0) p=new ColorCalibration(p.source,p.label,p.timestamp,true,
+                p.exposureEv+boost,p.blacks,hslOf(p),null,p.before,p.after);
         apply(p,bitmap);
+    }
+    private static double[] hslOf(ColorCalibration p) {
+        double[] hsl=new double[24];
+        for (int i=0;i<24;i++) hsl[i]=p.adjustment(i);
+        return hsl;
     }
     private static ColorCalibration last;
     private static DirectJpegLook cached;

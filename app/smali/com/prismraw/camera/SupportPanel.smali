@@ -654,7 +654,7 @@
 
     move-result-object v0
 
-    const-string v1, "JCAM 0.2"
+    const-string v1, "JCAM 0.2.1"
 
     const/16 v2, 0xc
 

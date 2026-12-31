@@ -12,8 +12,32 @@ final class ExposurePriority {
         return iso*(double)time*(boost/100.0)/Math.pow(2,appliedEv);
     }
 
-    // Only the repeating stream trades integration time for gain. Prefer ISP boost
-    // so a fixed sensor gain is retained on cameras with post-RAW control.
+    // Camera2 AE can override a unity post-RAW request. Ignore transient frames
+    // and stale requests while the HAL is settling after a control change.
+    static final class AutoBoost {
+        private int consecutive;
+
+        void reset() { consecutive=0; }
+
+        boolean observe(boolean eligible,Integer requested,Integer delivered) {
+            if (!eligible || !Integer.valueOf(100).equals(requested) || delivered==null || delivered<=100) {
+                reset();
+                return false;
+            }
+            return ++consecutive>=6;
+        }
+    }
+
+    // Keep the usual 1/16 s finder until sensor ISO runs out. In single-frame
+    // A, allow one more stop of integration before showing the limited finder.
+    static Preview autoPreview(int iso,long ns,long minTime,int maxIso) {
+        long needed=Math.round(iso*(double)ns/maxIso);
+        if (needed>Math.max(minTime,AutoExposure.PREVIEW_NS))
+            return new Preview(maxIso,Math.min(needed,Math.max(minTime,2*AutoExposure.PREVIEW_NS)),100,0);
+        return new Preview(iso,ns,1,minTime,maxIso,100);
+    }
+
+    // Only the repeating stream trades integration time for gain.
     static final class Preview {
         final int iso,boost;
         final long time,frameNs;

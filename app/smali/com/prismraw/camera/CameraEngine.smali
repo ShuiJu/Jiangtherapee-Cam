@@ -2120,7 +2120,7 @@
 
     move-result-object p1
 
-    const-string p2, " limitNs="
+    const-string p2, " handheldReferenceNs="
 
     invoke-virtual {p1, p2}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
 
@@ -8867,15 +8867,35 @@
 
     iget-object v5, p0, Lcom/prismraw/camera/CameraEngine;->lens:Lcom/prismraw/camera/CameraEngine$Lens;
 
+    if-eqz p1, :cond_single
+
     invoke-virtual {v5}, Lcom/prismraw/camera/CameraEngine$Lens;->autoShutterLimitNs()J
 
     move-result-wide v5
 
-    if-eqz p1, :cond_0
-
     iget-boolean v7, p0, Lcom/prismraw/camera/CameraEngine;->night602:Z
 
     invoke-static {v5, v6, v7}, Lcom/prismraw/camera/NightNet;->limit(JZ)J
+
+    move-result-wide v5
+
+    goto :cond_0
+
+    :cond_single
+    invoke-static {p0}, Lcom/prismraw/camera/LiveExposure;->trueExposure(Lcom/prismraw/camera/CameraEngine;)Z
+
+    move-result v7
+
+    if-eqz v7, :cond_handheld
+
+    invoke-virtual {v5}, Lcom/prismraw/camera/CameraEngine$Lens;->maxShutter()J
+
+    move-result-wide v5
+
+    goto :cond_0
+
+    :cond_handheld
+    invoke-virtual {v5}, Lcom/prismraw/camera/CameraEngine$Lens;->autoShutterLimitNs()J
 
     move-result-wide v5
 

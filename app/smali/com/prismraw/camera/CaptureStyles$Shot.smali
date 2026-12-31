@@ -25,6 +25,8 @@
 
 .field skipFilter:Z
 
+.field jpegBoostEv:D
+
 
 # direct methods
 .method constructor <init>(IILjava/lang/String;)V

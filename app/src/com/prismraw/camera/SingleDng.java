@@ -149,6 +149,9 @@ final class SingleDng {
         style=e.captureStyle;
         preset=ndk==null ? CaptureStyles.instantPreset(style.style) : null;
         Rational step=lens.sensor(CONTROL_AE_COMPENSATION_STEP);
+        Integer actualIso=ndk==null ? result.get(CaptureResult.SENSOR_SENSITIVITY) : Integer.valueOf(ndk.iso);
+        Long actualNs=ndk==null ? result.get(CaptureResult.SENSOR_EXPOSURE_TIME) : Long.valueOf(ndk.exposureNs);
+        style.jpegBoostEv=actualIso!=null && actualNs!=null ? LiveExposure.jpegBoostEv(e,actualIso,actualNs) : 0;
         ev=e.manual ? Double.NaN : step!=null && step.isFinite() ? e.ev*step.doubleValue() : 0;
         w=image.getWidth(); h=image.getHeight(); angle=e.powerOrientation();
         Long timestamp=ndk==null ? result.get(CaptureResult.SENSOR_TIMESTAMP) : Long.valueOf(ndk.timestamp);

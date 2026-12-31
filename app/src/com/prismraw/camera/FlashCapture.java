@@ -456,6 +456,7 @@ final class FlashCapture {
                 if (frame.closed || !owns(s)) { fail(accepted,"已取消保存"); return; }
                 try {
                     e.captureStyle=style;
+                    CaptureColor.snapshot(e,style);
                     e.pendingResult=s.result;
                     Processing.single(e);
                     if (!Processing.writing(e)) { fail(accepted,"无法开始写入"); return; }

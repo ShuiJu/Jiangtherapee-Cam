@@ -422,6 +422,7 @@ final class PowerPanel {
         ShutterInput.cancel(a);
         dismissCrop();
         PreviewPolicy.load(a,prefs);
+        LiveExposure.load(a,prefs);
         flash.routeChanged();
         planRefusal=null;
         CameraPower p=a.engine.power;
@@ -664,6 +665,7 @@ final class PowerPanel {
 
     private void previewOptions(LinearLayout body) {
         LinearLayout card=section(body,"取景与快门 · 实验性");
+        Switch trueExp=toggle(card,"真实曝光",prefs.getBoolean(LiveExposure.TRUE_EXPOSURE,false));
         Switch fast=toggle(card,"60 FPS 取景",prefs.getBoolean(PreviewPolicy.FAST,false));
         Switch smooth=toggle(card,"关闭曝光预览",prefs.getBoolean(PreviewPolicy.SMOOTH,false));
         Switch ring=toggle(card,"单帧 RAW 零延迟快门",prefs.getBoolean(PreviewPolicy.ZSL,false));
@@ -677,9 +679,14 @@ final class PowerPanel {
             String rate=!supported ? "当前镜头或输出不支持 60 FPS。" :
                     "手动曝光超过 16.7 ms 时降至 30 FPS。"+
                     (fastRaw ? "" : "60 FPS 取景时暂停零延迟快门。");
-            note.setText(rate+"\n关闭曝光预览会停用零延迟快门。Nano 和 Night 仅在就绪后可拍摄。");
+            note.setText("真实曝光开启时取消单帧 A 安全快门上限并关闭预览数码增益；关闭后保留 1/f 安全快门，并对直出 JPEG 自动补回欠曝亮度（不动 RAW）。\n"+
+                    rate+"\n关闭曝光预览会停用零延迟快门。Nano 和 Night 仅在就绪后可拍摄。");
         };
         refresh.run();
+        trueExp.setOnCheckedChangeListener((v,on)->{
+            prefs.edit().putBoolean(LiveExposure.TRUE_EXPOSURE,on).apply();
+            LiveExposure.load(a,prefs);
+        });
         fast.setOnCheckedChangeListener((v,on)->{
             prefs.edit().putBoolean(PreviewPolicy.FAST,on).apply();
             refresh.run();
@@ -884,6 +891,7 @@ final class PowerPanel {
             isoPanel=null;
             sheet=null;
             PreviewPolicy.load(a,prefs);
+            LiveExposure.load(a,prefs);
         });
         dialog.show();
         Window w=dialog.getWindow();

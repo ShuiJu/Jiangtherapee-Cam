@@ -100,7 +100,9 @@ final class RawRing {
                 e.focusHold==null && e.shotAfterFocus==null && e.repeating!=null &&
                 e.reader==reader && e.previewSurface==preview && preview!=null && preview.isValid() &&
                 e.output==opened.output && e.activeStream==opened.stream && e.discardedYuv==null &&
-                (e.manual ? e.exposureLocks==ExposurePriority.MANUAL && e.exposure>0 &&
+                // Software A submits an explicit pair too. Keep all the same
+                // request, readback and freshness checks as a manual pair.
+                (e.manual ? (e.exposureLocks==ExposurePriority.MANUAL || e.exposureLocks==ExposurePriority.AUTO) && e.exposure>0 &&
                         e.exposure<=RawRingSlot.MAX_EXPOSURE_NS : e.exposureLocks==ExposurePriority.AUTO);
     }
 

@@ -1222,7 +1222,7 @@
     .line 86
     :goto_7
     :try_start_3
-    invoke-static {v0, v8}, Lcom/prismraw/camera/CaptureColor;->finish(Lcom/prismraw/camera/EditRecipe;Landroid/graphics/Bitmap;)V
+    invoke-static {v0, v8, v9}, Lcom/prismraw/camera/CaptureColor;->finish(Lcom/prismraw/camera/EditRecipe;Landroid/graphics/Bitmap;F)V
     const-string v10, "jcam-export-"
 
     iget-object v15, v1, Lcom/prismraw/camera/RawRenderPipeline;->context:Landroid/content/Context;

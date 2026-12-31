@@ -30,9 +30,9 @@ final class RawTransaction implements MeteredCapture.Listener {
     private final long recordedMs=System.currentTimeMillis();
     private boolean logged;
 
-    private static long shutterLimit(CameraEngine.Lens lens,int mode,boolean manual) {
-        // Match CameraEngine.nanoAutoExposure's seed. Night allows twice the handheld time.
-        return manual ? lens.maxShutter() : NightNet.limit(lens.autoShutterLimitNs(),mode==11);
+    private static long shutterLimit(CameraEngine.Lens lens,int mode,boolean manual,boolean trueExposure) {
+        // Match CameraEngine.nanoAutoExposure's seed. Single-frame A drops 1/f when True Exposure is on.
+        return manual || mode==0 && trueExposure ? lens.maxShutter() : NightNet.limit(lens.autoShutterLimitNs(),mode==11);
     }
 
     static String problem(Opened o, ExposureMetering.Options options,int mode,boolean manual) {
@@ -41,7 +41,7 @@ final class RawTransaction implements MeteredCapture.Listener {
         CameraCharacteristics camera=o.lens.characteristics;
         MeteredCapture.Limits limits=null;
         if (camera!=null) try {
-            limits=Camera2Metering.limits(camera,shutterLimit(o.lens,mode,manual));
+            limits=Camera2Metering.limits(camera,shutterLimit(o.lens,mode,manual,false));
         } catch (RuntimeException ignored) {}
         String reason=CameraAdvice.blocked(options,mode,manual && !options.forceBaseIso,o.jpeg,o.session!=null,
                 PowerInventory.path(o.stream,o.output),limits!=null && o.lens.manual(),
@@ -59,6 +59,7 @@ final class RawTransaction implements MeteredCapture.Listener {
         if (e.power.shotOptions==null || !CameraAdvice.active(e.power.shotOptions)) return false;
         if (e.power.single!=null) e.power.single.stage(ProcessingModel.Stage.PROBE);
         e.captureStyle=style;
+        CaptureColor.snapshot(e,style);
         return start(e,0,false,false,0);
     }
 
@@ -77,7 +78,8 @@ final class RawTransaction implements MeteredCapture.Listener {
             return true;
         }
         try {
-            MeteredCapture.Limits limits=Camera2Metering.limits(e.lens.characteristics,shutterLimit(e.lens,mode,e.manual));
+            MeteredCapture.Limits limits=Camera2Metering.limits(e.lens.characteristics,
+                    shutterLimit(e.lens,mode,e.manual,LiveExposure.trueExposure(e)));
             AutoExposure seed=e.manual ? new AutoExposure(e.exposure,e.iso) : e.powerExposure(count);
             int locks=e.exposureLocks;
             if (o.forceBaseIso) {

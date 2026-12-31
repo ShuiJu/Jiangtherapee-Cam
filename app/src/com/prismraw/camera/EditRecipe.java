@@ -17,6 +17,7 @@ final class EditRecipe {
     }
     // Only set for a direct capture. Never serialized into an editor recipe.
     ColorCalibration captureCalibration;
+    double jpegBoostEv;
     boolean asShotWhiteBalance=true;
     int decoder=RawDecoder.AMAZE;int mode=0;double filmStrength=1;
     int filmStock=0;double grain=0.35,halation=0.5;boolean scanFilm=false;
