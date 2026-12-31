@@ -243,7 +243,9 @@
 
     invoke-direct/range {v1 .. v7}, Lcom/prismraw/camera/RawRenderPipeline$$ExternalSyntheticLambda10;-><init>(Lcom/prismraw/camera/RawStore$Saved;Lcom/prismraw/camera/EditRecipe;Ljava/lang/String;DLcom/prismraw/camera/RenderPipeline$Callback;)V
 
-    invoke-static {p0, v8}, Lcom/prismraw/camera/SingleDng;->postJpeg(Landroid/os/Handler;Ljava/lang/Runnable;)V
+    sget-object v1, Lcom/prismraw/camera/RawRenderPipeline;->capturePipeline:Lcom/prismraw/camera/RawRenderPipeline;
+    iget-object v1, v1, Lcom/prismraw/camera/RawRenderPipeline;->context:Landroid/content/Context;
+    invoke-static {p0, v8, v1}, Lcom/prismraw/camera/SingleDng;->postJpeg(Landroid/os/Handler;Ljava/lang/Runnable;Landroid/content/Context;)V
     :try_end_0
     .catchall {:try_start_0 .. :try_end_0} :catchall_0
 
@@ -662,7 +664,8 @@
     move-result-object v2
 
     :goto_6
-    move-object v3, v2
+    invoke-static {v1, v2}, Lcom/prismraw/camera/CaptureColor;->filmInput(Lcom/prismraw/camera/EditRecipe;[D)[D
+    move-result-object v3
 
     .line 33
     iget v2, v1, Lcom/prismraw/camera/EditRecipe;->mode:I
@@ -1181,6 +1184,9 @@
     invoke-static {v15, v0}, Lcom/prismraw/camera/DngColor;->cameraToSrgb(Lorg/json/JSONObject;Lcom/prismraw/camera/EditRecipe;)[D
 
     move-result-object v19
+    move-object/from16 v15, v19
+    invoke-static {v0, v15}, Lcom/prismraw/camera/CaptureColor;->fastInput(Lcom/prismraw/camera/EditRecipe;[D)[D
+    move-result-object v19
 
     move-wide/from16 v16, v9
 
@@ -1216,6 +1222,7 @@
     .line 86
     :goto_7
     :try_start_3
+    invoke-static {v0, v8}, Lcom/prismraw/camera/CaptureColor;->finish(Lcom/prismraw/camera/EditRecipe;Landroid/graphics/Bitmap;)V
     const-string v10, "jcam-export-"
 
     iget-object v15, v1, Lcom/prismraw/camera/RawRenderPipeline;->context:Landroid/content/Context;

@@ -34,16 +34,22 @@ final class SingleDng {
     // backlog at admission as well, without discarding any accepted JPEG exports.
     private static final AtomicInteger renders=new AtomicInteger();
     static boolean rendering() { return renders.get()>0; }
-    static void postJpeg(Handler renderer,Runnable export) {
+    static void postJpeg(Handler renderer,Runnable export,Context context) {
+        String id="jpeg-"+UUID.randomUUID();
+        ProcessingService.begin(context.getApplicationContext(),id,ProcessingModel.Kind.JPEG);
         renders.incrementAndGet();
         ShutterProgress.changed();
         boolean accepted=false;
         try {
             accepted=renderer.post(()->{
                 try { export.run(); }
-                finally { renders.decrementAndGet(); }
+                finally { finishRender(id); }
             });
-        } finally { if (!accepted) renders.decrementAndGet(); }
+        } finally { if (!accepted) finishRender(id); }
+    }
+    private static void finishRender(String id) {
+        renders.decrementAndGet();
+        ProcessingService.finish(id);
     }
 
     // Main-thread shutter dispatch and the actual setEnabled transition, on the sensor clock.
@@ -279,7 +285,7 @@ final class SingleDng {
             if (!published) resolver.delete(uri,null,null);
         }
         mark("published");
-        SavedRaw.published(preview,saved);
+        SavedRaw.published(preview,saved,style.calibration);
         mark("saved");
         try {
             Log.i("JCamCapture","SAVED "+saveSummary(data));

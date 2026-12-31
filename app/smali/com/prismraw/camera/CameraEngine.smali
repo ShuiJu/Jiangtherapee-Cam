@@ -2785,6 +2785,7 @@
 
     .line 1396
     iput-object p1, p0, Lcom/prismraw/camera/CameraEngine;->captureStyle:Lcom/prismraw/camera/CaptureStyles$Shot;
+    invoke-static {p0, p1}, Lcom/prismraw/camera/CaptureColor;->snapshot(Lcom/prismraw/camera/CameraEngine;Lcom/prismraw/camera/CaptureStyles$Shot;)V
 
     .line 1397
     iget-wide v0, p0, Lcom/prismraw/camera/CameraEngine;->ndkNewestFrameTimestamp:J
@@ -2938,6 +2939,7 @@
 
     .line 2265
     iput-object p1, p0, Lcom/prismraw/camera/CameraEngine;->captureStyle:Lcom/prismraw/camera/CaptureStyles$Shot;
+    invoke-static {p0, p1}, Lcom/prismraw/camera/CaptureColor;->snapshot(Lcom/prismraw/camera/CameraEngine;Lcom/prismraw/camera/CaptureStyles$Shot;)V
 
     .line 2267
     :try_start_0

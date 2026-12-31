@@ -52,11 +52,14 @@ final class N7CaptureDiagnostics {
     private final long started = SystemClock.elapsedRealtime();
     ProcessingModel.Job task;
     private CameraEngine owner;
+    private ColorCalibration calibration;
+    void calibrate(android.graphics.Bitmap bitmap) { CaptureColor.apply(calibration,bitmap); }
     private BurstArm arm;
     boolean preCancelled;
 
     void track(CameraEngine engine) {
         owner=engine;
+        calibration=CaptureColor.active(engine);
         arm=engine.power.burstArm;
         task=Processing.begin(context,engine.night602 ? ProcessingModel.Kind.NIGHT :
                 ProcessingModel.Kind.NANO,ProcessingModel.Stage.PROBE,policy);

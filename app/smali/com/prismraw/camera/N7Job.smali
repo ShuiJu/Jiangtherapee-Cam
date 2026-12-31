@@ -3537,6 +3537,7 @@
     goto/16 :jpeg_stage_done
 
     :encode_full_jpeg
+    invoke-virtual {v6, v9}, Lcom/prismraw/camera/N7CaptureDiagnostics;->calibrate(Landroid/graphics/Bitmap;)V
     const/16 v3, 0x5f
     invoke-static {v9, v7, v3}, Lcom/prismraw/camera/N7Job;->encodeJpeg(Landroid/graphics/Bitmap;Ljava/io/File;I)V
 

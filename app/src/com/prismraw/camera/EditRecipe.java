@@ -15,6 +15,8 @@ final class EditRecipe {
         for(int i=0;i<4;i++){float[] c=curves[i].coefficients();for(int j=0;j<24;j++)values[24*i+j]=c[j];}
         return values;
     }
+    // Only set for a direct capture. Never serialized into an editor recipe.
+    ColorCalibration captureCalibration;
     boolean asShotWhiteBalance=true;
     int decoder=RawDecoder.AMAZE;int mode=0;double filmStrength=1;
     int filmStock=0;double grain=0.35,halation=0.5;boolean scanFilm=false;

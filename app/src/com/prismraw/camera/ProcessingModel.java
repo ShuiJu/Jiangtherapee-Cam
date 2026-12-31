@@ -7,7 +7,7 @@ import java.util.function.LongSupplier;
 final class ProcessingModel {
     enum Kind {
         RAW("单帧 RAW"), NANO("多帧超分辨率"), NIGHT("多帧夜景"), EXPORT("调色导出"),
-        SETUP("多帧准备"), BURST("多帧拍摄");
+        SETUP("多帧准备"), BURST("多帧拍摄"), JPEG("直出 JPEG");
         final String text;
         Kind(String text) { this.text=text; }
     }

@@ -21,6 +21,10 @@
 
 .field final style:I
 
+.field calibration:Lcom/prismraw/camera/ColorCalibration;
+
+.field skipFilter:Z
+
 
 # direct methods
 .method constructor <init>(IILjava/lang/String;)V
@@ -45,45 +49,9 @@
 
 # virtual methods
 .method jpegRecipe()Lcom/prismraw/camera/EditRecipe;
-    .locals 3
-
-    .line 41
+    .locals 1
     new-instance v0, Lcom/prismraw/camera/EditRecipe;
-
     invoke-direct {v0}, Lcom/prismraw/camera/EditRecipe;-><init>()V
-
-    .line 42
-    iget v1, p0, Lcom/prismraw/camera/CaptureStyles$Shot;->style:I
-
-    const/4 v2, 0x1
-
-    if-ne v1, v2, :cond_0
-
-    .line 43
-    const/4 v1, 0x3
-
-    iput v1, v0, Lcom/prismraw/camera/EditRecipe;->mode:I
-
-    .line 44
-    iget v1, p0, Lcom/prismraw/camera/CaptureStyles$Shot;->stock:I
-
-    iput v1, v0, Lcom/prismraw/camera/EditRecipe;->filmStock:I
-
-    goto :goto_0
-
-    .line 45
-    :cond_0
-    iget v1, p0, Lcom/prismraw/camera/CaptureStyles$Shot;->style:I
-
-    const/4 v2, 0x2
-
-    if-ne v1, v2, :cond_1
-
-    .line 46
-    iput v2, v0, Lcom/prismraw/camera/EditRecipe;->mode:I
-
-    .line 48
-    :cond_1
-    :goto_0
+    invoke-static {p0, v0}, Lcom/prismraw/camera/CaptureColor;->prepare(Lcom/prismraw/camera/CaptureStyles$Shot;Lcom/prismraw/camera/EditRecipe;)V
     return-object v0
 .end method

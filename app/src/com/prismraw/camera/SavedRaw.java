@@ -106,10 +106,15 @@ final class SavedRaw {
     }
 
     static void published(SavedRaw out,RawStore.Saved saved) {
+        published(out,saved,null);
+    }
+
+    static void published(SavedRaw out,RawStore.Saved saved,ColorCalibration calibration) {
         if (out==null) return;
         try {
             saved.metadata.put("activePhotosites",out.coverage.samples).put("clippedPhotosites",out.coverage.clipped);
             if (out.pixels==null) return;
+            if (calibration!=null) CaptureColor.lookup(calibration).apply(out.pixels,out.pixels.length);
             Bitmap proxy=Bitmap.createBitmap(out.pixels,out.width,out.height,Bitmap.Config.ARGB_8888);
             GalleryThumbnails.remember(saved.uri,N7DngPreview.orient(proxy,out.orientation));
         } catch (JSONException | RuntimeException | OutOfMemoryError unavailable) {

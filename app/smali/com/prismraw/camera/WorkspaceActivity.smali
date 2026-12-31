@@ -160,7 +160,7 @@
 
     const v1, -0xe6dedb
 
-    const-string v2, "JCam 11.3"
+    const-string v2, "JCAM"
 
     invoke-static {p0, v2, v0, v1}, Lcom/prismraw/camera/Ui;->title(Landroid/content/Context;Ljava/lang/String;II)Landroid/widget/TextView;
 
@@ -495,7 +495,7 @@
 
     invoke-virtual {v0, v2}, Landroid/widget/LinearLayout;->setBackground(Landroid/graphics/drawable/Drawable;)V
 
-    const-string v2, "JCam 11.3 MEMBERSHIP"
+    const-string v2, "JCAM"
 
     invoke-static {p0}, Lcom/prismraw/camera/Ui;->palette(Landroid/content/Context;)Lcom/prismraw/camera/ThemePalette;
     move-result-object v5
@@ -690,7 +690,7 @@
 
     const-string v8, "camera"
 
-    const-string v9, "\u5173\u4e8e JCam 11.3"
+    const-string v9, "\u5173\u4e8e JCAM"
 
     const-string v10, ""
 
@@ -1698,7 +1698,7 @@
 
     invoke-virtual {v0, v1}, Landroid/widget/LinearLayout;->setBackground(Landroid/graphics/drawable/Drawable;)V
 
-    const-string v1, "JCam 11.3 / MEMBER"
+    const-string v1, "JCAM"
 
     const v3, -0x564501
 
@@ -2299,12 +2299,12 @@
     :goto_1
     packed-switch v0, :pswitch_data_0
 
-    const-string v0, "JCam 11.3"
+    const-string v0, "JCAM"
 
     return-object v0
 
     :pswitch_0
-    const-string v0, "\u5173\u4e8e JCam 11.3"
+    const-string v0, "\u5173\u4e8e JCAM"
 
     return-object v0
 
@@ -3123,7 +3123,7 @@
 
     const-string v0, "\u542f\u52a8\u66f4\u65b0"
 
-    const-string v1, "\u6bcf\u6b21\u8fdb\u5165\u524d\u53f0\u5411 GitHub Pages \u8bf7\u6c42 JCam 11.3 \u7248\u672c\u901a\u77e5\u3002\u652f\u6301\u4f5c\u8005\u94fe\u63a5\u4f1a\u5728\u4f60\u70b9\u9009\u540e\u6253\u5f00\u3002"
+    const-string v1, "\u4e0d\u4e3b\u52a8\u8054\u7f51\u68c0\u6d4b\u66f4\u65b0\u3002\u9879\u76ee\u4ed3\u5e93\u94fe\u63a5\u4f1a\u5728\u4f60\u70b9\u9009\u540e\u6253\u5f00\u3002"
 
     invoke-direct {p0, v0, v1}, Lcom/prismraw/camera/WorkspaceActivity;->article(Ljava/lang/String;Ljava/lang/String;)V
 
@@ -3316,7 +3316,7 @@
 
     invoke-direct {v7}, Ljava/lang/StringBuilder;-><init>()V
 
-    const-string v13, "JCam 11.3 / "
+    const-string v13, "JCAM / "
 
     invoke-virtual {v7, v13}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
 
@@ -4810,7 +4810,7 @@
     .locals 1
 
     .line 170
-    const-string v0, "https://github.com/y-g-jiang/Support_Me_QR_Code"
+    const-string v0, "https://github.com/ShuiJu/Jiangtherapee-Cam"
 
     invoke-static {p0, v0}, Lcom/prismraw/camera/JCamApplication;->open(Landroid/app/Activity;Ljava/lang/String;)V
 

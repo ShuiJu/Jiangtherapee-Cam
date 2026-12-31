@@ -249,6 +249,7 @@ final class PowerPanel {
     static void pause(MainActivity a) {
         PreviewPolicy.focus(a,false);
         if (a.power!=null) {
+            a.power.nextChart=null;
             a.power.dismissCrop();
             if (a.power.shutter!=null) a.power.shutter.progress.stop();
         }
@@ -729,6 +730,71 @@ final class PowerPanel {
         note(card,"轻点画面移动对焦区域。广域和中心区域使用 30% 方框，中心点使用 12% 方框。");
     }
 
+    private android.content.Intent nextChart;
+
+    static void chartRequest(MainActivity a,int request,int result,android.content.Intent data) {
+        if (request==CalibrationActivity.CHART && result==android.app.Activity.RESULT_OK && data!=null && a.power!=null) {
+            a.power.nextChart=data;
+            android.widget.Toast.makeText(a,"请用当前镜头单帧拍摄色卡",android.widget.Toast.LENGTH_LONG).show();
+        }
+    }
+    static void chartSaved(MainActivity a,RawStore.Saved saved) {
+        if (a.power==null || a.power.nextChart==null || saved==null || saved.name==null ||
+                !saved.name.endsWith(".dng")) return;
+        android.content.Intent next=a.power.nextChart;
+        a.power.nextChart=null;
+        if (!Objects.equals(next.getStringExtra("lens"),CaptureColor.key(a.engine))) {
+            StatusNotify.warn(a,"镜头已切换，请重新选择校准镜头");
+            return;
+        }
+        a.startActivity(next.setData(saved.uri));
+    }
+    private void colorOptions(LinearLayout body) {
+        LinearLayout card=section(body,"色彩校准");
+        String key=CaptureColor.key(a.engine);
+        Switch active=toggle(card,"启用镜头色彩校准",false);
+        TextView summary=note(card,"");
+        LinearLayout actions=Ui.row(a);
+        card.addView(actions);
+        TextView xmp=action(actions,"导入 XMP 预设",1.35f);
+        TextView chart=action(actions,"从色卡校准",1.15f);
+        TextView clear=action(actions,"清除",.6f);
+        Runnable refresh=()->{
+            ColorCalibration p=CaptureColor.load(prefs,key);
+            enable(active,p!=null);
+            enable(clear,p!=null);
+            enable(xmp,key!=null);
+            enable(chart,key!=null);
+            active.setChecked(p!=null && p.enabled);
+            summary.setText(key==null?"请先打开镜头":p==null?"当前镜头尚未校准":
+                    p.source==ColorCalibration.Source.XMP?"已导入 · "+p.label:
+                    String.format(Locale.ROOT,"%s · ΔE76 %.1f → %.1f",p.source.chart,p.before,p.after));
+        };
+        refresh.run();
+        active.setOnCheckedChangeListener((v,on)->{
+            ColorCalibration p=CaptureColor.load(prefs,key);
+            if (p!=null && p.enabled!=on) prefs.edit().putString(key,p.enabled(on).json()).apply();
+        });
+        clear.setOnClickListener(v->new android.app.AlertDialog.Builder(a,Ui.alertTheme(a))
+                .setMessage("清除当前镜头的色彩校准？").setNegativeButton("取消",null)
+                .setPositiveButton("清除",(d,i)->{ prefs.edit().remove(key).apply(); refresh.run(); }).show());
+        xmp.setOnClickListener(v->CalibrationActivity.open(a,key,true));
+        chart.setOnClickListener(v->CalibrationActivity.open(a,key,false));
+        Ui.line(card,colors.divider);
+        Switch filter=toggle(card,"直出 JPEG 滤镜",prefs.getBoolean(CaptureColor.FILTER,true));
+        filter.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean(CaptureColor.FILTER,on).apply());
+        note(card,"单帧自动保存 RAW + JPEG，滤镜跟随滤镜库的胶片或黑白选择。大图延后显影时仅保存 DNG。");
+    }
+
+    private TextView action(LinearLayout row,String label,float weight) {
+        TextView v=Ui.title(a,label,14,colors.accent);
+        v.setGravity(Gravity.CENTER);
+        v.setMinHeight(dp(48));
+        v.setBackground(Ui.ripple(a,0,Ui.RADIUS));
+        row.addView(v,new LinearLayout.LayoutParams(0,-2,weight));
+        return v;
+    }
+
     private void open() {
         if (flash.busy()) return;
         if (sheet!=null && sheet.isShowing()) return;
@@ -753,6 +819,7 @@ final class PowerPanel {
         close.setOnClickListener(v->dialog.dismiss());
         header.addView(close);
         body.addView(header);
+        colorOptions(body);
         previewOptions(body);
         areaOptions(body);
         LinearLayout exposure=section(body,"曝光保护");

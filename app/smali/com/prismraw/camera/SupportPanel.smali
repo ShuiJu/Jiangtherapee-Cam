@@ -6,7 +6,7 @@
 # static fields
 .field static final ANCHOR:Ljava/lang/String; = "jcam_support_anchor"
 
-.field private static final QQ:Ljava/lang/String; = "QQ 1025168246"
+.field private static final QQ:Ljava/lang/String; = ""
 
 
 # instance fields
@@ -181,7 +181,7 @@
 
     const v7, -0xdec3cc
 
-    const-string v8, "Support Me"
+    const-string v8, "JCAM"
 
     invoke-static {p1, v8, v6, v7}, Lcom/prismraw/camera/Ui;->title(Landroid/content/Context;Ljava/lang/String;II)Landroid/widget/TextView;
 
@@ -260,7 +260,7 @@
     invoke-static {v0, v3}, Lcom/prismraw/camera/Ui;->gap(Landroid/widget/LinearLayout;I)V
 
     .line 35
-    const-string v0, "JCam 11.3 \u662f\u6708\u5ea6\u4ed8\u8d39\u8f6f\u4ef6\uff0c\u4f46\u4e0d\u4ed8\u8d39\u4e5f\u4e0d\u9501\u4efb\u4f55\u529f\u80fd\u3002"
+    const-string v0, "JCAM \u5f00\u6e90\u76f8\u673a\u4e2a\u4eba\u7ef4\u62a4\u7248\u672c"
 
     const v4, -0xd9c1ca
 
@@ -280,7 +280,7 @@
 
     iget-object v0, p0, Lcom/prismraw/camera/SupportPanel;->card:Landroid/widget/LinearLayout;
 
-    const-string v4, "\u652f\u6301\u4f5c\u8005\u94fe\u63a5\uff1a"
+    const-string v4, "\u9879\u76ee\u4ed3\u5e93\uff1a"
 
     const v6, -0xb8a5af
 
@@ -290,7 +290,7 @@
 
     invoke-virtual {v0, v4}, Landroid/widget/LinearLayout;->addView(Landroid/view/View;)V
 
-    const-string v0, "https://github.com/y-g-jiang/Support_Me_QR_Code"
+    const-string v0, "https://github.com/ShuiJu/Jiangtherapee-Cam"
 
     const v4, -0xdf99a6
 
@@ -339,7 +339,7 @@
     invoke-virtual {v0, v2}, Landroid/widget/LinearLayout;->addView(Landroid/view/View;)V
 
     .line 36
-    const-string v0, "\u53cd\u9988QQ\u7fa41025168246 \u7b54\u6848\u4e0a\u6d77\u4ea4\u901a\u5927\u5b66"
+    const-string v0, "\u4e0a\u6e38\u9879\u76ee\uff1ay-g-jiang/Jiangtherapee-Cam"
 
     invoke-static {p1, v0, v3, v6}, Lcom/prismraw/camera/Ui;->text(Landroid/content/Context;Ljava/lang/String;II)Landroid/widget/TextView;
 
@@ -447,7 +447,7 @@
     move v4, v3
 
     :goto_1
-    const-string v5, "Support Me"
+    const-string v5, "GitHub"
 
     const/16 v6, 0xd
 
@@ -465,7 +465,7 @@
 
     invoke-virtual {v4, v2}, Landroid/widget/TextView;->setFocusable(Z)V
 
-    const-string v5, "Support Me \u00b7 \u652f\u6301\u4f5c\u8005"
+    const-string v5, "\u6253\u5f00 JCAM GitHub \u4ed3\u5e93"
 
     invoke-virtual {v4, v5}, Landroid/widget/TextView;->setContentDescription(Ljava/lang/CharSequence;)V
 
@@ -521,7 +521,7 @@
     move v1, v3
 
     :goto_3
-    const-string p2, "QQ 1025168246"
+    const-string p2, ""
 
     invoke-static {p0, p2, v6, v1}, Lcom/prismraw/camera/Ui;->text(Landroid/content/Context;Ljava/lang/String;II)Landroid/widget/TextView;
 
@@ -594,13 +594,9 @@
     .locals 0
 
     .line 18
-    invoke-virtual {p0}, Landroid/app/Activity;->getApplication()Landroid/app/Application;
+    const-string p1, "https://github.com/ShuiJu/Jiangtherapee-Cam"
 
-    move-result-object p1
-
-    check-cast p1, Lcom/prismraw/camera/JCamApplication;
-
-    invoke-virtual {p1, p0}, Lcom/prismraw/camera/JCamApplication;->support(Landroid/app/Activity;)V
+    invoke-static {p0, p1}, Lcom/prismraw/camera/JCamApplication;->open(Landroid/app/Activity;Ljava/lang/String;)V
 
     return-void
 .end method
@@ -658,7 +654,7 @@
 
     move-result-object v0
 
-    const-string v1, "JCam 11.3"
+    const-string v1, "JCAM 0.2"
 
     const/16 v2, 0xc
 
@@ -1008,7 +1004,7 @@
     .line 35
     invoke-virtual {p0}, Lcom/prismraw/camera/SupportPanel;->collapse()V
 
-    const-string p2, "https://github.com/y-g-jiang/Support_Me_QR_Code"
+    const-string p2, "https://github.com/ShuiJu/Jiangtherapee-Cam"
 
     invoke-static {p1, p2}, Lcom/prismraw/camera/JCamApplication;->open(Landroid/app/Activity;Ljava/lang/String;)V
 

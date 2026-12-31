@@ -211,6 +211,7 @@ final class NightJob {
             try {
                 long encodeStart = SystemClock.elapsedRealtime();
                 if (!DngFirst.deferred(job)) {
+                    diagnostics.calibrate(bitmap);
                     encodeJpeg(bitmap, encoded, 95);
                     addExif(encoded, new File(job,"0.dng"), batch.results[0]);
                 }

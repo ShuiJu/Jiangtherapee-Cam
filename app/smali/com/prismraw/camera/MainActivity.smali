@@ -9972,6 +9972,7 @@
 
     .line 897
     invoke-super {p0, p1, p2, p3}, Landroid/app/Activity;->onActivityResult(IILandroid/content/Intent;)V
+    invoke-static {p0, p1, p2, p3}, Lcom/prismraw/camera/PowerPanel;->chartRequest(Lcom/prismraw/camera/MainActivity;IILandroid/content/Intent;)V
 
     .line 898
     const/16 v0, 0x48
@@ -11556,6 +11557,7 @@
     iget-object v0, p1, Lcom/prismraw/camera/RawStore$Saved;->uri:Landroid/net/Uri;
 
     invoke-direct {p0, v0}, Lcom/prismraw/camera/MainActivity;->refreshThumbnail(Landroid/net/Uri;)V
+    invoke-static {p0, p1}, Lcom/prismraw/camera/PowerPanel;->chartSaved(Lcom/prismraw/camera/MainActivity;Lcom/prismraw/camera/RawStore$Saved;)V
 
     .line 748
     :cond_1
