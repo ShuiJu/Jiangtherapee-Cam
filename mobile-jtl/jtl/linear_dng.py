@@ -302,10 +302,11 @@ def raster_rows(path, page, top, height):
         yield from packed_rows(path, page, top, height)
         return
     software = page.parent.pages[0].tags.get(305)
-    if (page.compression == 7 and page.bitspersample == 16 and not page.is_tiled
+    single_column = page.is_tiled and page.imagewidth <= page.tilewidth < page.imagewidth + 16
+    if (page.compression == 7 and page.bitspersample == 16 and (not page.is_tiled or single_column)
             and page.planarconfig == 1 and page.samplesperpixel == 3
             and getattr(software, 'value', '') == 'JCam N7 V5'):
-        rows = page.rowsperstrip
+        rows = page.tilelength if single_column else page.rowsperstrip
         with path.open('rb') as stream:
             for index in range(top // rows, (top + height - 1) // rows + 1):
                 y = index * rows
@@ -314,7 +315,11 @@ def raster_rows(path, page, top, height):
                 data = stream.read(length)
                 if len(data) != length:
                     raise ValueError('Linear DNG: incomplete lossless JPEG strip')
-                rgb = decode_rgb16(data, page.imagewidth, min(rows, page.imagelength - y))
+                height = min(rows, page.imagelength - y)
+                if single_column:
+                    rgb = decode_rgb16(data, page.tilewidth, rows)[:height, :page.imagewidth]
+                else:
+                    rgb = decode_rgb16(data, page.imagewidth, height)
                 if rgb.dtype != np.uint16 or rgb.shape != (min(rows, page.imagelength - y), page.imagewidth, 3):
                     raise ValueError('Linear DNG: invalid lossless JPEG strip layout')
                 yield y, rgb

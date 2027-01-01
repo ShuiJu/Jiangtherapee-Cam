@@ -82,6 +82,7 @@ final class CameraPower {
         e.main.post(()->panel.shutter.confirm(token,point,focused));
     }
     final LiveExposure live=new LiveExposure();
+    volatile NanoHdr hdr;
     volatile AfAreaMode area=AfAreaMode.WIDE_AUTO;
     final PointAfController focus=new PointAfController();
     volatile Opened opened;

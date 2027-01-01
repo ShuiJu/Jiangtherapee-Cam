@@ -318,6 +318,27 @@ def finish(dest, reference, preview, spec, lens_data=b"", streamed=None, *, guar
                     output.seek(start)
                     output.truncate()
                     offsets, lengths = write_strips(source, output, w, h, rows, workers=1)
+            if black == 512:
+                # LibRaw's lossless DNG reader walks TileOffsets, but treats
+                # StripOffsets as one JPEG. Reuse complete full-width bands.
+                tile_width = (w + 15) & ~15
+                first = 0 if tile_width != w else h // rows
+                for i in range(first, len(offsets)):
+                    y = i * rows
+                    count = min(rows, h-y)
+                    source.seek(start + y*w*6)
+                    raw = source.read(count*w*6)
+                    if len(raw) != count*w*6:
+                        raise OSError("Incomplete N7 tile")
+                    if tile_width != w:
+                        pad = bytes(6*(tile_width-w))
+                        raw = b"".join(raw[x:x+w*6]+pad for x in range(0,len(raw),w*6))
+                    raw += bytes((rows-count)*tile_width*6)
+                    if i == first:
+                        output.seek(offsets[i])
+                        output.truncate()
+                    offsets[i] = output.tell()
+                    lengths[i] = output.write(encode_rgb16(raw,tile_width,rows))
             preview_start = output.tell()
             private_offset = preview_start + jpeg_size
             if private_offset + (private_offset % 2) + len(lens_data) >= 2**32:
@@ -368,6 +389,9 @@ def write_header(output, w, h, pw, ph, start, black, white, orientation, identit
         50970: field(4, 2),
     })
     raw = image_fields(w, h, 16, 34892, 7, rows, offsets, lengths)
+    if black == 512:
+        raw[322] = field(4, (w + 15) & ~15)
+        raw[323], raw[324], raw[325] = raw.pop(278), raw.pop(273), raw.pop(279)
     raw.update({
         254: field(4, 0), 50713: field(3, 1, 1),
         50714: field(5, black, 1, black, 1, black, 1),
@@ -462,7 +486,15 @@ def _validate_spec(spec, meta, token):
     if type(night) is not bool:
         raise ValueError("Invalid N7 producer")
     w, h = _dimensions(meta, night)
-    _expect(spec, width=w, height=h, offset=RASTER_OFFSET, black=8192, scale=57343, white=65535)
+    _expect(spec, width=w, height=h, offset=RASTER_OFFSET, white=65535)
+    if not night and spec.get("black") == 512:
+        # Nano HDR uses an integral codes-per-base-white scale, at most 32x
+        # plus capture-result rounding. The exact reciprocal goes into 50730.
+        scale = spec.get("scale")
+        if type(scale) is not int or not 1999 <= scale < 65023 or type(spec["black"]) is not int:
+            raise ValueError("Invalid N7 HDR scale")
+    else:
+        _expect(spec, black=8192, scale=57343)
     for key, value in dict(stride=6*w, stripRows=STRIP_ROWS, format="RGB16LE",
                            sensorScale=1 if night else 2, producer="night" if night else "nano").items():
         if key in spec:

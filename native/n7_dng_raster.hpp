@@ -35,8 +35,20 @@ public:
     static constexpr unsigned White = 65535;
     static constexpr unsigned Scale = White - Black;
 
-    DngRaster(const std::string& path, unsigned width, unsigned height)
-        : width(width), fd(open(path.c_str(), O_CREAT | O_TRUNC | O_WRONLY | O_CLOEXEC, 0600)) {
+    static constexpr unsigned HdrBlack = 512;
+    struct Encoding {
+        unsigned black=Black,scale=Scale;
+        explicit Encoding(float headroom=1) {
+            if (!std::isfinite(headroom) || headroom<1 || headroom>32.5f)
+                throw std::runtime_error("Invalid N7 DNG headroom");
+            if (headroom>1) {
+                black=HdrBlack;
+                scale=unsigned(std::floor((White-black)/double(headroom)));
+            }
+        }
+    };
+    DngRaster(const std::string& path, unsigned width, unsigned height, Encoding encoding=Encoding())
+        : encoding(encoding), width(width), fd(open(path.c_str(), O_CREAT | O_TRUNC | O_WRONLY | O_CLOEXEC, 0600)) {
         if (fd < 0) throw std::runtime_error("Cannot open N7 DNG raster");
         if (ftruncate(fd, Offset + off_t(width) * height * 6) != 0) {
             close(fd);
@@ -56,15 +68,15 @@ public:
                 for (unsigned c = 0; c < 3; ++c) {
                     const float sample = rgb[c * plane + site];
                     if (!std::isfinite(sample)) throw std::runtime_error("Non-finite N7 DNG sample");
-                    const double code = Black + Scale * double(sample);
+                    const double code = encoding.black + encoding.scale * double(sample);
                     if (code < 0.) {
                         ++clipped;
                         ++split.negative;
-                        split.negativeLoss -= code / Scale;
-                    } else if (sample > 1.f) {
+                        split.negativeLoss -= code / encoding.scale;
+                    } else if (code > White) {
                         ++clipped;
                         ++split.highlight;
-                        split.highlightLoss += double(sample) - 1.;
+                        split.highlightLoss += (code-White)/encoding.scale;
                     }
                     row[3 * dx + c] = static_cast<uint16_t>(std::clamp(code, 0., double(White)) + .5);
                 }
@@ -87,6 +99,7 @@ public:
     DngClipping split;
 
 private:
+    const Encoding encoding;
     unsigned width;
     int fd;
     std::vector<uint16_t> row;

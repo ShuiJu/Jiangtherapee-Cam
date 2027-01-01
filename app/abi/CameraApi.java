@@ -191,7 +191,9 @@ class RawStore {
 class JsrSfBurst {
     NanoArchive nanoArchive;
     static final int SUPER_NIGHT_FRAME_COUNT = 100;
-    static class Frame { int width, height; }
+    static class Frame { int width, height, format; }
+    CameraCharacteristics characteristics;
+    int hdrBase;
     Frame[] frames;
     CaptureResult[] results;
     boolean artifact;
@@ -250,6 +252,7 @@ class JtlWorker {
 
 class FilterLibraryActivity extends Activity {}
 class N7Job {
+    static native java.nio.ByteBuffer unpackFrame(JsrSfBurst.Frame frame) throws IOException;
     interface Progress { void update(int done, int total); }
 }
 class NanoArchive {

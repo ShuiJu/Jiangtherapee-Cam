@@ -71,7 +71,7 @@ final class PowerPanel {
         confirmed=focused;
         if (pulse!=null) pulse.cancel();
         halo.setCornerRadius(dp(6));
-        halo.setStroke(dp(focused ? 2 : 1),focused ? 0xff36ff79 : 0xaaffd176);
+        halo.setStroke(dp(focused ? 2 : 1),focused ? 0xff00e600 : 0xaaffffff);
         a.grid.getOverlay().add(halo);
         if (focused) {
             pulse=android.animation.ValueAnimator.ofFloat(1.32f,1f);
@@ -301,12 +301,11 @@ final class PowerPanel {
                         a.engine.requestedOpen!=owner.request || !a.resumed || a.manualFocus ||
                         a.focusTapVersion!=version) return;
                 this.tracking=tracking;
-                color=state==PointAfController.State.FOCUSED ? 0xff83e5a9 :
-                        state==PointAfController.State.SEARCHING ? 0xffffd176 : 0xffff918a;
+                color=state==PointAfController.State.FOCUSED ? 0xff00e600 : 0xffffffff;
                 boolean unavailable=state==PointAfController.State.IDLE;
                 if (unavailable) a.grid.clearFocusMark(); else draw();
-                focus.setText(CameraAdvice.af(state,tracking,false)+(unavailable ? "" : " · 清除"));
-                focus.setTextColor(color);
+                focus.setText(unavailable ? CameraAdvice.af(state,tracking,false) : "取消");
+                focus.setTextColor(0xfff7fafc);
                 if (unavailable) color=0;
                 focus.setVisibility(View.VISIBLE);
             });
@@ -318,7 +317,7 @@ final class PowerPanel {
             RectF b=a.grid.imageBounds;
             if (target!=this || color==0 || b.isEmpty()) return;
             float x=b.left+u*b.width(),y=b.top+v*b.height();
-            a.grid.showFocus(x,y,highlighting ? (confirmed ? 0xff36ff79 : 0xffffd176) : color,0);
+            a.grid.showFocus(x,y,highlighting ? (confirmed ? 0xff00e600 : 0xffffffff) : color,0);
         }
     }
 
@@ -337,8 +336,8 @@ final class PowerPanel {
         float y=point==null ? b.centerY() : b.top+point.v*b.height();
         x=Math.max(b.left+r,Math.min(b.right-r,x));
         y=Math.max(b.top+r,Math.min(b.bottom-r,y));
-        int color=p.highlighting ? (p.confirmed ? 0xff36ff79 : 0xffffd176) :
-                point==null ? 0xb3ffffff : point.color;
+        int color=p.highlighting ? (p.confirmed ? 0xff00e600 : 0xffffffff) :
+                point==null ? 0xffffffff : point.color;
         paint.setStyle(android.graphics.Paint.Style.STROKE);
         paint.setStrokeWidth(p.dp(point!=null || p.highlighting ? 2 : 1));
         paint.setColor(color);

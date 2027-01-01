@@ -13294,7 +13294,10 @@
     move-result v5
 
     .line 1969
-    invoke-static {v1, v0}, Lcom/prismraw/camera/PowerInventory;->beforeSpool(Lcom/prismraw/camera/CameraEngine;I)V
+    invoke-static {v1, v11, v14}, Lcom/prismraw/camera/NanoHdr;->append(Lcom/prismraw/camera/CameraEngine;Landroid/hardware/camera2/CaptureRequest$Builder;Ljava/util/List;)I
+    move-result v6
+    invoke-static {v1, v6, v0}, Lcom/prismraw/camera/PowerInventory;->beforeSpool(Lcom/prismraw/camera/CameraEngine;II)V
+    move v0, v6
 
     invoke-static {v2, v3, v4, v5, v0}, Lcom/prismraw/camera/JsrSfBurst;->prepareSpool(Ljava/io/File;IIII)Ljava/io/File;
 
@@ -13343,7 +13346,9 @@
 
     move-object v0, v11
 
-    move/from16 v11, p5
+    move-object/from16 v11, p6
+    invoke-interface {v11}, Ljava/util/List;->size()I
+    move-result v11
 
     move-object/from16 v26, v12
 
@@ -13352,6 +13357,11 @@
     invoke-direct/range {v2 .. v12}, Lcom/prismraw/camera/JsrSfBurst;-><init>(Landroid/hardware/camera2/CameraCharacteristics;IJJZZILjava/io/File;)V
 
     .line 1973
+    move/from16 v2, p5
+    if-eq v11, v2, :no_brackets
+    iput v2, v14, Lcom/prismraw/camera/JsrSfBurst;->hdrBase:I
+    move/16 p5, v11
+    :no_brackets
     iput-object v13, v14, Lcom/prismraw/camera/JsrSfBurst;->n7UntrimmedExposure:Lcom/prismraw/camera/AutoExposure;
 
     .line 1974
@@ -13545,6 +13555,9 @@
     int-to-long v6, v3
 
     mul-long/2addr v4, v6
+    move-object/from16 v0, p6
+    invoke-static {v0, v4, v5}, Lcom/prismraw/camera/NanoHdr;->duration(Ljava/util/List;J)J
+    move-result-wide v4
 
     iget-object v0, v1, Lcom/prismraw/camera/CameraEngine;->worker:Landroid/os/Handler;
     iget-object v2, v1, Lcom/prismraw/camera/CameraEngine;->captureTimeout:Ljava/lang/Runnable;
@@ -18857,7 +18870,7 @@
     invoke-virtual/range {v2 .. v9}, Landroid/graphics/Bitmap;->getPixels([IIIIIII)V
 
     .line 1909
-    invoke-static {v1}, Lcom/prismraw/camera/AutoExposure;->n7HighlightScale([I)D
+    invoke-static {v0, v1}, Lcom/prismraw/camera/NanoHdr;->meter(Lcom/prismraw/camera/CameraEngine;[I)D
 
     move-result-wide v1
 
@@ -19848,7 +19861,9 @@
     invoke-virtual {v8, v0}, Lcom/prismraw/camera/N7CaptureDiagnostics;->stage(Ljava/lang/String;)V
 
     .line 2141
-    invoke-virtual/range {p2 .. p2}, Lcom/prismraw/camera/JsrSfBurst;->equalExposure()Z
+    invoke-static {v9}, Lcom/prismraw/camera/NanoHdr;->base(Lcom/prismraw/camera/JsrSfBurst;)Lcom/prismraw/camera/JsrSfBurst;
+    move-result-object v0
+    invoke-virtual {v0}, Lcom/prismraw/camera/JsrSfBurst;->equalExposure()Z
 
     move-result v13
     :try_end_0
@@ -20013,7 +20028,9 @@
     invoke-virtual {v8, v0}, Lcom/prismraw/camera/N7CaptureDiagnostics;->stage(Ljava/lang/String;)V
 
     .line 2161
-    invoke-static/range {p2 .. p2}, Lcom/prismraw/camera/N7Sharpness;->select(Lcom/prismraw/camera/JsrSfBurst;)Lcom/prismraw/camera/N7Sharpness$Selection;
+    invoke-static {v9}, Lcom/prismraw/camera/NanoHdr;->base(Lcom/prismraw/camera/JsrSfBurst;)Lcom/prismraw/camera/JsrSfBurst;
+    move-result-object v0
+    invoke-static {v0}, Lcom/prismraw/camera/N7Sharpness;->select(Lcom/prismraw/camera/JsrSfBurst;)Lcom/prismraw/camera/N7Sharpness$Selection;
 
     move-result-object v0
 
@@ -20324,7 +20341,13 @@
 
     move-result-object v0
 
+    iget v4, v9, Lcom/prismraw/camera/JsrSfBurst;->hdrBase:I
+    if-eqz v4, :uniform_burst
+    const-string v4, "baseEqualExposure"
+    goto :exposure_key
+    :uniform_burst
     const-string v4, "equalExposure"
+    :exposure_key
 
     invoke-virtual {v0, v4, v13}, Lorg/json/JSONObject;->put(Ljava/lang/String;Z)Lorg/json/JSONObject;
 

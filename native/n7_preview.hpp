@@ -10,7 +10,8 @@ namespace n7 {
 
 class Preview {
 public:
-    Preview(const double* cameraToSrgb, float exposureScale) : tone(makeTone(exposureScale)) {
+    Preview(const double* cameraToSrgb, float exposureScale, float headroom=1) : tone(makeTone(exposureScale)),
+        shoulder(headroom>1 ? .82f/std::log1p(8.f*(2*headroom-.18f)) : 0.f) {
         std::copy_n(cameraToSrgb, matrix.size(), matrix.begin());
         // DngColor maps the camera neutral to equal sRGB. Solve M * neutral = (1, 1, 1).
         const auto* m = cameraToSrgb;
@@ -36,7 +37,9 @@ public:
         // preview has no neighbourhood donors. Neither per-channel overshoot
         // nor chromatic lens gains carry colour when all anchors are gone.
         constexpr float fullLoss = .995f;
-        if (std::min({red, green, blue}) >= fullLoss) {
+        if (shoulder>0) {
+            // HDR samples already contain measured radiance beyond base white.
+        } else if (std::min({red, green, blue}) >= fullLoss) {
             const float white = std::max({inverseNeutral[0], 1.f, inverseNeutral[2]});
             const float gain = shading ? (*shading)[1] : 1.f;  // mean of both greens
             for (size_t c = 0; c < camera.size(); ++c) camera[c] = neutral[c] * white * gain;
@@ -62,7 +65,7 @@ public:
             linear[c] = row[0]*camera[0] + row[1]*camera[1] + row[2]*camera[2];
         }
         const float luma = .2126f*linear[0] + .7152f*linear[1] + .0722f*linear[2];
-        if (!(luma > 0.f) || luma >= 1.f) {
+        if (!(luma > 0.f) || (shoulder==0 && luma >= 1.f)) {
             const uint8_t code = luma >= 1.f ? 255 : 0;
             rgba[0] = rgba[1] = rgba[2] = code;
         } else {
@@ -91,7 +94,10 @@ private:
     std::array<float, 3> inverseNeutral{1.f, 1.f, 1.f};
     std::array<float, ToneSize> tone;
 
+    const float shoulder;
     float lookup(float linear) const {
+        if (shoulder>0 && linear>.18f)
+            linear=.18f+shoulder*std::log1p(8.f*(linear-.18f));
         return tone[size_t(std::clamp(linear, 0.f, 1.f)*(ToneSize-1) + .5f)];
     }
 

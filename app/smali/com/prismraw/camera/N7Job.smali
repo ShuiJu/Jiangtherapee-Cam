@@ -1923,6 +1923,8 @@
     move-result-object v5
 
     .line 142
+    move-object/from16 v4, p1
+    invoke-static {v4, v5, v8}, Lcom/prismraw/camera/NanoHdr;->stage(Lcom/prismraw/camera/JsrSfBurst;Lcom/prismraw/camera/JsrSfBurst;Ljava/io/File;)V
     new-instance v4, Ljava/io/File;
 
     const-string v2, "kernels.cl"

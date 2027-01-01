@@ -249,6 +249,20 @@ class StreamTest(unittest.TestCase):
                 self.pack()
             self.assertFalse((private/"primary.dng").exists())
 
+    def test_hdr_tiled_raster_and_baseline(self):
+        from math import log2
+        for sensor in ((64, 48), (66, 50)):
+            self.job(sensor=sensor)
+            self.spec.update(black=512, scale=2031)
+            publish(self.commit, self.spec)
+            self.pack()
+            with tifffile.TiffFile(self.raster) as f:
+                page = f.pages[0].pages[0]
+                self.assertTrue(page.is_tiled)
+                self.assertEqual(page.asarray().tobytes(), self.data)
+                n, d = f.pages[0].tags[50730].value
+                self.assertAlmostEqual(n/d, log2(65023/2031*1.25), places=6)
+
     def test_full_and_streamed_byte_parity(self):
         for night, sensor in ((False, (64,48)), (True, (100,60)), (True, (102,130)), (False, (66,98))):
             outputs = []

@@ -22,6 +22,8 @@
 
 
 # instance fields
+.field hdrBase:I
+
 .field final artifact:Z
 
 .field final characteristics:Landroid/hardware/camera2/CameraCharacteristics;

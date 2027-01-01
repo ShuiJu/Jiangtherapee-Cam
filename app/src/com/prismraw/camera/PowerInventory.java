@@ -321,7 +321,7 @@ final class PowerInventory {
         return e.safeModeLensEnumeration || e.power.backend==OpeningBackend.CAMERA2;
     }
 
-    static void beforeSpool(CameraEngine e,int frames) throws IOException {
+    static void beforeSpool(CameraEngine e,int frames,int used) throws IOException {
         CameraPower p=e.power;
         CameraPower.Opened o=p.opened;
         if (!p.current(o) || o.session==null || p.desired==null || !matches(p.desired,o) ||
@@ -329,7 +329,7 @@ final class PowerInventory {
                 e.reader.getImageFormat()!=o.stream.format || e.n7StreamProblem!=null ||
                 e.night602 && !CameraCatalog.supportsNight(o.lens,o.stream))
             throw new IOException("连拍输出与当前相机会话不一致");
-        p.burstJob=job(e.night602 ? 11 : 10,frames,e.n7Diagnostics!=null && e.n7Diagnostics.largeDngFirst);
+        p.burstJob=new Job(e.night602 ? Mode.NIGHT : Mode.NANO,frames,used,0,e.n7Diagnostics!=null && e.n7Diagnostics.largeDngFirst);
         p.capturedBytes=0;
         p.stride=0;
         check(e,0);

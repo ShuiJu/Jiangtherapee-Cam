@@ -27,6 +27,7 @@
 #include "n7_preview.hpp"
 #include "vivo_aihdr/brpx.hpp"
 #include "n7_dng_raster.hpp"
+#include "n7_hdr.hpp"
 #include "n7_dng_stream.hpp"
 #include "n7_preview_grid.hpp"
 #include "n7_reference.hpp"
@@ -1034,9 +1035,9 @@ Brpx& gpuEngine(const std::string& kernel) {
 class Output {
 public:
     Output(JNIEnv* env, jobject bitmap, U width, U height, int flip, const double* matrix,
-           const n7::RenderCalibration& calibration)
+           const n7::RenderCalibration& calibration, float headroom)
         : env(env), bitmap(bitmap), width(width), height(height), flip(flip),
-          preview(matrix, calibration.exposure), calibration(calibration) {
+          preview(matrix, calibration.exposure, headroom), calibration(calibration) {
         require(!AndroidBitmap_getInfo(env, bitmap, &info) && info.format == ANDROID_BITMAP_FORMAT_RGBA_8888
             && n7::previewSize(flip>=5 ? height : width, flip>=5 ? width : height, info.width, info.height)
             && info.stride >= 4 * info.width,
@@ -1232,6 +1233,35 @@ extern "C" JNIEXPORT jdoubleArray JNICALL Java_com_prismraw_camera_N7Job_runNati
         const auto progress=env->GetMethodID(env->GetObjectClass(self),"progress","(II)V");
         const U total=grid.count;
         U completed=0;
+        std::vector<std::unique_ptr<Mapping>> hdrMaps;
+        n7::HdrMerge hdr;
+        std::ifstream info(root+"/hdr.txt");
+        const U4 order=phaseOrder(layout);
+        for (unsigned i=0;info && i<4;i++) {
+            n7::HdrPlane plane{};
+            float white;
+            if (!(info>>plane.w>>plane.h>>plane.ratio>>white)) break;
+            if (plane.w!=int(w) || plane.h!=int(h) || !(plane.ratio>=1.f/32.5f && plane.ratio<=32.5f)
+                    || (i==0 && plane.ratio!=1)) break;
+            plane.order={order.x,order.y,order.z,order.w};
+            plane.margin=.025f;
+            for (unsigned c=0;c<4;c++) {
+                if (!(info>>plane.black[c]) || white-plane.black[c]<16) {info.setstate(std::ios::failbit); break;}
+                plane.inv[c]=1/(white-plane.black[c]);
+                plane.margin=std::max(plane.margin,4*plane.inv[c]);
+            }
+            if (!info) break;
+            hdrMaps.emplace_back(std::make_unique<Mapping>(root+"/hdr"+std::to_string(i)+".u16",2*sites));
+            plane.data=static_cast<const uint16_t*>(hdrMaps.back()->data);
+            float observed=0;
+            bool ok=!i || plane.registerTo(hdr.planes.front(),observed);
+            __android_log_print(ANDROID_LOG_INFO,"JCamHDR","plane %u gain=%.6f observed=%.6f shift=%d,%d accepted=%d",
+                                i,plane.ratio,observed,plane.dx,plane.dy,ok);
+            if (!ok) continue;
+            hdr.planes.push_back(plane);
+            hdr.headroom=std::max(hdr.headroom,plane.ratio);
+        }
+        n7::DngRaster::Encoding encoding(hdr.headroom);
         uint64_t dngClipped=0;
         n7::DngClipping split;
         double dngWriteMs=0, renderCpuMs=0, renderWaitMs=0;
@@ -1244,10 +1274,10 @@ extern "C" JNIEXPORT jdoubleArray JNICALL Java_com_prismraw_camera_N7Job_runNati
                     "Cannot write N7 sample");
             completed=1;
         } else {
-            n7::DngRaster dng(root+"/result.dng", 2*w, 2*h);
+            n7::DngRaster dng(root+"/result.dng", 2*w, 2*h, encoding);
             n7::DngStream stream(root, n7::DngStream::Producer::Nano, 2*w, 2*h, dng.Offset);
             std::optional<Output> output;
-            if (bitmap) output.emplace(env,bitmap,2*w,2*h,flip,matrix,calibration);
+            if (bitmap) output.emplace(env,bitmap,2*w,2*h,flip,matrix,calibration,hdr.headroom);
             std::future<void> rendering;
             auto finishRendering = [&] {
                 if (!rendering.valid()) return;
@@ -1264,8 +1294,9 @@ extern "C" JNIEXPORT jdoubleArray JNICALL Java_com_prismraw_camera_N7Job_runNati
                 auto rgb = pipeline.tile(tile,core,upcoming(completed+1),upcoming(completed+2));
                 finishRendering();
                 // The bitmap and DNG have one writer, with one completed tile in flight.
-                rendering = std::async(std::launch::async, [&, core, rgb = std::move(rgb)] {
+                rendering = std::async(std::launch::async, [&, core, rgb = std::move(rgb)]() mutable {
                     const auto renderStarted = Clock::now();
+                    hdr.tile(2*core.x,2*core.y,2*core.w,2*core.h,rgb);
                     if (output) output->paste(core,rgb);
                     const auto writeStarted = Clock::now();
                     renderCpuMs += 1000*aihdr::seconds(renderStarted);
@@ -1306,8 +1337,8 @@ extern "C" JNIEXPORT jdoubleArray JNICALL Java_com_prismraw_camera_N7Job_runNati
                        1000*aihdr::seconds(started),double(resources.ru_maxrss),double(completed),double(cells),
                        double(Halo),pipeline.frameInferenceMs,double(pipeline.mappedInputs),double(pipeline.copiedInputs),
                        pipeline.lookaheadMs,double(std::count(motion.accepted.begin(),motion.accepted.end(),1)),
-                       dngWriteMs,double(dngClipped),n7::DngRaster::Offset,n7::DngRaster::Black,
-                        n7::DngRaster::Scale,n7::DngRaster::White,calibration.exposure,double(calibration.mapCount),
+                       dngWriteMs,double(dngClipped),n7::DngRaster::Offset,double(encoding.black),
+                        double(encoding.scale),n7::DngRaster::White,calibration.exposure,double(calibration.mapCount),
                        calibration.darktableEv,calibration.meterSamples,renderCpuMs,renderWaitMs,
                        pipeline.lookaheadWaitMs,input.uploadMs,double(input.mappedChunks),prepareWaitMs,0.0,
                        double(pipeline.mappedResiduals)};
