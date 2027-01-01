@@ -51,7 +51,7 @@ final class CaptureBudget {
     static final class Job {
         final Mode mode;
         final int captured, used, maxShiftPx;
-        final boolean largeDngFirst;
+        final boolean largeDngFirst, compact;
 
         // Before registration use captured == used. Re-evaluate with accepted indices
         // and ceil(max absolute DIS component in sensor pixels) before uploading.
@@ -60,6 +60,11 @@ final class CaptureBudget {
         }
 
         Job(Mode mode, int captured, int used, int maxShiftPx, boolean largeDngFirst) {
+            this(mode,captured,used,maxShiftPx,largeDngFirst,false);
+        }
+
+        Job(Mode mode, int captured, int used, int maxShiftPx, boolean largeDngFirst, boolean compact) {
+            this.compact = compact;
             this.mode = mode;
             this.captured = captured;
             this.used = used;
@@ -175,7 +180,7 @@ final class CaptureBudget {
             return refuse(Reason.DIS_LIMIT);
         try {
             Size output = new Size(2 * decoded.width, 2 * decoded.height);
-            return admit(new Estimate(job, null, decoded, r, 0, output), decoded, r);
+            return plan(job, null, decoded, r, 0, output);
         } catch (ArithmeticException overflow) {
             return refuse(Reason.OVERFLOW);
         }
@@ -221,7 +226,18 @@ final class CaptureBudget {
         if (fusion && multiplyExact(out.sites(), 4) > Integer.MAX_VALUE)
             return refuse(Reason.BITMAP_LIMIT);
 
-        return admit(new Estimate(job, g, d, r, packed, out), d, r);
+        return plan(job, g, d, r, packed, out);
+    }
+
+    private static Decision plan(Job job, Geometry g, Size d, Resources r, long packed, Size out) {
+        Estimate e = new Estimate(job, g, d, r, packed, out, job.compact);
+        // Only the paired backend honors the smaller native scratch limit. Its
+        // >20-frame lookahead may stage every frame, so retain that budget.
+        if (!e.compact && (job.mode == Mode.NIGHT ||
+                job.mode == Mode.NANO && job.used > 4 && job.used <= 20)
+                && r.backend == Backend.WINDOWED_V1 && e.peakBytes > r.memory)
+            e = new Estimate(job, g, d, r, packed, out, true);
+        return admit(e, d, r);
     }
 
     private static Decision admit(Estimate e, Size d, Resources r) {
@@ -245,14 +261,16 @@ final class CaptureBudget {
     static final class Estimate {
         final Size output, window;
         final Input input;
-        final boolean boundedPreview;
+        final boolean boundedPreview, compact;
         final int halo, chunkFrames, residentFrames;
         final long cameraBytes, transferBytes, decodeBytes, tensorBytes, registrationBytes,
                 reconstructionBytes, outputBytes, reserveBytes, peakBytes, spoolBytes, diskBytes;
         final long fullRawBytes, windowRawBytes, fullPeakBytes, windowPeakBytes;
         final long rawHeadroom, rawBytes, planeBytes, largestAllocation;
 
-        private Estimate(Job j, Geometry g, Size decoded, Resources r, long packed, Size output) {
+        private Estimate(Job j, Geometry g, Size decoded, Resources r, long packed, Size output, boolean compact) {
+            this.compact = compact;
+            int capacity = Math.min(compact ? 4 : 20, j.used);
             this.output = output;
             boolean nano = j.mode == Mode.NANO, night = j.mode == Mode.NIGHT;
             boolean fusion = nano || night;
@@ -296,13 +314,11 @@ final class CaptureBudget {
             windowRawBytes = nano ? win * 5 * j.used : 0;
             long largestWorkspace;
             if (nano) {
-                // Bound scratch independently of input strategy. Do not assume a small
-                // RAW chunk also shrinks all workspaces or the look-ahead queue.
-                int capacity = Math.min(20, j.used);
+                // RawBurst chunks bound both lowpass planes and alternating FrameCheck inputs.
                 long stats = 320L * 320 * 16 * 18 * 4;
                 long aux = 320L * 320 * 24 * 4, delta = 320L * 320 * 16 * 3 * 4;
                 long frameCheck = 328L * 328 * 17 * 4;
-                long frameSlots = Math.max(2L * capacity, j.used <= 50 ? j.used : 0);
+                long frameSlots = Math.max(2L * capacity, j.used > 20 && j.used <= 50 ? j.used : 0);
                 // A failed host map retains one copy per tensor in Pipeline::stage.
                 long fallback = sum(stats, aux, delta, capacity * frameCheck);
                 tensorBytes = sum(2 * (stats + aux), delta, frameSlots * frameCheck, fallback);
@@ -315,18 +331,23 @@ final class CaptureBudget {
                 largestWorkspace = largest(4 * n, flow, stats, capacity * frameCheck,
                         lowH, lowV, 4 * rgb, motion, availability);
             } else {
-                // Before decode no frame is known to be compact. Include mapped pages
-                // and interpreter storage separately from direct tensor buffers.
+                // NightJob keeps the FP32 reference. On the paired path only the
+                // auxiliaries can be compact. Both live gates recount actual files
+                // before committing the bitmap, tensors or mappings.
                 reconstructionBytes = night ? sum(NightMemoryPlan.WORKSPACE, NightMemoryPlan.ARENA,
-                        NightMemoryPlan.mapped(n, 0)) : 0;
+                        NightMemoryPlan.mapped(n, compact ? NightMemoryPlan.FRAMES - 1 : 0)) : 0;
                 tensorBytes = !night ? 0 : NightMemoryPlan.doublePeak(sum(cameraBytes, transferBytes,
-                        decodeBytes, registrationBytes, reconstructionBytes, outputBytes), 0) <= r.memory
+                        registrationBytes, reconstructionBytes, outputBytes), 0) <= r.memory
                         ? NightMemoryPlan.DOUBLE : NightMemoryPlan.SINGLE;
                 largestWorkspace = 0;
             }
 
-            long fixed = sum(cameraBytes, transferBytes, decodeBytes, tensorBytes, registrationBytes,
-                    reconstructionBytes, outputBytes);
+            // decodeBurst drains all readers before checkBitmap. Keep the camera,
+            // transfer, DIS and warm interpreter allowance across the boundary.
+            long fixed = sum(cameraBytes, transferBytes, registrationBytes, night
+                    ? Math.max(sum(decodeBytes, NightMemoryPlan.SINGLE),
+                               sum(tensorBytes, reconstructionBytes, outputBytes))
+                    : sum(decodeBytes, tensorBytes, reconstructionBytes, outputBytes));
             // peak = working + ceil(working/8) + 64 MiB. Invert without multiplying RAM by 8.
             long usable = Math.max(0, r.memory - FIXED_RESERVE);
             rawHeadroom = Math.min(r.rawAggregate, Math.max(0, usable - ceilDiv(usable, 9) - fixed));
@@ -340,7 +361,7 @@ final class CaptureBudget {
             residentFrames = !nano ? 0 : input == Input.FULL && early ? j.captured : j.used;
             rawBytes = input == Input.WINDOWED ? windowRawBytes : fullRawBytes;
             planeBytes = !nano ? 0 : 4 * (input == Input.WINDOWED ? win : n);
-            chunkFrames = !nano ? 0 : (int) Math.min(Math.min(20, residentFrames), r.rawAllocation / planeBytes);
+            chunkFrames = !nano ? 0 : (int) Math.min(Math.min(compact ? 4 : 20, residentFrames), r.rawAllocation / planeBytes);
             largestAllocation = Math.max(largestWorkspace, planeBytes * chunkFrames);
             peakBytes = input == Input.WINDOWED ? windowPeakBytes : fullPeakBytes;
             reserveBytes = peakBytes - fixed - rawBytes;

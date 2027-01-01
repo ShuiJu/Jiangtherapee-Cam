@@ -54,6 +54,61 @@ final class N7Htp {
     private static boolean attemptedCacheFlush;
 
     static boolean ready() { return active!=null && !warming.get(); }
+    static boolean preparing() { return warming.get(); }
+
+    // The delegate knows the DSP ISA. File presence alone cannot establish FP16 support.
+    private static Boolean fp16;
+    static synchronized boolean supportsHtp(Context context) {
+        if (fp16 != null) return fp16;
+        File libs = new File(context.getApplicationInfo().nativeLibraryDir);
+        boolean paired = false;
+        String[] files = libs.list();
+        if (files != null && new File(libs, "libQnnHtp.so").isFile()) {
+            for (String name : files) {
+                if (name.matches("libQnnHtpV[0-9]+Stub[.]so") && new File(libs, name).isFile()
+                        && new File(libs, name.replace("Stub", "Skel")).isFile()) {
+                    paired = true;
+                    break;
+                }
+            }
+        }
+        try {
+            fp16 = paired && QnnDelegate.checkCapability(QnnDelegate.Capability.HTP_RUNTIME_FP16);
+        } catch (RuntimeException | LinkageError failure) {
+            Log.w(TAG, "HTP capability unavailable", failure);
+            fp16 = false;
+        }
+        Log.i(TAG, "HTP paired=" + paired + " FP16=" + fp16);
+        return fp16;
+    }
+    private static File cacheDir(Context context,String name) {
+        String prefix="prior".equals(name) ? "n7v5-htp-607f97f9b308" : "n7v5-htp";
+        return new File(context.getCodeCacheDir(),prefix+"-"+Build.FINGERPRINT.hashCode());
+    }
+    static boolean coldHtp(Context app) {
+        return active==null && supportsHtp(app) && (!FirstRunState.hasContext(cacheDir(app,"prior"))
+                || !FirstRunState.hasContext(cacheDir(app,"frame")));
+    }
+    private static volatile boolean cpuRequired;
+    static boolean needsCpu() {
+        N7Htp engine=active;
+        return engine==null ? cpuRequired : engine.fallback!=null;
+    }
+
+    // Night owns a different model. Retire idle Nano delegates on their EGL
+    // owner, serialized with job acquisition, warmup and release.
+    static void trimForNight() {
+        inference.execute(() -> {
+            N7Htp engine=active;
+            if (engine==null || engine.jobs!=0) return;
+            active=null;
+            for (Session session : new Session[]{engine.frame,engine.prior}) {
+                try { session.close(); }
+                catch (RuntimeException | LinkageError error) { Log.w(TAG,"Nano teardown",error); }
+            }
+            Log.i(TAG,"Retired idle Nano sessions for Night");
+        });
+    }
 
     static void prewarm(Context context, Consumer<Fallback> onFallback) {
         N7Htp cached = active;
@@ -61,12 +116,14 @@ final class N7Htp {
             cached.reportFallback(onFallback);
             return;
         }
-        if (!warming.compareAndSet(false, true)) return;
+        // The initial mode request already owns prepareLaunch. Only prewarm a
+        // previously prepared session that was trimmed, on the same setup lane.
+        if (!FirstRun.ready(10) || !warming.compareAndSet(false, true)) return;
         Context app = context.getApplicationContext();
-        inference.execute(() -> {
+        Runnable restore = () -> {
             long started = SystemClock.elapsedRealtime();
             try {
-                N7Htp session = get(app);
+                N7Htp session = onInference(() -> get(app));
                 session.reportFallback(onFallback);
                 Log.i(TAG, "N7 preview warmup ready in "
                     + (SystemClock.elapsedRealtime() - started) + " ms: " + session.backend());
@@ -75,7 +132,12 @@ final class N7Htp {
             } finally {
                 warming.set(false);
             }
-        });
+        };
+        try { FirstRunState.accelerator.execute(restore); }
+        catch (java.util.concurrent.RejectedExecutionException busy) {
+            warming.set(false);
+            Log.w(TAG,"Preview warmup busy",busy);
+        }
     }
 
     private static N7Htp get(Context context) throws Exception {
@@ -95,6 +157,7 @@ final class N7Htp {
         engine.flushOnIdle = !attemptedCacheFlush
                 && engine.prior.backend == Backend.HTP && engine.frame.backend == Backend.HTP
                 && SystemClock.elapsedRealtime() - opening >= 3000;
+        cpuRequired = engine.fallback != null;
         active = engine;
         return engine;
     }
@@ -130,8 +193,7 @@ final class N7Htp {
                 || platform.matches(".*(?:^|[^a-z0-9])(?:mtk|mt[6-9][0-9]{3}).*");
         if (mediatek) {
             backends = new Backend[]{Backend.NPU, Backend.GPU, Backend.CPU};
-        } else if (platform.contains("qcom") || platform.contains("qualcomm") || platform.contains("qti")
-                || platform.matches(".*(?:^|[^a-z0-9])sm[0-9]{4}.*")) {
+        } else if (supportsHtp(context)) {
             backends = new Backend[]{Backend.HTP, Backend.GPU, Backend.CPU};
         } else {
             backends = new Backend[]{Backend.GPU, Backend.CPU};
@@ -141,6 +203,7 @@ final class N7Htp {
     static Job openJob(Context context, Consumer<Fallback> onFallback, N7CaptureDiagnostics diagnostics) throws Exception {
         Job job = onInference(() -> {
             N7Htp engine = get(context);
+            if (engine.fallback != null) CpuFallback.require(context);
             Job result = new Job(engine, onFallback, diagnostics);
             engine.jobs++;
             return result;
@@ -217,13 +280,17 @@ final class N7Htp {
                     new File(directory).getUsableSpace(), 0, maxAllocation, rawAllocation, rawAggregate,
                     false, CaptureBudget.Backend.WINDOWED_V1);
             CaptureBudget.Decision decision = CaptureBudget.afterDis(
-                    new CaptureBudget.Job(CaptureBudget.Mode.NANO, captured, used, maxShiftPx),
+                    new CaptureBudget.Job(CaptureBudget.Mode.NANO, captured, used, maxShiftPx, false, diagnostics.compact),
                     new CaptureBudget.Size(width, height), resources, diagnostics.policy);
             if (!decision.accepted()) throw new IOException("N7 " + decision.reason
                     + " required=" + decision.required + " available=" + decision.available);
             diagnostics.rawGrant = decision.estimate;
+            android.util.Log.i("JCamN7","afterDIS used="+used+" input="+decision.estimate.input+
+                    " chunk="+decision.estimate.chunkFrames+" peak="+decision.estimate.peakBytes+" available="+memory);
             return decision.estimate.rawBytes;
         }
+
+        int rawChunkFrames() { return diagnostics.rawGrant.chunkFrames; }
 
         void prior(ByteBuffer stats, ByteBuffer aux, ByteBuffer result) throws Exception {
             engine.run(true, new Object[]{stats, aux}, Collections.singletonMap(0, result), onFallback);
@@ -264,6 +331,10 @@ final class N7Htp {
     private Session open(String name, int start, StringBuilder reasons, String stage) throws Exception {
         for (int index = start; index < backends.length; index++) {
             Backend backend = backends[index];
+            if (backend == Backend.CPU) {
+                cpuRequired = true;
+                CpuFallback.require(context);
+            }
             long opening = SystemClock.elapsedRealtime();
             try {
                 Session session = new Session(context, name, backend, index, mediatek);
@@ -274,7 +345,7 @@ final class N7Htp {
                     if (fallback != null) reason = fallback.reason + "\n\n" + reason;
                     fallback = new Fallback(reason);
                 }
-                Log.i(TAG, name + " selected " + backend.label);
+                Log.i(TAG, name + " selected " + backend.label + " ms=" + (SystemClock.elapsedRealtime()-opening));
                 return session;
             } catch (Exception | LinkageError | OutOfMemoryError error) {
                 history.append(name + " " + backend + " open failed " +
@@ -431,8 +502,9 @@ final class N7Htp {
             options.setHtpPrecision(QnnDelegate.Options.HtpPrecision.HTP_PRECISION_FP16);
             options.setHtpPerformanceMode(QnnDelegate.Options.HtpPerformanceMode.HTP_PERFORMANCE_BURST);
             options.setHtpUseConvHmx(QnnDelegate.Options.HtpUseConvHmx.HTP_CONV_HMX_ON);
-            options.setLogLevel(QnnDelegate.Options.LogLevel.LOG_LEVEL_ERROR);
-            File cache = new File(context.getCodeCacheDir(), ("prior".equals(name) ? "n7v5-htp-607f97f9b308" : "n7v5-htp") + "-" + Build.FINGERPRINT.hashCode());
+            options.setLogLevel(Log.isLoggable("JCamHTP", Log.DEBUG)
+                    ? QnnDelegate.Options.LogLevel.LOG_LEVEL_INFO : QnnDelegate.Options.LogLevel.LOG_LEVEL_ERROR);
+            File cache = cacheDir(context,name);
             File seed=null;
             if (cache.isDirectory() || cache.mkdirs()) {
                 MessageDigest digest = MessageDigest.getInstance("SHA-256");

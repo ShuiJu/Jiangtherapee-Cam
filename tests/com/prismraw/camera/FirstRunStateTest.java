@@ -12,7 +12,7 @@ public final class FirstRunStateTest {
         final AtomicLong time=new AtomicLong();
         final FirstRunState state=new FirstRunState(time::get);
         int nanos, warms, cpus, failures;
-        boolean qnn=true, failNano, failWarm, failCpu, slowNano, slowWarm, slowCpu, nanoCpu;
+        boolean qnn=true, failNano, failWarm, failCpu, slowNano, slowWarm, slowCpu, nanoCpu, cold;
 
         public String nano() throws Exception {
             nanos++;
@@ -21,6 +21,10 @@ public final class FirstRunStateTest {
             return nanoCpu ? "Prior LiteRT GPU / FrameCheck XNNPACK CPU" : "Qualcomm HTP";
         }
         public boolean supportsHtp() { return qnn; }
+        public boolean coldHtp(FirstRunState.Backend backend) {
+            assert backend!=NIGHT_CPU;
+            return cold;
+        }
         public boolean warm(BoundedWait.Deadline deadline, boolean retry) throws IOException {
             assert retry==(warms>0);
             warms++;
@@ -78,6 +82,17 @@ public final class FirstRunStateTest {
         fallback.run(false);
         assert fallback.state.state(NIGHT_HTP)==TIMED_OUT && fallback.state.state(NIGHT_CPU)==READY;
         assert fallback.state.cpu() && !fallback.state.quiet(true,false) && fallback.failures==1;
+
+        Fake night=new Fake();
+        night.slowWarm=night.failCpu=true;
+        assert night.state.beginMode(11,false);
+        night.state.prepare(night,11);
+        assert night.state.state(NIGHT_HTP)==TIMED_OUT && night.state.state(NIGHT_CPU)==FAILED;
+        night.cold=true;
+        assert night.state.beginMode(11,true);
+        night.state.prepare(night,11);
+        assert night.state.ready(11) && !night.state.cpu() && night.nanos==0;
+        assert night.warms==2 && night.cpus==1 && night.failures==2;
 
         Fake retry=new Fake();
         retry.failWarm=retry.failCpu=true;

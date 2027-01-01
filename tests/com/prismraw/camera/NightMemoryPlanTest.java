@@ -21,7 +21,7 @@ public final class NightMemoryPlanTest {
         assert SINGLE == INPUT + OUTPUT && DOUBLE == SINGLE + INPUT;
         assert SCRATCH == 22_740_480 && WORKSPACE == SCRATCH + 6_291_456;
         long n = 12_000_000;
-        long fixed = 80 * n + 20 + 160L * 250 * 188 + WORKSPACE + SINGLE + 8 * n;
+        long fixed = 20 * n + 20 + 160L * 250 * 188 + WORKSPACE + ARENA + 8 * n;
         long one = peak(fixed + SINGLE), two = peak(fixed + DOUBLE);
         NightMemoryPlan p = plan(two, 0, false, 0);
         assert p.singlePeak == one && p.doublePeak == two && p.mode == Mode.DOUBLE;
@@ -29,15 +29,19 @@ public final class NightMemoryPlanTest {
         assert plan(one, 0, false, 0).mode == Mode.SINGLE;
         assert plan(one - 1, 0, false, 0).mode == Mode.REFUSE;
         // One FP32 reference, 19 compact helpers, and one live ARGB bitmap.
-        long remaining = fixed - 38 * n - 4 * n;
-        assert mapped(n, 19) == 42 * n && mapped(n, 20) == 40 * n;
+        long remaining = fixed - 8 * n - 4 * n;
+        assert mapped(n, 19) == 12 * n && mapped(n, 20) == 10 * n;
+        assert mapped(n, 15) == 20 * n && mapped(n, 16) == 18 * n;
+        assert ARENA + SINGLE >= CPU_ARENA + 21L * output(CPU_SIDE);
+        assert new NightMemoryPlan(4000,3000,19,Long.MAX_VALUE,true,0,true).singlePeak
+                == peak(remaining - ARENA + 2 * SINGLE);
         p = plan(peak(remaining), 19, true, SINGLE);
         assert p.mode == Mode.SINGLE && p.singlePeak == peak(remaining);
         assert p.doublePeak == peak(remaining + INPUT);
         p = plan(peak(remaining), 19, true, DOUBLE);
         assert p.mode == Mode.DOUBLE && p.singlePeak == p.doublePeak;
         assert plan(p.singlePeak - 1, 19, true, DOUBLE).mode == Mode.REFUSE;
-        assert new NightMemoryPlan(8000, 8000, 0, Long.MAX_VALUE, false, 0).singlePeak > 1L << 32;
+        assert new NightMemoryPlan(8000, 8000, 0, Long.MAX_VALUE, false, 0).singlePeak > 1L << 31;
         assert new NightMemoryPlan(16, 16384, 0, 0, true, 0).mode == Mode.REFUSE;
         invalid(14, 16, 0, 0, 0);
         invalid(64, 65, 0, 0, 0);

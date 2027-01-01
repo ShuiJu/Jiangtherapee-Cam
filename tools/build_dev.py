@@ -1,6 +1,7 @@
 """Bootstrap a local JCam runtime payload or build a development APK from it."""
 import argparse
 import copy
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -8,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.request
 from zipfile import BadZipFile, ZipFile
 
 from build_113 import APKTOOL_SHA, ROOT, assemble, check
@@ -18,16 +20,51 @@ from validate_dev import check_native, find_android, find_jdk
 BASE = ROOT / ".cache/runtime-base"
 KERNEL = "assets/n7v5/kernels.cl"
 N7 = "libJCamN7.so"
+LIB = "lib/arm64-v8a/"
+QNN = json.loads((ROOT / "third_party/qnn-runtime.json").read_text("utf8"))
+EXTRA = {LIB + name: sha for name, sha in QNN["libraries"].items()}
 
 
-def strip_archive(source, target, slots, nested):
+def qnn_additions(runtime):
+    """Extend only the verified 2.52.0 runtime. Never import the AAR wholesale."""
+    cache = ROOT / ".cache/qnn-2.52.0"
+    cache.mkdir(parents=True, exist_ok=True)
+    aar = cache / QNN["url"].rsplit("/", 1)[1]
+    if not aar.is_file():
+        with tempfile.TemporaryDirectory(dir=cache) as tmp:
+            download = Path(tmp) / aar.name
+            with urllib.request.urlopen(QNN["url"], timeout=120) as src, download.open("wb") as dst:
+                shutil.copyfileobj(src, dst)
+            check(digest(download) == QNN["sha256"], "Invalid QNN runtime download")
+            download.replace(aar)
+    check(digest(aar) == QNN["sha256"], f"Invalid QNN runtime: {aar}")
+    with ZipFile(aar) as vendor, ZipFile(runtime) as base:
+        names = ["Htp", "HtpPrepare", "System"]
+        names += [f"HtpV{v}{part}" for v in (73, 75, 79, 81) for part in ("Stub", "Skel")]
+        for name in names:
+            path = LIB + "libQnn" + name + ".so"
+            check(base.read(path) == vendor.read("jni/" + path[4:]), f"QNN version mismatch: {path}")
+        additions = {}
+        for path, expected in EXTRA.items():
+            data = vendor.read("jni/" + path[4:])
+            check(hashlib.sha256(data).hexdigest() == expected, f"QNN library mismatch: {path}")
+            additions[path] = data
+        return additions
+
+
+def strip_archive(source, target, slots, nested, extras=None):
     """Keep compression and ordering, but no old code, signatures or alignment padding."""
     with ZipFile(source) as src, ZipFile(target, "w") as dst:
         names = src.namelist()
         check(len(names) == len(set(names)), "Duplicate ZIP entries")
         check(slots | nested.keys() <= set(names), "Incompatible runtime layout")
+        if extras and extras.keys() & set(names):
+            check(extras.keys() <= set(names), "Incomplete development QNN runtime")
         for info in src.infolist():
             name = info.filename
+            if extras and name in extras:
+                check(hashlib.sha256(src.read(info)).hexdigest() == extras[name], f"Invalid {name}")
+                continue
             if name.startswith("META-INF/") and name.upper().endswith((".SF", ".RSA", ".DSA", ".EC", ".MF")):
                 continue
             item = copy.copy(info)
@@ -44,8 +81,6 @@ def strip_archive(source, target, slots, nested):
 
 
 def bootstrap(args, spec):
-    import hashlib
-
     seed = digest(args.apk)
     if args.sha256:
         check(seed == args.sha256.lower(), "Input APK SHA-256 mismatch")
@@ -59,7 +94,7 @@ def bootstrap(args, spec):
     args.base.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=args.base) as work:
         payload = Path(work) / "payload.zip"
-        strip_archive(args.apk, payload, slots, spec["runtimeSources"])
+        strip_archive(args.apk, payload, slots, spec["runtimeSources"], EXTRA)
         with ZipFile(payload) as src:
             diff = expected ^ set(src.namelist())
             check(not diff, f"Incompatible JCam APK layout: {sorted(diff)[:4]}")
@@ -96,7 +131,7 @@ def build(args, spec):
     args.check_release = False
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=args.out.parent.resolve()) as tmp:
-        assemble(args, Path(tmp))
+        assemble(args, Path(tmp), qnn_additions(args.runtime_apk))
 
 
 def main():

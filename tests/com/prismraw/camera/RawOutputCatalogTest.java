@@ -110,10 +110,13 @@ public final class RawOutputCatalogTest {
         expect(fallback, PUBLIC, DEFAULT);
         check(fallback.rejected.get(0).admission.reason == Reason.WINDOWED_INPUT_REQUIRED,
                 "report the unavailable window backend before falling back");
-        Selection night = constrained.choose("84", "large", NIGHT, Target.ANY, limited);
+        expect(constrained.choose("84", "large", NIGHT, Target.ANY, limited), PUBLIC, "large");
+        Resources tight = new Resources(2 * GIB, 24 * GIB, 512 * MIB, 512 * MIB, 256 * MIB,
+                false, Backend.FULL_ONLY);
+        Selection night = constrained.choose("84", "large", NIGHT, Target.ANY, tight);
         expect(night, PUBLIC, DEFAULT);
         check(night.rejected.get(0).admission.reason == Reason.PEAK_MEMORY,
-                "even SINGLE exceeds the 6 GiB pre-capture budget");
+                "even SINGLE exceeds the 2 GiB pre-capture budget");
         expect(constrained.choose("84", "large", NIGHT, Target.ANY, FULL), PUBLIC, "large");
         check(reason(new Stream("max", large, Path.MAXIMUM_RESOLUTION, PAIR, true, EnumSet.of(Mode.NANO)),
                 NANO) == Reason.UNSUPPORTED_COMBINATION, "maximum sensor mode is distinct from large regular RAW");

@@ -1,6 +1,6 @@
 """Build JCam 11.3 with the public APK as a pinned runtime for models and native dependencies."""
 from pathlib import Path
-from zipfile import ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 import argparse
 import copy
 import hashlib
@@ -131,7 +131,7 @@ def update_archive(source, mapping, verify):
     return buffer.getvalue()
 
 
-def assemble(args, tmp):
+def assemble(args, tmp, qnn_additions=None):
     spec = json.loads((ROOT / "source-manifest.json").read_text("utf8"))
     res = resources(args, tmp)
     patches = {"classes.dex": dex(args, tmp, res, spec["dexSha256"])}
@@ -153,6 +153,11 @@ def assemble(args, tmp):
                 check(dest in spec["nativeOverrides"], f"Unknown library: {lib.name}")
                 patches[dest] = lib.read_bytes()
         check(patches.keys() <= set(runtime.namelist()), "Invalid APK overlay")
+        if qnn_additions:
+            check(not args.check_release and qnn_additions.keys().isdisjoint(runtime.namelist()),
+                  "Invalid development QNN additions")
+            check('android:extractNativeLibs="true"' in (ROOT / "app/AndroidManifest.xml").read_text("utf8"),
+                  "Compressed QNN libraries require APK extraction")
         for item in runtime.infolist():
             name = item.filename
             if name in spec["runtimeSources"]:
@@ -160,8 +165,13 @@ def assemble(args, tmp):
             elif name in patches:
                 out.writestr(copy.copy(item), patches[name])
             else:
-                with runtime.open(item) as src, out.open(copy.copy(item), "w") as dst:
+                target = copy.copy(item)
+                if qnn_additions and name in ("lib/arm64-v8a/libQnnHtpV73Stub.so", "lib/arm64-v8a/libQnnHtpV73Skel.so"):
+                    target.compress_type = ZIP_DEFLATED
+                with runtime.open(item) as src, out.open(target, "w") as dst:
                     shutil.copyfileobj(src, dst, 1024 * 1024)
+        for name, data in (qnn_additions or {}).items():
+            out.writestr(ZipInfo(name), data, compress_type=ZIP_DEFLATED)
     staged = tmp / "aligned.apk"
     run(args.tools / "zipalign", "-P", "16", "4", tmp / "unsigned.apk", staged)
     if args.keystore:

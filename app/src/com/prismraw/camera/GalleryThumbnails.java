@@ -24,6 +24,8 @@ final class GalleryThumbnails {
     private static final Object[] locks=new Object[32];
     static { for(int i=0;i<locks.length;i++)locks[i]=new Object(); }
 
+    static void trim() { cache.evictAll(); } // Views can still own these bitmaps.
+
     static Bitmap cached(Uri uri){
         Preview p=cache.get(uri);
         return p==null ? null : p.bitmap;

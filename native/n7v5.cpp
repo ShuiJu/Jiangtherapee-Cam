@@ -1163,6 +1163,7 @@ extern "C" JNIEXPORT jdoubleArray JNICALL Java_com_prismraw_camera_N7Job_runNati
         Inference net(env,model,cells);
         const uint64_t allocation = gpu.rawAllocationBudget(), aggregate = gpu.rawAggregateBudget();
         uint64_t grant = aggregate;
+        U chunkLimit = 20;
         if (!sample) {
             auto admit = env->GetMethodID(env->GetObjectClass(model), "admitRaw",
                                           "(Ljava/lang/String;IIIIIJJJ)J");
@@ -1173,9 +1174,18 @@ extern "C" JNIEXPORT jdoubleArray JNICALL Java_com_prismraw_camera_N7Job_runNati
             require(!env->ExceptionCheck() && bytes > 0 && uint64_t(bytes) <= aggregate,
                     "N7 INVALID_RESOURCES: RAW grant");
             grant = uint64_t(bytes);
+            auto limit = env->GetMethodID(env->GetObjectClass(model), "rawChunkFrames", "()I");
+            require(limit, "N7 missing chunk budget");
+            chunkLimit = U(env->CallIntMethod(model, limit));
+            require(!env->ExceptionCheck() && chunkLimit && chunkLimit <= 20, "N7 invalid chunk budget");
         }
         const U used = U(motion.accepted.size());
-        const n7::RawPlan plan(grid, used, motion.maxShiftPx, allocation, grant);
+        auto makePlan = [&](bool retry) {
+            n7::RawPlan p(grid, used, motion.maxShiftPx, allocation, grant, retry);
+            p.chunkFrames = std::min(p.chunkFrames, chunkLimit);
+            return p;
+        };
+        const auto plan = makePlan(false);
         require(sample || grant == plan.bytes, "N7 INVALID_RESOURCES: Java/native budget mismatch");
         std::optional<RawBurst> storage;
         try {
@@ -1185,7 +1195,7 @@ extern "C" JNIEXPORT jdoubleArray JNICALL Java_com_prismraw_camera_N7Job_runNati
             // every earlier chunk, so the retry never holds two sets of RAW buffers.
             if (sample || plan.windowed || plan.windowSites >= sites) throw;
             __android_log_print(ANDROID_LOG_WARN, "JCamN7", "Retry windowed RAW: %s", error.what());
-            storage.emplace(gpu, n7::RawPlan(grid, used, motion.maxShiftPx, allocation, grant, true),
+            storage.emplace(gpu, makePlan(true),
                             root, sourceIndices);
         }
         RawBurst& input = *storage;

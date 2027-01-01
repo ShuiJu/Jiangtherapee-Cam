@@ -46,7 +46,11 @@ public final class CaptureBudgetTest {
         Estimate window = expect(NANO, g, resources(below, Backend.WINDOWED_V1), Reason.OK);
         check(window.input == Input.WINDOWED && window.rawBytes == 748L * 748 * 19 * 5,
                 "windowed input must replace, not supplement, full-res planes");
-        expect(NANO, g, resources(window.peakBytes - 1, Backend.WINDOWED_V1), Reason.PEAK_MEMORY);
+        Estimate small = expect(NANO, g, resources(window.peakBytes - 1, Backend.WINDOWED_V1), Reason.OK);
+        check(small.compact && small.chunkFrames == 4 && small.rawBytes == window.rawBytes
+                && small.peakBytes < window.peakBytes && small.tensorBytes < window.tensorBytes,
+                "compact scratch preserves all registered planes");
+        expect(NANO, g, resources(small.peakBytes - 1, Backend.WINDOWED_V1), Reason.PEAK_MEMORY);
         System.out.printf(java.util.Locale.ROOT,
                 "Nano %s MiB: input %.1f, full peak %.1f, window peak %.1f, disk %.1f%n",
                 g.raw, full.rawBytes / (double) MIB, full.peakBytes / (double) MIB,
@@ -70,8 +74,11 @@ public final class CaptureBudgetTest {
                 "already allocated outputs and decoded files must not be charged twice");
         Resources exact = runtime(e.peakBytes, e.diskBytes, e.planeBytes, e.rawBytes);
         check(afterDis(NANO, d, exact).accepted(), "exact single-plane, aggregate and peak limits");
-        check(afterDis(NANO, d, runtime(e.peakBytes - 1, e.diskBytes, e.planeBytes, e.rawBytes)).reason
-                == Reason.PEAK_MEMORY, "reject one byte below remaining peak");
+        Decision small = afterDis(NANO, d, runtime(e.peakBytes - 1, e.diskBytes, e.planeBytes, e.rawBytes));
+        check(small.accepted() && small.estimate.compact && small.estimate.chunkFrames == 1,
+                "compact DIS respects the device allocation limit");
+        check(afterDis(NANO, d, runtime(small.estimate.peakBytes - 1, e.diskBytes, e.planeBytes, e.rawBytes)).reason
+                == Reason.PEAK_MEMORY, "reject one byte below compact peak");
         check(afterDis(NANO, d, runtime(16 * GIB, e.diskBytes - 1, e.planeBytes, e.rawBytes)).reason
                 == Reason.TEMP_STORAGE, "remaining export storage");
         check(afterDis(NANO, d, runtime(16 * GIB, e.diskBytes, e.planeBytes - 1, e.rawBytes)).reason
@@ -103,9 +110,11 @@ public final class CaptureBudgetTest {
                 "paired preflight must select the window grant");
         check(e.rawBytes < ProcessingPolicy.SAVER_RAW_BYTES,
                 "paired preflight aggregate must retain the Saver bound");
-        expect(NANO, g, new Resources(e.peakBytes - 1, 24 * GIB, 512 * MIB,
+        Estimate small = expect(NANO, g, new Resources(e.peakBytes - 1, 24 * GIB, 512 * MIB,
                 3 * GIB, 3 * GIB, ProcessingPolicy.SAVER_RAW_BYTES, false,
-                Backend.WINDOWED_V1), Reason.PEAK_MEMORY);
+                Backend.WINDOWED_V1), Reason.OK);
+        check(small.compact && small.input == Input.WINDOWED && small.rawBytes == e.rawBytes,
+                "compact preflight must retain the Saver bound");
     }
 
     private static void nanoDngFirst() {
@@ -133,10 +142,14 @@ public final class CaptureBudgetTest {
                 && e.largestAllocation == old.largestAllocation, "only output cost changes");
         Resources exact = runtime(e.peakBytes, e.diskBytes, cap, cap);
         expect(enabled, g, exact, Reason.OK);
-        expect(original, g, exact, Reason.PEAK_MEMORY);
-        Decision low = evaluate(enabled, g, runtime(e.peakBytes - 1, e.diskBytes, cap, cap));
-        check(low.reason == Reason.PEAK_MEMORY && low.required == e.peakBytes && low.available == e.peakBytes - 1,
-                "one byte below preview peak");
+        Estimate normalSmall = expect(original, g, exact, Reason.OK);
+        Estimate compact = expect(enabled, g, runtime(e.peakBytes - 1, e.diskBytes, cap, cap), Reason.OK);
+        check(normalSmall.compact && compact.compact && compact.boundedPreview
+                && normalSmall.peakBytes - compact.peakBytes == saved + saved / 8, "independent savings");
+        expect(original, g, runtime(compact.peakBytes, e.diskBytes, cap, cap), Reason.PEAK_MEMORY);
+        Decision low = evaluate(enabled, g, runtime(compact.peakBytes - 1, e.diskBytes, cap, cap));
+        check(low.reason == Reason.PEAK_MEMORY && low.required == compact.peakBytes
+                && low.available == compact.peakBytes - 1, "one byte below compact preview peak");
         expect(enabled, g, runtime(e.peakBytes, e.diskBytes - 1, cap, cap), Reason.TEMP_STORAGE);
         expect(enabled, g, runtime(e.peakBytes, e.diskBytes, e.planeBytes - 1, cap), Reason.OPENCL_ALLOCATION);
         expect(enabled, g, runtime(e.peakBytes, e.diskBytes, cap, e.rawBytes - 1), Reason.PEAK_MEMORY);
@@ -169,9 +182,9 @@ public final class CaptureBudgetTest {
         Estimate e = expect(NIGHT, g, FULL, Reason.OK);
         NightMemoryPlan live = new NightMemoryPlan(8192, 6144, 0, FULL.memory, false, 0);
         long flow = 160L * 512 * 384;
-        long extra = e.cameraBytes + e.transferBytes + 21 * n + 2 * n + 2 * flow;
+        long extra = e.cameraBytes + e.transferBytes + 2 * n + 2 * flow;
         check(e.input == Input.NONE && e.rawBytes == 0 && e.outputBytes == 8 * n
-                && e.reconstructionBytes == 80 * n + NightMemoryPlan.WORKSPACE + NightMemoryPlan.ARENA,
+                && e.reconstructionBytes == 20 * n + NightMemoryPlan.WORKSPACE + NightMemoryPlan.ARENA,
                 "mapped frames, workspace and arena are separate from direct tensors");
         // All terms in extra are multiples of eight for this geometry.
         long single = live.singlePeak + extra + extra / 8;
@@ -183,6 +196,12 @@ public final class CaptureBudgetTest {
         check(expect(NIGHT, g, resources(single, Backend.FULL_ONLY), Reason.OK).peakBytes == single,
                 "exact SINGLE admission");
         expect(NIGHT, g, resources(single - 1, Backend.FULL_ONLY), Reason.PEAK_MEMORY);
+        long paired = new NightMemoryPlan(8192, 6144, 19, FULL.memory, false, 0).singlePeak
+                + extra + extra / 8;
+        Estimate reduced = expect(NIGHT, g, resources(paired, Backend.WINDOWED_V1), Reason.OK);
+        check(reduced.compact && reduced.peakBytes == paired && reduced.tensorBytes == NightMemoryPlan.SINGLE
+                && reduced.diskBytes == e.diskBytes, "Night compact fallback preserves full spool allowance");
+        expect(NIGHT, g, resources(paired - 1, Backend.WINDOWED_V1), Reason.PEAK_MEMORY);
         System.out.println("Night " + g.raw + " pre-capture bytes: single " + single + ", double " + dual);
     }
 

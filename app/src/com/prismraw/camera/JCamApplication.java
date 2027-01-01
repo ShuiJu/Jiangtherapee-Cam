@@ -18,6 +18,9 @@ public final class JCamApplication extends Application implements Application.Ac
         // Let Android schedule OpenMP workers. Some ROMs reject libomp's CPU affinity calls.
         try {
             Os.setenv("KMP_AFFINITY", "disabled", true);
+            // The banded renderer alternates parallel tiles with serial RAW
+            // unpacking. Park idle workers instead of spinning through JPEG I/O.
+            Os.setenv("KMP_BLOCKTIME", "0", false);
         } catch (ErrnoException e) {
             Log.w("JCamApplication", "Could not disable OpenMP CPU affinity", e);
         }

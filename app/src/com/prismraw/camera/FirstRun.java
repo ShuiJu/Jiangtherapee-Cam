@@ -57,10 +57,12 @@ final class FirstRun {
     }
     private static long elapsed(){return SystemClock.elapsedRealtime()-since;}
 
-    static void select(Activity activity,int mode) {
+    static synchronized void select(Activity activity,int mode) {
+        // A failed fallback says nothing about a fresh accelerator attempt.
+        // CPU permission is still checked before opening either CPU backend.
         if(mode!=10 && mode!=11 || state.ready(mode))return;
-        if(state.running()) {
-            queuedMode=mode;
+        if(task!=null && !finished) {
+            queuedMode=mode==activeMode ? 0 : mode;
             return;
         }
         queuedMode=0;
@@ -83,7 +85,13 @@ final class FirstRun {
                     Log.i(TAG,"Nano and FrameCheck "+backend+" "+elapsed());
                     return backend;
                 }
-                public boolean supportsHtp(){return NightNet.isQnn();}
+                public boolean supportsHtp(){return N7Htp.supportsHtp(app);}
+                public boolean coldHtp(FirstRunState.Backend backend){
+                    boolean cold=backend==FirstRunState.Backend.NIGHT_HTP
+                            ? !FirstRunState.hasContext(NightNet.cacheDir(app)) : N7Htp.coldHtp(app);
+                    Log.i(TAG,backend+" coldHtp="+cold);
+                    return cold;
+                }
                 public boolean warm(BoundedWait.Deadline deadline,boolean retry)throws Exception{
                     owner.stage(ProcessingModel.Stage.NIGHT);
                     NightNet.warm(app,retry);
@@ -111,12 +119,21 @@ final class FirstRun {
             owner.finish(error==null ? ProcessingModel.State.DONE :
                     owner.stopping() ? ProcessingModel.State.CANCELLED : ProcessingModel.State.FAILED,
                     error==null ? "" : Processing.clean(error)+"准备未完成"+(failure==null ? "" : " · "+failure));
-            finished=true;
-            Log.i(TAG,"finished ms="+elapsed()+" nano="+state.nanoReady()+" night="+state.nightReady()+" cpu="+state.cpu());
-            int next=queuedMode;
-            queuedMode=0;
-            if(next!=0 && !state.ready(next))start(app,next,true);
+            synchronized(FirstRun.class){
+                finished=true;
+                Log.i(TAG,"finished ms="+elapsed()+" nano="+state.nanoReady()+" night="+state.nightReady()+" cpu="+state.cpu());
+                int next=queuedMode;
+                queuedMode=0;
+                if(next!=0 && !state.ready(next))start(app,next,true);
+            }
         }
+    }
+    static boolean cpuBlocked(Context app,int mode) {
+        if (state.waiting(mode)) return false;
+        boolean needsCpu=mode==11 ? state.state(FirstRunState.Backend.NIGHT_CPU)!=FirstRunState.State.UNPREPARED
+                && state.state(FirstRunState.Backend.NIGHT_HTP)!=FirstRunState.State.READY
+                : mode==10 && N7Htp.needsCpu();
+        return needsCpu && !CpuFallback.allowed(app);
     }
     static boolean cpuInUse(int mode) {
         return mode==11 ? state.state(FirstRunState.Backend.NIGHT_CPU)==FirstRunState.State.READY
@@ -213,6 +230,12 @@ final class FirstRun {
             bar.setVisibility(done&&error!=null?GONE:VISIBLE);
             bar.setProgress(n,true);
             if(done){
+                if (error!=null && CpuFallback.MESSAGE.equals(failure)) {
+                    title.setText(error+" · CPU 回退已关闭");
+                    detail.setText("硬件加速不可用，可在偏好设置中开启 CPU 回退");
+                    setClickable(false);
+                    return;
+                }
                 title.setText(error!=null?error+" 准备失败":cpu?"已就绪 · 部分使用 CPU":"Nano 和 Night 已就绪");
                 detail.setText(error!=null?"仍可使用单帧，点按重试":cpu?"多帧合成可能较慢":"现在可以拍摄");
             }else{

@@ -119,11 +119,28 @@ final class CaptureColor {
         }
         return cached;
     }
+    private static native boolean applyLut(Bitmap bitmap,int[] table);
+    static final class NativeLook {
+        static final boolean available=load();
+        private static boolean load() {
+            try { System.loadLibrary("JCamNight"); return true; }
+            catch (LinkageError unavailable) { return false; }
+        }
+    }
     static void apply(ColorCalibration p,Bitmap bitmap) {
         if (p==null || p.identity() || bitmap==null) return;
         long start=android.os.SystemClock.elapsedRealtime();
         DirectJpegLook look=lookup(p);
         int w=bitmap.getWidth(),h=bitmap.getHeight();
+        if (bitmap.isMutable() && bitmap.getConfig()==Bitmap.Config.ARGB_8888 &&
+                bitmap.getColorSpace()!=null && bitmap.getColorSpace().isSrgb() && NativeLook.available) {
+            try {
+                if (applyLut(bitmap,look.lut())) {
+                    Log.i("JCamColor","JPEG "+w+"x"+h+" LUT native ms="+(android.os.SystemClock.elapsedRealtime()-start));
+                    return;
+                }
+            } catch (UnsatisfiedLinkError oldLibrary) { /* Use the strip implementation. */ }
+        }
         int chunk=Math.min(h,LUT_STRIP_ROWS);
         int[] strip=new int[w*chunk];
         for (int y=0;y<h;y+=chunk) {

@@ -8,13 +8,13 @@ namespace night {
 // One Engine packs one tile at a time, including when inference overlaps packing.
 class Scratch {
 public:
-    static constexpr int Side = 328, Frames = 20, Lanes = 5, Stride = Side + 48;
+    static constexpr int Side = 328, CpuSide = 168, Frames = 20, Lanes = 5, Stride = Side + 48;
     static constexpr int Horizontal = Stride * (Stride + 4) * 4;
     static constexpr int Vertical = Stride * Stride * 4;
     static constexpr int Floats = Lanes * (Horizontal + Vertical);
 
     explicit Scratch(int side) {
-        if (side != Side) throw std::invalid_argument("Night tensor side");
+        if (side != Side && side != CpuSide) throw std::invalid_argument("Night tensor side");
         storage.resize(Floats);
     }
 

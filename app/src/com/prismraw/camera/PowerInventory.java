@@ -338,7 +338,17 @@ final class PowerInventory {
     private static void check(CameraEngine e,int stride) throws IOException {
         CameraPower p=e.power;
         Geometry g=geometry(e.lens,e.activeStream,e.reader.getMaxImages(),stride);
-        Decision d=CaptureBudget.evaluate(p.burstJob,g,resources(e.context));
+        Resources available=resources(e.context);
+        Decision d=CaptureBudget.evaluate(p.burstJob,g,available);
+        if (d.estimate!=null) {
+            Estimate b=d.estimate;
+            android.util.Log.i("JCamN7","preflight frames="+p.burstJob.captured+" raw="+g.raw+
+                    " compact="+b.compact+" chunk="+b.chunkFrames+" peak="+b.peakBytes+
+                    " available="+available.memory+" camera="+b.cameraBytes+" decode="+b.decodeBytes+
+                    " tensors="+b.tensorBytes+" reconstruction="+b.reconstructionBytes+" input="+b.rawBytes+
+                    " output="+b.outputBytes+" registration="+b.registrationBytes+" transfer="+b.transferBytes);
+            if (b.compact && e.n7Diagnostics!=null) e.n7Diagnostics.compact=true;
+        }
         if (!d.accepted()) throw new IOException(CameraAdvice.verdict(d));
         if (d.estimate.boundedPreview) e.n7Diagnostics.boundedPreviewRequired=true;
         p.burstEstimate=d.estimate;

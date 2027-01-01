@@ -1,7 +1,8 @@
 package com.prismraw.camera;
 
+import java.io.File;
 import java.io.IOException;
-import java.util.concurrent.FutureTask;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.function.LongSupplier;
 
 /** Process-local launch readiness. Only the setup thread runs backend code. */
@@ -12,6 +13,7 @@ final class FirstRunState {
     interface Setup {
         String nano() throws Exception;
         boolean supportsHtp();
+        boolean coldHtp(Backend backend);
         boolean warm(BoundedWait.Deadline deadline, boolean retry) throws Exception;
         void cpu(BoundedWait.Deadline deadline) throws Exception;
         void failed(Backend backend, Throwable cause);
@@ -20,7 +22,15 @@ final class FirstRunState {
     private final LongSupplier clock;
     private final State[] states = {State.UNPREPARED, State.UNPREPARED, State.UNPREPARED};
     private boolean started, running, nanoPending, nightPending, frameCheck, nanoCpu;
-    private Thread nanoWorker;
+    // JNI may ignore interruption. A cancelled Future is not proof the compiler
+    // exited. Serialize both models and allow one retry to wait behind it.
+    static final ThreadPoolExecutor accelerator=BoundedWait.lane("jcam-setup-htp");
+
+    static boolean hasContext(File cache) {
+        File[] binaries=cache.listFiles((dir,name)->name.startsWith("qnn_binary_") && name.endsWith(".bin"));
+        if (binaries!=null) for (File binary:binaries) if (binary.isFile() && binary.length()>0) return true;
+        return false;
+    }
 
     FirstRunState(LongSupplier clock) { this.clock = clock; }
 
@@ -104,20 +114,17 @@ final class FirstRunState {
             retry=state(backend)!=State.UNPREPARED;
             states[backend.ordinal()]=State.PREPARING;
         }
-        BoundedWait.Deadline deadline=new BoundedWait.Deadline(backend==Backend.NIGHT_HTP
-                ? BoundedWait.Stage.WARM : BoundedWait.Stage.BACKEND,clock);
+        BoundedWait.Deadline deadline=null;
         State result=State.FAILED;
         boolean cpu=false;
         try {
+            BoundedWait.Stage stage=backend!=Backend.NIGHT_CPU && setup.coldHtp(backend)
+                    ? BoundedWait.Stage.HTP_COMPILE
+                    : backend==Backend.NIGHT_HTP ? BoundedWait.Stage.WARM : BoundedWait.Stage.BACKEND;
+            deadline=new BoundedWait.Deadline(stage,clock);
             if (backend==Backend.NANO) {
-                // prepareLaunch waits for the inference owner even after interruption.
-                // Keep at most one such waiter. A late return cannot change our verdict.
-                if (nanoWorker!=null && nanoWorker.isAlive()) throw new IOException("Nano still preparing");
-                FutureTask<String> task=new FutureTask<>(setup::nano);
-                nanoWorker=BoundedWait.daemon("jcam-setup-nano",task);
-                nanoWorker.start();
-                try { cpu=deadline.get(task).contains("CPU"); }
-                finally { if (!task.isCancelled()) nanoWorker=null; }
+                accelerator.purge();
+                cpu=deadline.get(accelerator.submit(setup::nano)).contains("CPU");
             } else if (backend==Backend.NIGHT_HTP) {
                 if (!setup.warm(deadline,retry)) throw new IOException("Night HTP unavailable");
             } else {
@@ -127,7 +134,7 @@ final class FirstRunState {
             result=State.READY;
         } catch (Exception | LinkageError | OutOfMemoryError failure) {
             if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
-            try { deadline.remaining(); }
+            try { if (deadline!=null) deadline.remaining(); }
             catch (IOException expired) { result=State.TIMED_OUT; }
             setup.failed(backend,failure);
         } finally {

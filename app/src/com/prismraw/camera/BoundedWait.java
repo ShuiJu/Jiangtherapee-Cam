@@ -9,7 +9,7 @@ import java.util.function.LongSupplier;
 /** Blocking helpers for processing threads only. All timing uses monotonic elapsed time. */
 final class BoundedWait {
     enum Stage {
-        WARM(90, 90), BACKEND(120, 120), DECODE(180, 30), ALIGNMENT(120, 120),
+        HTP_COMPILE(240, 240), WARM(90, 90), BACKEND(120, 120), DECODE(180, 30), ALIGNMENT(120, 120),
         DNG(180, 180), JTL_START(120, 60), JTL_COMMAND(600, 90), EXIT(2, 2);
         final long limit, idle;
         Stage(int seconds, int idleSeconds) {
@@ -75,6 +75,11 @@ final class BoundedWait {
                 throw error;
             }
         }
+    }
+
+    static ThreadPoolExecutor lane(String name) {
+        return new ThreadPoolExecutor(0,1,30,TimeUnit.SECONDS,new ArrayBlockingQueue<>(1),
+                r -> daemon(name,r),new ThreadPoolExecutor.AbortPolicy());
     }
 
     static Thread daemon(String name, Runnable task) {

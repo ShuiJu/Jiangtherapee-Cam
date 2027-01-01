@@ -1,4 +1,6 @@
 #include <android/bitmap.h>
+#include <pthread.h>
+#include "direct_jpeg_look.hpp"
 #include <android/asset_manager_jni.h>
 #include <android/log.h>
 #include <fcntl.h>
@@ -125,7 +127,7 @@ struct Tile{int x,y,sx,sy,w,h;};
 struct Engine{
  night::Scratch scratch;
  int w,h,gw,gh,red,side,core;
- float noise[160];vector<unique_ptr<Frame>> frames;vector<Tile> tiles;
+ float noise[160];array<string,night::Scratch::Frames> frames;vector<Tile> tiles;
  unique_ptr<Map> motion;
  float enc[65537];
  Engine(string path,int W,int H,int r,int S,const float* ns):scratch(S),w(W),h(H),gw((w+15)/16),gh((h+15)/16),red(r),side(S),core(S*2-144){
@@ -136,7 +138,7 @@ struct Engine{
  motion=make_unique<Map>(path+"/n7-classic.bin",20+20*gw*gh*8);
  for(int f=0;f<20;f++){
  check(((uint8_t*)motion->data)[f]==1,"Night requires all frames");
- frames.emplace_back(new Frame(path+"/"+to_string(f),size_t(w)*h));}
+ frames[f]=path+"/"+to_string(f);}
  for(int y=0;y<h;y+=core)for(int x=0;x<w;x+=core){
  int sx=clamp(x-72,0,max(0,w-side*2)),sy=clamp(y-72,0,max(0,h-side*2));
  tiles.push_back({x,y,sx,sy,min(core,w-x),min(core,h-y)});}
@@ -149,11 +151,13 @@ struct Engine{
  auto t=tiles.at(index);int W=w/2,H=h/2;
  scratch.pack([&](int f,float* tmp,float* sm){
  int a=f==9?0:f==0?9:f;
- const Frame& frame=*frames[a];
+ // The five pack lanes are the only map owners. Each releases its frame
+ // before opening the next, including when packing overlaps inference.
+ const Frame frame(frames[a],size_t(w)*h);
  auto field=(float*)((char*)motion->data+20)+a*gw*gh*2;
  auto n=noise+a*8;
  // Blur each CFA plane once in two passes, including displaced samples.
- int stride=night::Scratch::Stride,x0=t.sx/2-24,y0=t.sy/2-24;
+ int stride=side+48,x0=t.sx/2-24,y0=t.sy/2-24;
  auto reflect=[](int v,int l){v=abs(v)%(2*l-2);return min(v,2*l-2-v);};
  auto avg=[](float a,float b,float c,float d,float e){return ((a+e)+4*(b+d)+6*c)*(1.f/16);};
  for(int y=-2;y<stride+2;y++){
@@ -197,11 +201,15 @@ struct Engine{
  return rgb;
  }
 };
+extern "C" JNIEXPORT jint JNICALL Java_com_prismraw_camera_NightNet_packLanes(JNIEnv*,jclass){
+ return night::Scratch::Lanes;
+}
 extern "C" JNIEXPORT jdoubleArray JNICALL Java_com_prismraw_camera_NightNet_process(JNIEnv* e,jobject obj,jstring folder,jint w,jint h,jint flip,jintArray phase,jfloatArray noise,jdoubleArray color,jfloat exposure,jobject bitmap,jobject in,jobject next,jobject out,jint side){
  try{
  check(folder&&phase&&noise&&color&&in&&next&&out,"Night missing input");
  check(w>=16&&h>=16&&w<=16384&&h<=16384&&!((w|h)&1)&&int64_t(w)*h<=64000000
-       &&side==night::Scratch::Side&&(flip==0||flip==3||flip==5||flip==6),"Night geometry");
+       &&(side==night::Scratch::Side||side==night::Scratch::CpuSide)
+       &&(flip==0||flip==3||flip==5||flip==6),"Night geometry");
  double start=now();auto ptr=e->GetStringUTFChars(folder,nullptr);if(!ptr)return nullptr;
  auto release=[&](const char* text){e->ReleaseStringUTFChars(folder,text);};
  unique_ptr<const char,decltype(release)> chars(ptr,release);
@@ -265,4 +273,52 @@ extern "C" JNIEXPORT jdoubleArray JNICALL Java_com_prismraw_camera_NightNet_proc
  JNIEnv* e,jobject obj,jstring folder,jint w,jint h,jint flip,jintArray phase,jfloatArray noise,
  jdoubleArray color,jfloat exposure,jobject bitmap,jobject in,jobject out,jint side){
  return Java_com_prismraw_camera_NightNet_process(e,obj,folder,w,h,flip,phase,noise,color,exposure,bitmap,in,in,out,side);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_com_prismraw_camera_CaptureColor_applyLut(
+        JNIEnv* env, jclass, jobject bitmap, jintArray cube) {
+    AndroidBitmapInfo info{};
+    if (!cube || env->GetArrayLength(cube)!=33*33*33*3 ||
+            AndroidBitmap_getInfo(env,bitmap,&info)!=ANDROID_BITMAP_RESULT_SUCCESS ||
+            info.format!=ANDROID_BITMAP_FORMAT_RGBA_8888 || info.width>info.stride/4) return JNI_FALSE;
+    auto table=env->GetIntArrayElements(cube,nullptr);
+    if (!table) return JNI_FALSE;
+    void* pixels=nullptr;
+    if (AndroidBitmap_lockPixels(env,bitmap,&pixels)!=ANDROID_BITMAP_RESULT_SUCCESS) {
+        env->ReleaseIntArrayElements(cube,table,JNI_ABORT);
+        return JNI_FALSE;
+    }
+    // getPixels unpremultiplies. Reject non-opaque images before changing any pixel.
+    auto data=static_cast<uint8_t*>(pixels);
+    bool opaque=true;
+    for (unsigned y=0; opaque && y<info.height; ++y) {
+        auto row=data+size_t(y)*info.stride;
+        for (unsigned x=0; x<info.width; ++x)
+            if (row[4*x+3]!=255) { opaque=false; break; }
+    }
+    if (opaque) {
+        struct Strip { uint8_t* data; unsigned width, stride, rows; const jint* table; };
+        auto run=[](void* arg)->void* {
+            auto s=static_cast<Strip*>(arg);
+            for (unsigned y=0; y<s->rows; ++y) {
+                auto row=s->data+size_t(y)*s->stride;
+                for (unsigned x=0; x<s->width; ++x) direct_jpeg::apply(row+4*x,s->table);
+            }
+            return nullptr;
+        };
+        const unsigned count=info.height>=512 ? 4 : 1;
+        pthread_t workers[3];
+        Strip strips[4];
+        unsigned started=0;
+        for (unsigned i=0; i<count; ++i) {
+            unsigned first=i*info.height/count, end=(i+1)*info.height/count;
+            strips[i]={data+size_t(first)*info.stride,info.width,info.stride,end-first,table};
+            if (i+1<count && !pthread_create(&workers[started],nullptr,run,&strips[i])) ++started;
+            else run(&strips[i]);
+        }
+        for (unsigned i=0; i<started; ++i) pthread_join(workers[i],nullptr);
+    }
+    AndroidBitmap_unlockPixels(env,bitmap);
+    env->ReleaseIntArrayElements(cube,table,JNI_ABORT);
+    return opaque ? JNI_TRUE : JNI_FALSE;
 }

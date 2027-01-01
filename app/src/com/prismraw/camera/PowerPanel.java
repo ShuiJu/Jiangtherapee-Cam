@@ -394,6 +394,17 @@ final class PowerPanel {
         if (cameraProblem!=null && (a.power==null || cameraProblem!=a.power.planRefusal))
             return cameraProblem;
         if (a.lens==null || a.power.inventory==null) return "等待镜头就绪";
+        if (mode==10 || mode==11) {
+            GalleryThumbnails.trim();
+            if (mode==11) N7Htp.trimForNight();
+            else NightNet.trimIdle();
+            CameraEngine e=a.engine;
+            if (e!=null) e.worker.post(()->{
+                if (e.busy || e.n7CapturePending) return;
+                RawRing.refresh(e); // Re-arm on settled preview if mode selection fails.
+                discardFreeBuffers(e);
+            });
+        }
         Selection s=a.power.inventory.pick(a.lens,a.power.job(mode),false,PowerInventory.resources(a));
         return s.chosen==null ? refusal(s) : null;
     }
@@ -519,14 +530,24 @@ final class PowerPanel {
     // Owned by the accepted foreground press. Leaving the mode or pausing invalidates it.
     int pendingBurstMode;
 
+    private static void discardFreeBuffers(CameraEngine e) {
+        if (e.reader==null || e.busy || e.n7CapturePending || e.burstWriting) return;
+        try { e.reader.discardFreeBuffers(); }
+        catch (IllegalStateException retired) { /* session changed */ }
+    }
+
     static boolean autoArm(MainActivity a,android.net.Uri uri) {
         PowerPanel p=a.power;
         if (p==null) return false;
         int started=p.pendingBurstMode;
         p.pendingBurstMode=0;
-        return a.burstBusy() && CaptureUiPolicy.autoArm(a.captureMode,started,a.resumed,
+        boolean rearm=a.burstBusy() && CaptureUiPolicy.autoArm(a.captureMode,started,a.resumed,
                 uri!=null,a.cameraReady,a.n7Installed,p.planRefusal==null,
                 a.engine==null ? "unavailable" : a.engine.n7StreamProblem);
+        // The next admission check reserves the whole RAW reader again.
+        CameraEngine e=a.engine;
+        if (rearm && e!=null) e.worker.post(()->discardFreeBuffers(e));
+        return rearm;
     }
 
     static boolean captureBusy(MainActivity a) {
@@ -535,7 +556,7 @@ final class PowerPanel {
                 e!=null && (e.busy || e.n7CapturePending || e.burstWriting || e.power.burstArm!=null);
     }
 
-    private boolean shutterReady(boolean busy) {
+    private boolean shutterReady(boolean busy,String issue) {
         boolean burst=CaptureUiPolicy.burst(a.captureMode);
         boolean blocked=flash.busy() || (flash.enabled() && (burst || !flash.canShoot()));
         if (!burst && !blocked && a.engine!=null && a.cameraReady && !busy) {
@@ -543,7 +564,7 @@ final class PowerPanel {
                     a.powerShotMode(),a.exposureLocks==ExposurePriority.MANUAL)!=null;
             if (a.captureMode==0 && !SingleDng.hasCapacity(a.engine)) blocked=true;
         }
-        return CaptureUiPolicy.shutterReady(burst,burst && burstIssue(busy)==null,
+        return CaptureUiPolicy.shutterReady(burst,burst && issue==null,
                 a.shutter.isEnabled(),a.resumed && a.engine!=null && a.cameraReady,busy,blocked);
     }
 
@@ -577,7 +598,8 @@ final class PowerPanel {
         boolean enabled=burst || mode==7 || a.cameraReady && captured<0;
         a.shutter.setEnabled(enabled);
         SingleDng.controls(enabled);
-        styleShutter(a,a.power!=null && a.power.shutterReady(captureBusy(a)));
+        boolean busy=captureBusy(a);
+        styleShutter(a,a.power!=null && a.power.shutterReady(busy,burst ? a.power.burstIssue(busy) : null));
         String name=mode==10 ? "Nano" : "Night";
         a.shutter.setContentDescription(burst ? name+" 连拍并合成" : mode==7 ? "拍摄夜景" :
                 mode==9 ? "拍摄 SuperRAW" : "拍摄并保存原始 DNG");
@@ -595,6 +617,7 @@ final class PowerPanel {
     private String burstIssue(boolean busy) {
         CameraEngine e=a.engine;
         if (e!=null && (e.power.burstArm!=null || e.power.leases.inUse(e.reader))) busy=true;
+        if (!busy && FirstRun.cpuBlocked(a,a.captureMode)) return CpuFallback.MESSAGE;
         String issue=!a.n7Installed ? "缺少多帧重建组件" : planRefusal;
         if (issue==null && e!=null) issue=e.n7StreamProblem;
         boolean session=sessionReady();
@@ -607,16 +630,21 @@ final class PowerPanel {
     }
 
     int refreshBurst(boolean busy) {
-        boolean ready=shutterReady(busy);
+        String issue=CaptureUiPolicy.burst(a.captureMode) ? burstIssue(busy) : null;
+        boolean ready=shutterReady(busy,issue);
         styleShutter(a,ready);
         if (!CaptureUiPolicy.burst(a.captureMode)) return 0;
         if (!a.burstBusy()) {
             String name=a.captureMode==10 ? "Nano" : "Night";
-            boolean preparing=FirstRun.waiting(a.captureMode) || !sessionReady() && planRefusal==null &&
+            boolean preparing=FirstRun.waiting(a.captureMode) || a.captureMode==10 && N7Htp.preparing()
+                    || !sessionReady() && planRefusal==null &&
                     a.n7Installed && a.engine!=null && a.engine.n7StreamProblem==null;
-            String label=name+(ready ? " · 就绪" : busy ? " · 处理中" : preparing ? " · 准备中" :
-                    !a.burstArmed() ? " · 轻点就绪" : " · 暂不可用");
+            boolean lowMemory=issue!=null && issue.startsWith(CameraAdvice.reason(CaptureBudget.Reason.PEAK_MEMORY));
+            String label=name+(!busy && FirstRun.cpuBlocked(a,a.captureMode) ? " · CPU 回退已关闭" : ready ? " · 就绪" : busy ? " · 处理中" : preparing ? " · 准备中" :
+                    !a.burstArmed() ? " · 轻点就绪" : lowMemory ? " · 等待可用内存" : " · 暂不可用");
             if (!label.contentEquals(a.n7Bar.getText())) {
+                if (!ready && !busy && !preparing && a.burstArmed())
+                    android.util.Log.i("JCamN7",name+" waiting: "+issue+" prepared="+prepared());
                 a.n7Bar.setText(label);
                 a.n7Bar.setContentDescription(label);
             }
@@ -632,6 +660,13 @@ final class PowerPanel {
         CameraEngine e=a.engine;
         boolean busy=a.burstBusy() || Processing.capturing() || p.flash.enabled() ||
                 e!=null && (e.busy || e.n7CapturePending || e.burstWriting);
+        if (!busy && FirstRun.cpuBlocked(a,a.captureMode)) {
+            android.util.Log.i("JCamN7","CPU fallback disabled before capture mode="+a.captureMode);
+            new android.app.AlertDialog.Builder(a,Ui.alertTheme(a))
+                    .setTitle("CPU 回退已关闭").setMessage(CpuFallback.MESSAGE)
+                    .setPositiveButton("知道了",null).show();
+            return true;
+        }
         String why=p.burstIssue(busy);
         if (why==null) return false;
         if (!busy && a.n7Installed && !p.prepared()) FirstRun.select(a,a.captureMode);

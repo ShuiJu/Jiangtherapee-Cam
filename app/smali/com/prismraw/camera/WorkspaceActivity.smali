@@ -4590,6 +4590,18 @@
 
     invoke-direct {p0, v2, v0, v1, v3}, Lcom/prismraw/camera/WorkspaceActivity;->preference(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)V
 
+    const-string v0, "允许 CPU 回退"
+
+    const-string v1, "硬件加速不可用时，Nano 和 Night 使用 CPU 合成可能需要几十分钟。关闭后会提示并停止拍摄。"
+
+    const-string v2, "allowCpuFallback"
+
+    const/4 v3, 0x0
+
+    invoke-direct {p0, v2, v0, v1, v3}, Lcom/prismraw/camera/WorkspaceActivity;->preference(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)V
+
+    const/4 v3, 0x1
+
     const-string v0, "\u5b58\u50a8\u4e0e\u8f93\u51fa"
 
     invoke-direct {p0, v0}, Lcom/prismraw/camera/WorkspaceActivity;->section(Ljava/lang/String;)V

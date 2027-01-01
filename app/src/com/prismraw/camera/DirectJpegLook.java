@@ -14,6 +14,7 @@ final class DirectJpegLook {
         }
     }
     private final int[] table;
+    int[] lut() { return table; }
 
     // CaptureStyles IDs and EditRecipe modes are distinct stable formats.
     static int mode(int style,boolean skipFilter) {

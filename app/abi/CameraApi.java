@@ -209,6 +209,7 @@ class JsrSfProcessor {
 class RawRenderPipeline implements RenderPipeline {
     interface Prepared { void ready(Bitmap camera, JSONObject metadata, FilmEngine film); void failed(String reason); }
     RawRenderPipeline(Context c) {}
+    native void deliverJpeg(Callback callback, Uri output, Throwable failure);
     native int exportProgress();
     native void prepareGpu(Uri source, int method, Prepared callback);
     native void cancelPreview();

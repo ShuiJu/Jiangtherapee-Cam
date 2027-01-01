@@ -1,0 +1,10 @@
+{
+  "url": "https://repo.maven.apache.org/maven2/com/qualcomm/qti/qnn-runtime/2.52.0/qnn-runtime-2.52.0.aar",
+  "sha256": "02fb79bc70368e86a27c4d26f54cb030f51575f18ee1cc9bd5f2fdf195b30f6c",
+  "libraries": {
+    "libQnnHtpV69Skel.so": "69833dae685415d432a4b72c7538660e69e573bf21399e97b3202e22b956c38b",
+    "libQnnHtpV69Stub.so": "92423d6771148752c33826639742b054b35a1796d78c100be5595dcf777acd77",
+    "libQnnHtpV85Skel.so": "3535b31dfbcd2d79c748207a204d5826b8761f4499421ea90ea4b06ff6366e14",
+    "libQnnHtpV85Stub.so": "6824062449dd104ffb6758c1bd4894f19fa0fe4f4d5815eb448eb88c7bd66502"
+  }
+}

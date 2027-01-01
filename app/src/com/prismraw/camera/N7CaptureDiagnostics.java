@@ -47,6 +47,7 @@ final class N7CaptureDiagnostics {
     final boolean largeDngFirst;
     volatile boolean boundedPreviewRequired;
     volatile CaptureBudget.Estimate rawGrant;
+    volatile boolean compact;
     NightMemoryPlan.Mode nightBuffers;
     boolean previewEncoded;
     private final long started = SystemClock.elapsedRealtime();

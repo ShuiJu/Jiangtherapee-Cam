@@ -10,6 +10,8 @@ ROOT = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('targets', nargs='+', choices=['raw','n7','worker','range','qa','fast','cms','dis','night','edge'])
 parser.add_argument('--ndk-bin', required=True, type=Path)
+parser.add_argument('--jpeg-source', type=Path, help='Optional libjpeg-turbo source tree for RGBA capture')
+parser.add_argument('--jpeg-build', type=Path, help='Matching Android arm64 PIC build containing libjpeg.a')
 parser.add_argument('--litert-include', type=Path)
 parser.add_argument('--runtime-apk', type=Path)
 parser.add_argument('--libraw-src', type=Path)
@@ -102,10 +104,15 @@ if 'cms' in args.targets:
 
 if 'night' in args.targets:
  out=BUILD/'libJCamNight.so'
+ jpeg=[]
+ if args.jpeg_source or args.jpeg_build:
+    if not (args.jpeg_source and args.jpeg_build):
+        parser.error('--jpeg-source and --jpeg-build are required together')
+    jpeg=['-I',args.jpeg_source/'src','-I',args.jpeg_build,'native/capture_jpeg.cpp',args.jpeg_build/'libjpeg.a']
  run(cc,'--driver-mode=g++','--target=aarch64-linux-android29','-std=c++17','-O3','-march=armv8.2-a+fp16',
      '-fPIC','-fvisibility=hidden','-shared','-static-libstdc++',
      '-Wl,-z,max-page-size=16384','-Wl,--no-undefined','-Wl,--exclude-libs,ALL',
-     '-I',ROOT/'native','native/night.cpp','-ljnigraphics','-o',out)
+     '-I',ROOT/'native','native/night.cpp',*jpeg,'-ljnigraphics','-o',out)
  print(out,sha(out))
 if 'dis' in args.targets:
  out=BUILD/'libJCamDis.so'

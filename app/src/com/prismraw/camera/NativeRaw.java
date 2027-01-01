@@ -22,7 +22,12 @@ final class NativeRaw {
   demosaic.call(()->{prepareDecode(handle,assets,method,full,token);return null;});
  }
  static float capture(long handle,Bitmap target,double[] matrix,double ev) throws java.io.IOException {
-  return demosaic.call(()->renderCapture(handle,target,matrix,ev));
+  long queued=android.os.SystemClock.elapsedRealtime();
+  return demosaic.call(()->{
+   long entered=android.os.SystemClock.elapsedRealtime();
+   try { return renderCapture(handle,target,matrix,ev); }
+   finally { android.util.Log.d("RawTime","capture waitMs="+(entered-queued)+" jniMs="+(android.os.SystemClock.elapsedRealtime()-entered)); }
+  });
  }
  static String streamPreview(int raw,int lut,int output,int w,int h,int red,double[] matrix,double unit) throws java.io.IOException {
   return stream.call(()->jsrPreview(raw,lut,output,w,h,red,matrix,unit));

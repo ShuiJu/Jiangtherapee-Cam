@@ -34,16 +34,69 @@ final class SingleDng {
     // backlog at admission as well, without discarding any accepted JPEG exports.
     private static final AtomicInteger renders=new AtomicInteger();
     static boolean rendering() { return renders.get()>0; }
+    // Only the renderer produces work. An outstanding permit covers the entire
+    // encode, including publication and service completion. Never queue bitmaps.
+    private static final Semaphore publishing=new Semaphore(1);
+    private static final Executor encoder=new ThreadPoolExecutor(0,1,20,TimeUnit.SECONDS,
+            new ArrayBlockingQueue<>(1),r->new Thread(()->{
+                try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_FOREGROUND); }
+                catch (SecurityException denied) { /* Use the inherited priority. */ }
+                r.run();
+            },"JCam-JPEG"));
+    private static final ThreadLocal<String> currentRender=new ThreadLocal<>();
+    private static boolean overlap(Context context,long bitmapBytes) {
+        if (bitmapBytes>64L<<20) return false;
+        android.app.ActivityManager.MemoryInfo info=new android.app.ActivityManager.MemoryInfo();
+        context.getSystemService(android.app.ActivityManager.class).getMemoryInfo(info);
+        return !info.lowMemory && info.availMem-info.threshold >= (512L<<20)+bitmapBytes*2;
+    }
+    static void encode(Context context,long bitmapBytes,Runnable task) {
+        String id=currentRender.get();
+        if (id==null) { task.run(); return; } // synchronous editor export
+        publishing.acquireUninterruptibly();
+        boolean transferred=false;
+        try {
+            if (overlap(context,bitmapBytes)) {
+                try {
+                    encoder.execute(()->{
+                        try { task.run(); }
+                        finally {
+                            try { finishRender(id); }
+                            finally { publishing.release(); }
+                        }
+                    });
+                    transferred=true;
+                    currentRender.remove();
+                    return;
+                } catch (RejectedExecutionException rejected) { /* drain inline */ }
+            }
+            task.run();
+        } finally { if (!transferred) publishing.release(); }
+    }
     static void postJpeg(Handler renderer,Runnable export,Context context) {
         String id="jpeg-"+UUID.randomUUID();
         ProcessingService.begin(context.getApplicationContext(),id,ProcessingModel.Kind.JPEG);
-        renders.incrementAndGet();
+        int depth=renders.incrementAndGet();
+        long queued=SystemClock.elapsedRealtime();
+        Log.d("RawTime","enqueue depth="+depth);
         ShutterProgress.changed();
         boolean accepted=false;
         try {
             accepted=renderer.post(()->{
-                try { export.run(); }
-                finally { finishRender(id); }
+                currentRender.set(id);
+                try {
+                    if (publishing.availablePermits()==0 && !overlap(context,64L<<20)) {
+                        publishing.acquireUninterruptibly();
+                        publishing.release();
+                    }
+                    Log.d("RawTime","render waitMs="+(SystemClock.elapsedRealtime()-queued)+" depth="+renders.get());
+                    export.run();
+                } finally {
+                    if (currentRender.get()!=null) {
+                        currentRender.remove();
+                        finishRender(id);
+                    }
+                }
             });
         } finally { if (!accepted) finishRender(id); }
     }
@@ -94,7 +147,9 @@ final class SingleDng {
     static boolean handoff(CameraEngine e,NdkCaptureSession.Frame ndk) {
         if (e.power.saveSlot==null) return false;
         try {
+            long start=SystemClock.elapsedRealtime();
             enqueue(e,e.pendingImage,ndk);
+            Log.d("RawTime","handoff ms="+(SystemClock.elapsedRealtime()-start));
         } catch (Exception | OutOfMemoryError failure) {
             Log.e("JCamRAW","RAW handoff",failure);
             e.powerFail(Processing.reason(failure,"无法保存原始 DNG"));
