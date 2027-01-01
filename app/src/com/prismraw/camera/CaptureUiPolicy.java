@@ -2,7 +2,10 @@ package com.prismraw.camera;
 
 /** The selected multi-frame mode always owns the press, even while disarmed. */
 final class CaptureUiPolicy {
-    static boolean burst(int mode) { return mode==10 || mode==11; }
+    static final int NANO=10, NIGHT=11, NANO_HDR=12;
+    static boolean nano(int mode) { return mode==NANO || mode==NANO_HDR; }
+    static boolean burst(int mode) { return nano(mode) || mode==NIGHT; }
+    static String name(int mode) { return mode==NANO_HDR ? "Nano HDR" : mode==NANO ? "Nano" : "Night"; }
 
     static boolean autoArm(int mode,int startedMode,boolean resumed,boolean saved,boolean cameraReady,
                            boolean n7Installed,boolean planOk,String streamProblem) {
@@ -17,7 +20,7 @@ final class CaptureUiPolicy {
 
     static String refusal(int mode,boolean armed,boolean session,boolean prepared,boolean busy,String issue) {
         if (!burst(mode)) return null;
-        String name=mode==10 ? "Nano" : "Night";
+        String name=name(mode);
         if (busy) return name+" 正在处理，请稍后再试";
         if (issue!=null) return issue;
         if (!session || !prepared) return name+" 尚未就绪，请稍后再试";

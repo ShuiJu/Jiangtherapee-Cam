@@ -68,36 +68,40 @@ final class CaptureJpeg {
             CaptureColor.logStage("compress",started);
             Bitmap thumbnail=capture ? GalleryThumbnails.snapshot(image) : null;
             image.recycle();
-            byte[] exif=DngGuard.rawExif(file,context,source);
-            long t=SystemClock.elapsedRealtime();
-            ContentResolver resolver=context.getContentResolver();
-            ContentValues values=new ContentValues();
-            values.put("_display_name",name);
-            values.put("mime_type","image/jpeg");
-            values.put("relative_path","Pictures/JCam");
-            values.put("is_pending",1);
-            Uri output=resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values);
-            if (output==null) throw new IOException("JPEG insert failed");
-            boolean published=false;
-            try {
-                byte[] profile=FilmEngine.asset(context,"srgb.icc");
-                try (InputStream in=new BufferedInputStream(new FileInputStream(file));
-                     OutputStream out=resolver.openOutputStream(output,"w")) {
-                    if (out==null) throw new IOException("JPEG open failed");
-                    long copy=SystemClock.elapsedRealtime();
-                    JpegProfile.publish(in,out,profile,exif);
-                    CaptureColor.logStage("replace",copy);
-                }
-                values.clear();
-                values.put("is_pending",0);
-                if (resolver.update(output,values,null,null)!=1) throw new IOException("JPEG publish failed");
-                published=true;
-                CaptureColor.logStage("iccPublish",t);
-                if (thumbnail!=null) GalleryThumbnails.remember(output,thumbnail);
-                return output;
-            } finally {
-                if (!published) resolver.delete(output,null,null);
-            }
+            return publishEncoded(context,name,source,file,thumbnail,1);
         } finally { file.delete(); }
+    }
+
+    static Uri publishEncoded(Context context,String name,Uri source,File file,Bitmap thumbnail,int orientation) throws Exception {
+        byte[] exif=DngGuard.rawExif(file,context,source,orientation);
+        long t=SystemClock.elapsedRealtime();
+        ContentResolver resolver=context.getContentResolver();
+        ContentValues values=new ContentValues();
+        values.put("_display_name",name);
+        values.put("mime_type","image/jpeg");
+        values.put("relative_path","Pictures/JCam");
+        values.put("is_pending",1);
+        Uri output=resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values);
+        if (output==null) throw new IOException("JPEG insert failed");
+        boolean published=false;
+        try {
+            byte[] profile=FilmEngine.asset(context,"srgb.icc");
+            try (InputStream in=new BufferedInputStream(new FileInputStream(file));
+                 OutputStream out=resolver.openOutputStream(output,"w")) {
+                if (out==null) throw new IOException("JPEG open failed");
+                long copy=SystemClock.elapsedRealtime();
+                JpegProfile.publish(in,out,profile,exif);
+                CaptureColor.logStage("replace",copy);
+            }
+            values.clear();
+            values.put("is_pending",0);
+            if (resolver.update(output,values,null,null)!=1) throw new IOException("JPEG publish failed");
+            published=true;
+            CaptureColor.logStage("iccPublish",t);
+            if (thumbnail!=null) GalleryThumbnails.remember(output,thumbnail);
+            return output;
+        } finally {
+            if (!published) resolver.delete(output,null,null);
+        }
     }
 }

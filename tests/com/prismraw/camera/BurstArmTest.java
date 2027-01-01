@@ -9,8 +9,9 @@ public final class BurstArmTest {
             try { new BurstArm(11,invalid); throw new AssertionError("Night accepted "+invalid); }
             catch (IllegalArgumentException expected) {}
         }
-        for (int mode:new int[]{10,11}) {
+        for (int mode:new int[]{10,11,12}) {
             BurstArm tap=new BurstArm(mode,20);
+            assert tap.brackets()==(mode==12);
             assert tap.state()==IDLE;
             tap.begin(false,100);
             assert tap.state()==COMMITTED_COLLECTING && !tap.cancel(101);

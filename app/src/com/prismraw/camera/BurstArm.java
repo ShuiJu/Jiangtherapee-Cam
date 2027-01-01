@@ -4,7 +4,8 @@ package com.prismraw.camera;
  * Only the camera worker may claim the complete set, and no queue or image lives here. */
 final class BurstArm {
     enum State { IDLE, PRE_COLLECTING, FULL_WAITING, COMMITTED_COLLECTING, FUSING, CANCELLED }
-    final int target;
+    final int mode;
+    volatile int target; // Includes any HDR requests added before submission.
     private State state=State.IDLE;
     private int frames;
     private long armAt,firstFrameAt,releaseAt,lastFrameAt,fusionStartAt;
@@ -13,8 +14,11 @@ final class BurstArm {
     BurstArm(int mode,int count) {
         if (!CaptureUiPolicy.burst(mode) || count<=0 || mode==11 && count!=NightMemoryPlan.FRAMES)
             throw new IllegalArgumentException("Invalid burst target");
+        this.mode=mode;
         target=count;
     }
+
+    boolean brackets() { return mode==CaptureUiPolicy.NANO_HDR; }
 
     synchronized void begin(boolean held,long now) {
         if (state!=State.IDLE || armAt!=0) throw new IllegalStateException("Shutter already used");

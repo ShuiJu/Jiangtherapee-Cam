@@ -126,7 +126,6 @@ final class NightJob {
             JsrSfBurst batch = capture.select(selectedIndices);
             if (batch.frames.length != NightMemoryPlan.FRAMES) throw new IOException("Night requires 20 RAWs");
             new File(job,"night.flag").createNewFile();
-            NightNet.warm(context);
             long sites=(long)batch.frames[0].width*batch.frames[0].height;
             // Worst simultaneous usage includes RGB16 raster + lossless strips and JPEG.
             // If a non-compact frame is encountered a second check runs before fusion.
@@ -383,7 +382,8 @@ final class NightJob {
             .put("renderExposureScale", batch.n7PreviewExposureScale)
             .put("measureNoise", measureNoise);
         if (batch.n7AutoEv != null) {
-            spec.put("autoEv", batch.n7AutoEv).put("cameraToSrgb", new JSONArray(color));
+            spec.put("autoEv", batch.n7AutoEv);
+        spec.put("cameraToSrgb", new JSONArray(color));
         }
         File tmp=new File(job, "n7-classic.tmp");
         Files.write(tmp.toPath(),spec.toString().getBytes(StandardCharsets.UTF_8));

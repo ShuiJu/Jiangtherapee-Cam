@@ -31,8 +31,18 @@ final class RawTransaction implements MeteredCapture.Listener {
     private boolean logged;
 
     private static long shutterLimit(CameraEngine.Lens lens,int mode,boolean manual,boolean trueExposure) {
-        // Match CameraEngine.nanoAutoExposure's seed. Single-frame A drops 1/f when True Exposure is on.
-        return manual || mode==0 && trueExposure ? lens.maxShutter() : NightNet.limit(lens.autoShutterLimitNs(),mode==11);
+        if (manual || trueExposure && mode!=CaptureUiPolicy.NIGHT) return lens.maxShutter();
+        return Math.min(lens.maxShutter(),NightNet.limit(lens.autoShutterLimitNs(),mode==CaptureUiPolicy.NIGHT));
+    }
+
+    private static int mode(CameraEngine e,int count) {
+        BurstArm arm=e.power.burstArm;
+        return count==0 ? 0 : arm!=null ? arm.mode : e.night602 ? CaptureUiPolicy.NIGHT : CaptureUiPolicy.NANO;
+    }
+
+    // Keep the automatic AE seed, underexposure recovery and HDR steps on the same limit.
+    static long autoLimit(CameraEngine e,int count) {
+        return shutterLimit(e.lens,mode(e,count),false,LiveExposure.trueExposure(e));
     }
 
     static String problem(Opened o, ExposureMetering.Options options,int mode,boolean manual) {
@@ -71,7 +81,7 @@ final class RawTransaction implements MeteredCapture.Listener {
         CameraPower power=e.power;
         ExposureMetering.Options o=power.shotOptions;
         if (o==null || !CameraAdvice.active(o)) return false;
-        int mode=count==0 ? 0 : e.night602 ? 11 : 10;
+        int mode=mode(e,count);
         String refusal=problem(power.opened,o,mode,e.exposureLocks==ExposurePriority.MANUAL);
         if (refusal!=null || !power.current(power.opened)) {
             e.powerFail(refusal!=null ? refusal : "拍摄会话已更换");

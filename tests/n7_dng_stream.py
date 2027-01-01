@@ -21,6 +21,9 @@ import tifffile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / name) for name in ("mobile-jsr-sf", "mobile-jsr-sf/classic", "mobile-jtl/jtl")]
 import n7_dng as dng
+# LinearRaw page selection and tile traversal need no Android ONNX backend.
+with patch.dict(sys.modules, ort_mobile=types.ModuleType("ort_mobile")):
+    import linear_dng
 
 TOKEN = "abc01234"*4
 STALE = "f"*32
@@ -112,16 +115,23 @@ class StreamTest(unittest.TestCase):
             self.assertEqual(preview.tags[305].value, "JCam N7 V5")
             self.assertEqual(preview.tags[50740].value, dng.lens_metadata(self.root))
             self.assertEqual(preview.tags[270].value, "JCam 11.3 Night 601750" if self.spec.get("night") else "JCam 11.3 Nano")
-            self.assertEqual(raw.shape, (h, w, 3))
-            self.assertEqual((raw.tags[278].value, raw.compression, raw.bitspersample), (64, 7, 16))
+            self.assertEqual(raw.shape, (h, (w+15) & ~15, 3))
+            self.assertEqual(raw.tags[50829].value, (0, 0, h, w))
+            self.assertEqual(raw.tags[50720].value, (w, h))
+            self.assertTrue(raw.is_tiled)
+            self.assertTrue({273, 278, 279}.isdisjoint(raw.tags.keys()))
+            self.assertEqual((raw.tilewidth, raw.tilelength, raw.compression, raw.bitspersample),
+                             ((w+15) & ~15, 64, 7, 16))
             self.assertEqual(raw.tags[50714].value, (8192, 1)*3)
             self.assertEqual(raw.tags[50717].value, (65535,)*3)
             self.assertEqual(len(raw.dataoffsets), (h+63)//64)
             pos = 16384
             decoded = bytearray()
-            for offset, size in zip(raw.dataoffsets, raw.databytecounts):
+            for i, (offset, size) in enumerate(zip(raw.dataoffsets, raw.databytecounts)):
                 self.assertEqual(offset, pos)
-                decoded.extend(imagecodecs.jpeg_decode(result[offset:offset+size]).tobytes())
+                tile = imagecodecs.jpeg_decode(result[offset:offset+size])
+                self.assertEqual(tile.shape, (64, raw.tilewidth, 3))
+                decoded.extend(tile[:h-i*64, :w].tobytes())
                 pos += size
             if embedded:
                 self.assertEqual(preview.dataoffsets, (pos,))
@@ -193,9 +203,6 @@ class StreamTest(unittest.TestCase):
             self.assertFalse((private/"claim").exists())
 
     def test_optional_preview_failure_preserves_linear_raw(self):
-        # LinearRaw page selection and strip traversal need no Android ONNX backend.
-        with patch.dict(sys.modules, ort_mobile=types.ModuleType("ort_mobile")):
-            import linear_dng
         for night, version in [(False, 2), (True, 0)]:
             self.job(night=night, version=version)
             preview = self.root/"dng-preview.jpg"
@@ -218,12 +225,12 @@ class StreamTest(unittest.TestCase):
                         lambda data, w, h: imagecodecs.jpeg_decode(data)):
                     page = linear_dng.raw_page(tif)
                     rows = linear_dng.raster_rows(original, page, 0, self.spec["height"])
-                    self.assertEqual(b"".join(rgb.tobytes() for _, rgb in rows), self.data)
+                    self.assertEqual(b"".join(rgb[:, :self.spec["width"]].tobytes() for _, rgb in rows), self.data)
                     active, rect = linear_dng.geometry(page)
                     levels = linear_dng.normalization(page, active)
                     strips = linear_dng.normalized_rows(original, page, rect, active, levels, lambda: False)
                     rgb = np.concatenate([band for _,band,_ in strips])
-                    expected = np.frombuffer(self.data, '<u2').reshape(page.shape).astype('f')
+                    expected = np.frombuffer(self.data, '<u2').reshape(*rect[2:], 3).astype('f')
                     self.assertTrue((expected < 8192).any())
                     np.testing.assert_allclose(rgb, (expected-8192)/57343, rtol=2e-7)
         self.job(version=0)
@@ -249,19 +256,27 @@ class StreamTest(unittest.TestCase):
                 self.pack()
             self.assertFalse((private/"primary.dng").exists())
 
-    def test_hdr_tiled_raster_and_baseline(self):
+    def test_tiled_raster_and_baseline(self):
         from math import log2
-        for sensor in ((64, 48), (66, 50)):
-            self.job(sensor=sensor)
-            self.spec.update(black=512, scale=2031)
+        for night, hdr, sensor in ((False, True, (64, 48)), (False, True, (66, 50)),
+                                   (False, False, (66, 50)), (True, False, (102, 130))):
+            self.job(night=night, sensor=sensor)
+            if hdr:
+                self.spec.update(black=512, scale=2031)
             publish(self.commit, self.spec)
             self.pack()
-            with tifffile.TiffFile(self.raster) as f:
-                page = f.pages[0].pages[0]
+            with tifffile.TiffFile(self.raster) as f, patch.object(linear_dng, "decode_rgb16",
+                    lambda data, w, h: imagecodecs.jpeg_decode(data)):
+                page = linear_dng.raw_page(f)
                 self.assertTrue(page.is_tiled)
-                self.assertEqual(page.asarray().tobytes(), self.data)
+                _, rect = linear_dng.geometry(page)
+                self.assertEqual(rect, (0, 0, self.spec["height"], self.spec["width"]))
+                self.assertEqual(page.asarray()[:, :rect[3]].tobytes(), self.data)
+                rows = linear_dng.raster_rows(self.raster, page, 0, page.imagelength)
+                self.assertEqual(b"".join(rgb[:, :rect[3]].tobytes() for _, rgb in rows), self.data)
                 n, d = f.pages[0].tags[50730].value
-                self.assertAlmostEqual(n/d, log2(65023/2031*1.25), places=6)
+                scale = (65535-self.spec["black"])/self.spec["scale"]
+                self.assertAlmostEqual(n/d, log2(scale*1.25), places=6)
 
     def test_full_and_streamed_byte_parity(self):
         for night, sensor in ((False, (64,48)), (True, (100,60)), (True, (102,130)), (False, (66,98))):

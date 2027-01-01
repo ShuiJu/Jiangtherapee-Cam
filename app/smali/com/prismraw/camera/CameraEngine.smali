@@ -8865,38 +8865,7 @@
 
     iget v4, p0, Lcom/prismraw/camera/CameraEngine;->observedIso:I
 
-    iget-object v5, p0, Lcom/prismraw/camera/CameraEngine;->lens:Lcom/prismraw/camera/CameraEngine$Lens;
-
-    if-eqz p1, :cond_single
-
-    invoke-virtual {v5}, Lcom/prismraw/camera/CameraEngine$Lens;->autoShutterLimitNs()J
-
-    move-result-wide v5
-
-    iget-boolean v7, p0, Lcom/prismraw/camera/CameraEngine;->night602:Z
-
-    invoke-static {v5, v6, v7}, Lcom/prismraw/camera/NightNet;->limit(JZ)J
-
-    move-result-wide v5
-
-    goto :cond_0
-
-    :cond_single
-    invoke-static {p0}, Lcom/prismraw/camera/LiveExposure;->trueExposure(Lcom/prismraw/camera/CameraEngine;)Z
-
-    move-result v7
-
-    if-eqz v7, :cond_handheld
-
-    invoke-virtual {v5}, Lcom/prismraw/camera/CameraEngine$Lens;->maxShutter()J
-
-    move-result-wide v5
-
-    goto :cond_0
-
-    :cond_handheld
-    invoke-virtual {v5}, Lcom/prismraw/camera/CameraEngine$Lens;->autoShutterLimitNs()J
-
+    invoke-static {p0, p1}, Lcom/prismraw/camera/RawTransaction;->autoLimit(Lcom/prismraw/camera/CameraEngine;I)J
     move-result-wide v5
 
     .line 1370
@@ -9102,26 +9071,6 @@
     const-string v0, "\u76f8\u673a\u6b63\u5728\u51c6\u5907\uff0c\u8bf7\u7a0d\u540e\u518d\u8bd5"
 
     return-object v0
-.end method
-
-.method private static nightMax(Lcom/prismraw/camera/CameraEngine$Lens;)J
-    .locals 4
-
-    invoke-virtual {p0}, Lcom/prismraw/camera/CameraEngine$Lens;->autoShutterLimitNs()J
-
-    move-result-wide v0
-
-    add-long/2addr v0, v0
-
-    invoke-virtual {p0}, Lcom/prismraw/camera/CameraEngine$Lens;->maxShutter()J
-
-    move-result-wide v2
-
-    invoke-static {v0, v1, v2, v3}, Ljava/lang/Math;->min(JJ)J
-
-    move-result-wide v0
-
-    return-wide v0
 .end method
 
 .method private observeFocusHold(Landroid/hardware/camera2/CaptureResult;Ljava/lang/Float;Ljava/lang/Integer;)V
@@ -12982,19 +12931,7 @@
 
     iget v7, v1, Lcom/prismraw/camera/CameraEngine;->observedIso:I
 
-    iget-object v4, v1, Lcom/prismraw/camera/CameraEngine;->lens:Lcom/prismraw/camera/CameraEngine$Lens;
-
-    .line 1946
-    invoke-virtual {v4}, Lcom/prismraw/camera/CameraEngine$Lens;->maxShutter()J
-
-    move-result-wide v8
-
-    iget-boolean v10, v1, Lcom/prismraw/camera/CameraEngine;->night602:Z
-
-    if-eqz v10, :cond_2
-
-    invoke-static {v4}, Lcom/prismraw/camera/CameraEngine;->nightMax(Lcom/prismraw/camera/CameraEngine$Lens;)J
-
+    invoke-static {v1, v0}, Lcom/prismraw/camera/RawTransaction;->autoLimit(Lcom/prismraw/camera/CameraEngine;I)J
     move-result-wide v8
 
     :cond_2

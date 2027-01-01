@@ -154,6 +154,22 @@ final class ProcessingModel {
         private Runnable signal;
         private Thread worker;
         private java.io.File spool;
+
+        // The decoders and the camera both close the same burst. Retain the
+        // original files until the native job has accepted every input tile.
+        private static final java.util.Set<java.io.File> retained=
+                java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
+        static boolean retained(java.io.File dir) {return retained.contains(dir);}
+        synchronized void protectRaw() {
+            if(spool!=null) retained.add(spool);
+        }
+        synchronized void fused() {
+            if(spool==null || !retained.remove(spool)) return;
+            java.io.File[] files=spool.listFiles();
+            if(files!=null) for(java.io.File file:files)
+                if(file.getName().matches("[0-9]+[.]raw")) file.delete();
+            if(spool.delete() || !spool.exists()) RecoveryFiles.active.remove(spool.getName());
+        }
         private boolean cancellable;
 
         Job(String id,Kind kind,LongSupplier clock,Consumer<Row> save) {
@@ -247,6 +263,16 @@ final class ProcessingModel {
             if (!state.active()) return;
             state=result;
             reason=detail;
+            if(spool!=null && retained(spool)) {
+                if(result==State.FAILED && spool.isDirectory()) {
+                    location=spool.getName();
+                    reason=detail+" · 原始照片已保留，可在“处理与恢复”查看";
+                    RecoveryFiles.active.remove(location);
+                } else if(result==State.CANCELLED) {
+                    // A cancelled reader may still be using the files.
+                    retained.remove(spool);
+                } else fused();
+            }
             end=clock.getAsLong();
             // A deferred native reader can survive terminal delivery. Keep existing spools
             // protected for this process even if the diagnostic owner has already finished.

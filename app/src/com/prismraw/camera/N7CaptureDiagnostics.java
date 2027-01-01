@@ -53,6 +53,7 @@ final class N7CaptureDiagnostics {
     private final long started = SystemClock.elapsedRealtime();
     ProcessingModel.Job task;
     private CameraEngine owner;
+    FusionJpeg look;
     private ColorCalibration calibration;
     void calibrate(android.graphics.Bitmap bitmap) { CaptureColor.apply(calibration,bitmap); }
     private BurstArm arm;
@@ -61,6 +62,7 @@ final class N7CaptureDiagnostics {
     void track(CameraEngine engine) {
         owner=engine;
         calibration=CaptureColor.active(engine);
+        look=new FusionJpeg(context,calibration);
         arm=engine.power.burstArm;
         task=Processing.begin(context,engine.night602 ? ProcessingModel.Kind.NIGHT :
                 ProcessingModel.Kind.NANO,ProcessingModel.Stage.PROBE,policy);
@@ -82,6 +84,7 @@ final class N7CaptureDiagnostics {
     N7Job.Progress monitor(N7Job.Progress downstream) throws InterruptedException {
         task.processing(Thread.currentThread());
         if (task.stopping()) throw new InterruptedException("处理已取消");
+        task.protectRaw();
         return (done,total)->{
             task.progress(done,total);
             downstream.update(done,total);

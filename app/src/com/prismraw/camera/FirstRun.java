@@ -45,6 +45,15 @@ final class FirstRun {
         task=Processing.begin(app,ProcessingModel.Kind.SETUP,ProcessingModel.Stage.QUEUE);
         BoundedWait.daemon("jcam-setup",()->prepare(app,mode)).start();
     }
+    static synchronized void recompile(Context app) throws Exception {
+        if(state.running() || Processing.capturing()) throw new java.io.IOException("请等当前任务完成后再试");
+        if(!N7Htp.supportsHtp(app)) throw new java.io.IOException("此设备不支持本地加速编译");
+        NightNet.resetPreparation();
+        N7Htp.clearIdle(app);
+        state.reset();
+        start(app,true);
+    }
+
     static void frame() {
         state.frame();
         if (task!=null && state.step()==1) task.stage(ProcessingModel.Stage.FRAME);
@@ -60,20 +69,31 @@ final class FirstRun {
     static synchronized void select(Activity activity,int mode) {
         // A failed fallback says nothing about a fresh accelerator attempt.
         // CPU permission is still checked before opening either CPU backend.
-        if(mode!=10 && mode!=11 || state.ready(mode))return;
+        if(!CaptureUiPolicy.burst(mode) || state.ready(mode))return;
         if(task!=null && !finished) {
-            queuedMode=mode==activeMode ? 0 : mode;
+            queuedMode=mode==activeMode || CaptureUiPolicy.nano(mode) && CaptureUiPolicy.nano(activeMode) ? 0 : mode;
             return;
         }
         queuedMode=0;
         start(activity,mode,finished && error!=null);
+    }
+    private static void traceContexts(File version,int mode) {
+        if(!Log.isLoggable("JCamHTP",Log.DEBUG))return;
+        File[] dirs=version.listFiles(File::isDirectory);
+        if(dirs==null)return;
+        for(File dir:dirs) {
+            File[] bins=dir.listFiles((d,n)->n.endsWith(".bin"));
+            StringBuilder row=new StringBuilder(dir.getName());
+            if(bins!=null)for(File bin:bins)row.append(' ').append(bin.length()).append('@').append(bin.lastModified());
+            Log.d("JCamHTP","mode="+mode+" "+version.getParentFile().getName()+"/"+version.getName()+"/"+row);
+        }
     }
     private static void prepare(Context app,int mode) {
         ProcessingModel.Job owner=task;
         owner.allow(Thread.currentThread()::interrupt);
         File seen=null;
         try {
-            seen=new File(app.getCodeCacheDir(),"setup-113-601750-"+Build.FINGERPRINT.hashCode());
+            seen=new File(CachePreferences.cache(app).version,"ready");
             cached=seen.isFile();
         }catch(RuntimeException ignored){cached=false;}
         Log.i(TAG,"0/3 start cached="+cached);
@@ -111,7 +131,8 @@ final class FirstRun {
             if(mode==0 && state.nanoReady()&&state.nightReady()&&seen!=null&&!cached)try{seen.createNewFile();}
             catch(Exception e){Log.w(TAG,"setup marker",e);}
         }finally{
-            if(mode==10 && !state.nanoReady())error="Nano";
+            if(seen!=null)traceContexts(seen.getParentFile(),mode);
+            if(CaptureUiPolicy.nano(mode) && !state.nanoReady())error=CaptureUiPolicy.name(mode);
             else if(mode==11 && !state.nightReady())error="Night";
             else if(mode==0 && !state.nanoReady())error=state.nightReady()?"Nano":"Nano 和 Night";
             else if(mode==0 && !state.nightReady())error="Night";
@@ -132,17 +153,17 @@ final class FirstRun {
         if (state.waiting(mode)) return false;
         boolean needsCpu=mode==11 ? state.state(FirstRunState.Backend.NIGHT_CPU)!=FirstRunState.State.UNPREPARED
                 && state.state(FirstRunState.Backend.NIGHT_HTP)!=FirstRunState.State.READY
-                : mode==10 && N7Htp.needsCpu();
+                : CaptureUiPolicy.nano(mode) && N7Htp.needsCpu();
         return needsCpu && !CpuFallback.allowed(app);
     }
     static boolean cpuInUse(int mode) {
         return mode==11 ? state.state(FirstRunState.Backend.NIGHT_CPU)==FirstRunState.State.READY
-                : mode==10 && state.nanoCpu();
+                : CaptureUiPolicy.nano(mode) && state.nanoCpu();
     }
     static boolean ready(int mode) { return state.ready(mode); }
     static boolean waiting(int mode) {return state.waiting(mode);}
     static boolean hold(Activity activity,int mode){
-        if(mode!=10 && mode!=11 || state.ready(mode))return false;
+        if(!CaptureUiPolicy.burst(mode) || state.ready(mode))return false;
         select(activity,mode);
         if(!waiting(mode))return true;
         attach(activity);
@@ -177,7 +198,7 @@ final class FirstRun {
             setOnClickListener(v->{
                 if(finished&&error!=null){
                     force=true;
-                    if(activeMode==10 || activeMode==11) start(a,activeMode,true);
+                    if(CaptureUiPolicy.burst(activeMode)) start(a,activeMode,true);
                     else start(a,true);
                     handler.removeCallbacks(this);
                     run();

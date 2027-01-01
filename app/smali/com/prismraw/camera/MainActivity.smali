@@ -764,13 +764,9 @@
     .line 112
     if-eqz p0, :cond_0
 
-    const/16 p1, 0xb
-
-    if-eq p0, p1, :cond_0
-
-    const/16 p1, 0xa
-
-    if-eq p0, p1, :cond_0
+    invoke-static {p0}, Lcom/prismraw/camera/CaptureUiPolicy;->burst(I)Z
+    move-result p1
+    if-nez p1, :cond_0
 
     const/4 p0, 0x0
 
@@ -2516,26 +2512,14 @@
     .locals 1
 
     .line 1042
-    const/16 v0, 0xa
-
-    if-ne p0, v0, :cond_0
-
-    const-string p0, "Nano"
-
+    invoke-static {p0}, Lcom/prismraw/camera/CaptureUiPolicy;->burst(I)Z
+    move-result v0
+    if-eqz v0, :other_mode
+    invoke-static {p0}, Lcom/prismraw/camera/CaptureUiPolicy;->name(I)Ljava/lang/String;
+    move-result-object p0
     return-object p0
 
-    .line 1043
-    :cond_0
-    const/16 v0, 0xb
-
-    if-ne p0, v0, :cond_1
-
-    const-string p0, "Night"
-
-    return-object p0
-
-    .line 1044
-    :cond_1
+    :other_mode
     const/4 v0, 0x7
 
     if-ne p0, v0, :cond_2
@@ -3120,7 +3104,7 @@
 
     if-nez v1, :cond_10
 
-    invoke-direct {p0}, Lcom/prismraw/camera/MainActivity;->prewarmN7()V
+
 
     .line 1012
     :cond_10
@@ -3221,6 +3205,15 @@
     .line 801
     invoke-direct {p0}, Lcom/prismraw/camera/MainActivity;->updateStyleKey()V
 
+    # Stock changes and burst selections can leave activeSingleStyle unchanged.
+    invoke-direct {p0}, Lcom/prismraw/camera/MainActivity;->activeSingleStyle()I
+    move-result v0
+    iget v1, p0, Lcom/prismraw/camera/MainActivity;->previewStyle:I
+    if-ne v0, v1, :sync_style
+    invoke-direct {p0}, Lcom/prismraw/camera/MainActivity;->refreshFraming()V
+    return-void
+
+    :sync_style
     .line 802
     invoke-direct {p0}, Lcom/prismraw/camera/MainActivity;->syncStylePreview()V
 
@@ -4228,35 +4221,7 @@
     return-object p1
 .end method
 
-.method private prewarmN7()V
-    .locals 1
 
-    iget v0, p0, Lcom/prismraw/camera/MainActivity;->captureMode:I
-
-    invoke-static {v0}, Lcom/prismraw/camera/NightNet;->isNight(I)Z
-
-    move-result v0
-
-    if-eqz v0, :cond_0
-
-    nop
-
-    return-void
-
-    .line 614
-    :cond_0
-    new-instance v0, Lcom/prismraw/camera/MainActivity$$ExternalSyntheticLambda19;
-
-    invoke-direct {v0, p0}, Lcom/prismraw/camera/MainActivity$$ExternalSyntheticLambda19;-><init>(Lcom/prismraw/camera/MainActivity;)V
-
-    invoke-static {p0, v0}, Lcom/prismraw/camera/N7Htp;->prewarm(Landroid/content/Context;Ljava/util/function/Consumer;)V
-
-    .line 615
-    invoke-static {p0}, Lcom/prismraw/camera/JtlWorker;->prepare(Landroid/content/Context;)V
-
-    .line 616
-    return-void
-.end method
 
 .method private static profileSupported(Lcom/prismraw/camera/CameraEngine$Lens;Lcom/prismraw/camera/CameraProfile;)Z
     .locals 2
@@ -5458,13 +5423,6 @@
 
     .line 109
     :goto_0
-    const/16 v1, 0xc
-
-    if-ne v0, v1, :cond_1
-
-    const/16 v0, 0xa
-
-    :cond_1
     invoke-static {v0, p1, p2}, Lcom/prismraw/camera/MainActivity;->availableMode(IZZ)Z
 
     move-result p0
@@ -5753,7 +5711,8 @@
 
     const/4 v10, 0x7
 
-    filled-new-array {v4, v9, v7}, [I
+    const/16 v11, 0xc
+    filled-new-array {v4, v9, v11, v7}, [I
 
     move-result-object v7
 
@@ -5937,15 +5896,9 @@
     invoke-virtual {v1, v5, v12}, Landroid/widget/LinearLayout;->addView(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V
 
     .line 857
-    invoke-static {v13}, Lcom/prismraw/camera/MainActivity;->usesN7(I)Z
-
+    invoke-static {v13}, Lcom/prismraw/camera/CaptureUiPolicy;->nano(I)Z
     move-result v5
-
     if-eqz v5, :cond_9
-
-    const/16 v5, 0xa
-
-    if-ne v13, v5, :cond_9
 
     if-eqz v14, :cond_9
 
@@ -6316,7 +6269,9 @@
     invoke-direct {v1, p0}, Landroid/app/AlertDialog$Builder;-><init>(Landroid/content/Context;)V
 
     .line 1030
-    const-string v3, "Nano"
+    iget v3, p0, Lcom/prismraw/camera/MainActivity;->captureMode:I
+    invoke-static {v3}, Lcom/prismraw/camera/MainActivity;->captureModeLabel(I)Ljava/lang/String;
+    move-result-object v3
 
     invoke-virtual {v1, v3}, Landroid/app/AlertDialog$Builder;->setTitle(Ljava/lang/CharSequence;)Landroid/app/AlertDialog$Builder;
 
@@ -7658,6 +7613,16 @@
     return-void
 .end method
 
+# The framing look follows the selected library entry even when RAW capture bypasses styles.
+.method private refreshFraming()V
+    .locals 3
+    iget-object v0, p0, Lcom/prismraw/camera/MainActivity;->preview:Landroid/view/TextureView;
+    iget v1, p0, Lcom/prismraw/camera/MainActivity;->singleStyle:I
+    iget v2, p0, Lcom/prismraw/camera/MainActivity;->filmStock:I
+    invoke-static {p0, v0, v1, v2}, Lcom/prismraw/camera/PowerPanel;->framing(Lcom/prismraw/camera/MainActivity;Landroid/view/TextureView;II)V
+    return-void
+.end method
+
 .method private syncStylePreview()V
     .locals 2
 
@@ -7692,7 +7657,6 @@
     .line 823
     if-eqz v0, :cond_1
 
-    invoke-static {p0, v0}, Lcom/prismraw/camera/InstantNpuRuntime;->warm(Landroid/content/Context;Ljava/lang/String;)V
 
     .line 824
     :cond_1
@@ -7792,7 +7756,6 @@
     iput-object v0, p0, Lcom/prismraw/camera/MainActivity;->n7State:Lcom/prismraw/camera/MainActivity$N7State;
 
     .line 574
-    invoke-direct {p0}, Lcom/prismraw/camera/MainActivity;->prewarmN7()V
 
     .line 576
     :goto_1
@@ -8546,29 +8509,9 @@
 .end method
 
 .method private static usesN7(I)Z
-    .locals 1
-
-    .line 941
-    const/16 v0, 0xa
-
-    if-eq p0, v0, :cond_1
-
-    const/16 v0, 0xb
-
-    if-ne p0, v0, :cond_0
-
-    goto :goto_0
-
-    :cond_0
-    const/4 p0, 0x0
-
-    goto :goto_1
-
-    :cond_1
-    :goto_0
-    const/4 p0, 0x1
-
-    :goto_1
+    .locals 0
+    invoke-static {p0}, Lcom/prismraw/camera/CaptureUiPolicy;->burst(I)Z
+    move-result p0
     return p0
 .end method
 
@@ -9755,7 +9698,6 @@
 
     iput-object v0, p0, Lcom/prismraw/camera/MainActivity;->n7State:Lcom/prismraw/camera/MainActivity$N7State;
 
-    invoke-direct {p0}, Lcom/prismraw/camera/MainActivity;->prewarmN7()V
 
     goto :cond_after_state
 
@@ -11348,7 +11290,6 @@
 
     if-ne p1, p2, :cond_d
 
-    invoke-direct {p0}, Lcom/prismraw/camera/MainActivity;->prewarmN7()V
 
     .line 437
     :cond_d
@@ -11471,6 +11412,7 @@
     move-result-object v1
 
     invoke-virtual {v5, p0, v0, v1}, Lcom/prismraw/camera/InstantPreview$Stats;->start(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V
+    invoke-direct {p0}, Lcom/prismraw/camera/MainActivity;->refreshFraming()V
 
     .line 535
     iget-object v0, p0, Lcom/prismraw/camera/MainActivity;->wbButton:Landroid/widget/Button;

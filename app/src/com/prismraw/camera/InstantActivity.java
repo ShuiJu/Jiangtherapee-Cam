@@ -19,7 +19,7 @@ public final class InstantActivity extends Activity {
         backend.setText(InstantBackend.requested(InstantActivity.this).equals("cpu")?"处理方式：兼容处理 · 较慢":"处理方式：快速");
         String result=InstantService.prefs(InstantActivity.this).getString("result","");if(!result.isEmpty()&&!result.equals(displayed)){displayed=result;show(Uri.parse(result));}
         main.postDelayed(this,500);}};
-    @Override public void onCreate(Bundle state){super.onCreate(state);InstantNpuRuntime.warm(this,"high");Ui.window(this,true);LinearLayout root=Ui.column(this);root.setBackgroundColor(Ui.DARK);Ui.insets(this,root,16);
+    @Override public void onCreate(Bundle state){super.onCreate(state);Ui.window(this,true);LinearLayout root=Ui.column(this);root.setBackgroundColor(Ui.DARK);Ui.insets(this,root,16);
         root.addView(Ui.button(this,"返回相机",true,true,v->finish()));
         TextView title=Ui.text(this,"徕卡一瞬",26,Ui.FOREGROUND);root.addView(title);
         root.addView(Ui.text(this,"原图保留 · 手机处理",13,Ui.DIM));

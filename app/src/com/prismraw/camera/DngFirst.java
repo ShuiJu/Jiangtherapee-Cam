@@ -35,14 +35,14 @@ final class DngFirst {
 
     // Use the same preference as the spool and stride checks, even for a queued job.
     static Bitmap nanoBitmap(int w,int h,N7CaptureDiagnostics diag) throws IOException {
-        boolean deferred=diag.largeDngFirst && large(w,h);
+        boolean deferred=large(w,h);
         if (diag.boundedPreviewRequired && !deferred)
             throw new IOException("解码尺寸与大图预览预算不符");
         return bitmap(w,h,diag.application(),deferred);
     }
 
     static Bitmap bitmap(int w,int h,Context context) throws IOException {
-        return bitmap(w,h,context,defer(context,w,h));
+        return bitmap(w,h,context,large(w,h));
     }
 
     private static Bitmap bitmap(int w,int h,Context context,boolean deferred) throws IOException {
@@ -92,6 +92,8 @@ final class DngFirst {
     }
 
     static synchronized boolean reserve(N7CaptureDiagnostics diag,File job,Bitmap bitmap,int w,int h) throws IOException {
+        diag.task.fused();
+        FusionJpeg.begin(job,diag.look);
         int bw=bitmap==null?0:bitmap.getWidth(),bh=bitmap==null?0:bitmap.getHeight();
         boolean rotate=bitmap!=null && (bw>bh)!=(w>h);
         int x=rotate?h:w,y=rotate?w:h,edge=Math.max(w,h);
@@ -107,11 +109,11 @@ final class DngFirst {
             store(diag.application()).discard(entry);
             throw failed;
         }
-        diag.stage("封装全尺寸 DNG，JPEG 留待显影");
+        diag.stage("封装全尺寸 DNG，随后生成 JPEG");
         return true;
     }
 
-    static boolean deferred(File job) { return new File(job,"dng-first").isFile(); }
+    static boolean deferred(File job) { return FusionJpeg.pending(job) || new File(job,"dng-first").isFile(); }
 
     // Single-frame RawStore has already cleared IS_PENDING. No second DNG insertion.
     static void single(CameraEngine engine,RawStore.Saved saved) {
@@ -159,11 +161,22 @@ final class DngFirst {
 
     static RawStore.Saved publish(Context app,File[] files,String[] names,JSONObject metadata) throws Exception {
         File job=files[1].getParentFile();
-        if (!deferred(job)) return RawStore.publishFiles(app,files,names,metadata);
+        RawStore.Saved saved;
+        if (!new File(job,"dng-first").isFile()) {
+            metadata.put("jpegDeferred",true);
+            saved=RawStore.publishFiles(app,new File[]{files[1]},new String[]{names[1]},metadata);
+        } else {
+            saved=publishLarge(app,job,files[1],metadata);
+        }
+        FusionJpeg.publish(app,job,names[0],saved);
+        return saved;
+    }
+
+    private static RawStore.Saved publishLarge(Context app,File job,File dng,JSONObject metadata) throws Exception {
         String id=identity(job);
         DngFirstStore db=store(app);
         Entry e=db.read(id);
-        if (!e.folder.equals(job.getName()) || !db.matchesPacked(e,files[1].toPath()))
+        if (!e.folder.equals(job.getName()) || !db.matchesPacked(e,dng.toPath()))
             throw new IOException("DNG 封装结果与任务不符");
         return publishOne(app,e,metadata);
     }

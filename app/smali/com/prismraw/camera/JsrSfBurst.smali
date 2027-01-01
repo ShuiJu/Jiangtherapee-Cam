@@ -670,6 +670,12 @@
     :cond_0
     iget-object v0, p0, Lcom/prismraw/camera/JsrSfBurst;->spool:Ljava/io/File;
 
+    invoke-static {v0}, Lcom/prismraw/camera/ProcessingModel$Job;->retained(Ljava/io/File;)Z
+    move-result v1
+    if-eqz v1, :free_spool
+    return-void
+
+    :free_spool
     invoke-virtual {v0}, Ljava/io/File;->listFiles()[Ljava/io/File;
 
     move-result-object v0

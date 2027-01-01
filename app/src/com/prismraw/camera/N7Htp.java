@@ -14,7 +14,6 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
-import java.nio.MappedByteBuffer;
 import java.nio.channels.FileChannel;
 import java.security.MessageDigest;
 import java.util.Collections;
@@ -42,7 +41,7 @@ final class N7Htp {
     private static final ExecutorService inference = Executors.newSingleThreadExecutor(
             action -> new Thread(() -> { owner=Thread.currentThread(); action.run(); }, "n7-inference"));
     private static volatile N7Htp active;
-    private static final AtomicBoolean warming = new AtomicBoolean();
+
 
     private final Context context;
     private volatile Session prior;
@@ -53,8 +52,8 @@ final class N7Htp {
     private boolean flushOnIdle;
     private static boolean attemptedCacheFlush;
 
-    static boolean ready() { return active!=null && !warming.get(); }
-    static boolean preparing() { return warming.get(); }
+    static boolean ready() { return active!=null; }
+
 
     // The delegate knows the DSP ISA. File presence alone cannot establish FP16 support.
     private static Boolean fp16;
@@ -81,13 +80,9 @@ final class N7Htp {
         Log.i(TAG, "HTP paired=" + paired + " FP16=" + fp16);
         return fp16;
     }
-    private static File cacheDir(Context context,String name) {
-        String prefix="prior".equals(name) ? "n7v5-htp-607f97f9b308" : "n7v5-htp";
-        return new File(context.getCodeCacheDir(),prefix+"-"+Build.FINGERPRINT.hashCode());
-    }
     static boolean coldHtp(Context app) {
-        return active==null && supportsHtp(app) && (!FirstRunState.hasContext(cacheDir(app,"prior"))
-                || !FirstRunState.hasContext(cacheDir(app,"frame")));
+        HtpCache cache=CachePreferences.cache(app);
+        return active==null && supportsHtp(app) && (!cache.cached("n7-prior-") || !cache.cached("n7-frame-"));
     }
     private static volatile boolean cpuRequired;
     static boolean needsCpu() {
@@ -110,40 +105,26 @@ final class N7Htp {
         });
     }
 
-    static void prewarm(Context context, Consumer<Fallback> onFallback) {
-        N7Htp cached = active;
-        if (cached != null) {
-            cached.reportFallback(onFallback);
-            return;
-        }
-        // The initial mode request already owns prepareLaunch. Only prewarm a
-        // previously prepared session that was trimmed, on the same setup lane.
-        if (!FirstRun.ready(10) || !warming.compareAndSet(false, true)) return;
-        Context app = context.getApplicationContext();
-        Runnable restore = () -> {
-            long started = SystemClock.elapsedRealtime();
-            try {
-                N7Htp session = onInference(() -> get(app));
-                session.reportFallback(onFallback);
-                Log.i(TAG, "N7 preview warmup ready in "
-                    + (SystemClock.elapsedRealtime() - started) + " ms: " + session.backend());
-            } catch (Exception | LinkageError | OutOfMemoryError failure) {
-                Log.w(TAG, "N7 preview warmup could not prepare inference", failure);
-            } finally {
-                warming.set(false);
+    static void clearIdle(Context app) throws Exception {
+        onInference(()->{
+            N7Htp engine=active;
+            if(engine!=null) {
+                if(engine.jobs!=0) throw new java.io.IOException("请等合成完成后再试");
+                active=null;
+                try {engine.frame.close();} finally {engine.prior.close();}
             }
-        };
-        try { FirstRunState.accelerator.execute(restore); }
-        catch (java.util.concurrent.RejectedExecutionException busy) {
-            warming.set(false);
-            Log.w(TAG,"Preview warmup busy",busy);
-        }
+            attemptedCacheFlush=false;
+            HtpCache.remove(CachePreferences.cache(app).platform);
+            for(String old:new String[]{"n7v5-htp-607f97f9b308","n7v5-htp","night-601750"})
+                HtpCache.remove(new File(app.getCodeCacheDir(),old+"-"+Build.FINGERPRINT.hashCode()));
+            return null;
+        });
     }
 
     private static N7Htp get(Context context) throws Exception {
         if (active != null) return active;
         N7Htp engine = new N7Htp(context.getApplicationContext());
-        long opening = SystemClock.elapsedRealtime();
+        boolean cold=coldHtp(context);
         engine.prior = engine.open("prior", 0, new StringBuilder(), "重建网络");
         FirstRun.frame();
         try {
@@ -152,11 +133,11 @@ final class N7Htp {
             engine.prior.close();
             throw error;
         }
-        // SM8850 QNN 2.41 writes the large binaries on delegate teardown. Limit
+        // QNN may write large binaries on delegate teardown. Limit
         // this to one slow HTP initialization per process and keep warm sessions.
         engine.flushOnIdle = !attemptedCacheFlush
                 && engine.prior.backend == Backend.HTP && engine.frame.backend == Backend.HTP
-                && SystemClock.elapsedRealtime() - opening >= 3000;
+                && cold;
         cpuRequired = engine.fallback != null;
         active = engine;
         return engine;
@@ -202,6 +183,13 @@ final class N7Htp {
 
     static Job openJob(Context context, Consumer<Fallback> onFallback, N7CaptureDiagnostics diagnostics) throws Exception {
         Job job = onInference(() -> {
+            N7Htp previous=active;
+            if(previous!=null && previous.jobs==0 && supportsHtp(context) &&
+                    (previous.prior.missing() || previous.frame.missing())) {
+                active=null;
+                try {previous.frame.close();} finally {previous.prior.close();}
+                attemptedCacheFlush=false;
+            }
             N7Htp engine = get(context);
             if (engine.fallback != null) CpuFallback.require(context);
             Job result = new Job(engine, onFallback, diagnostics);
@@ -371,6 +359,7 @@ final class N7Htp {
         onInference(() -> {
             if (active != this) throw new IllegalStateException("The N7 inference session has closed");
             Session session = isPrior ? prior : frame;
+            boolean retried=false;
             StringBuilder reasons = new StringBuilder();
             while (true) {
                 try {
@@ -383,7 +372,15 @@ final class N7Htp {
                             session.backend + " run failed " + error + "\n");
                     session.close();
                     try {
-                        session = open(isPrior ? "prior" : "frame", session.index + 1, reasons,
+                        int next=session.index+1;
+                        if(session.backend==Backend.HTP && !retried && !(error instanceof OutOfMemoryError)) {
+                            retried=true;
+                            HtpCache.remove(session.cache);
+                            next=session.index;
+                            for(Object input:inputs) if(input instanceof ByteBuffer) ((ByteBuffer)input).rewind();
+                            for(Object output:outputs.values()) if(output instanceof ByteBuffer) ((ByteBuffer)output).rewind();
+                        }
+                        session = open(isPrior ? "prior" : "frame", next, reasons,
                                 isPrior ? "重建网络" : "FrameCheck");
                     } catch (Exception | LinkageError | OutOfMemoryError unavailable) {
                         active = null;
@@ -404,60 +401,6 @@ final class N7Htp {
         return "Prior " + p.backend.label + " / FrameCheck " + f.backend.label;
     }
 
-    // Contexts are deterministic results of two independent builds on this exact firmware.
-    // Never replace an existing user cache. Only FrameCheck is unchanged. Generate the new Prior on device.
-    private static final String[][] NEZHA_FILES = {
-            {"n7-frame-f258c11f33a3cb173552063ebd438ad9ca4e8cd7de28909d452b258acc4f40d02.41.0_14126880287209887405.bin","890e81395dfeb569578c1b88fdd647473b81cc95e6e422d4b297e483b940a908"},
-            {"n7-frame-f258c11f33a3cb173552063ebd438ad9ca4e8cd7de28909d452b258acc4f40d02.41.0_16053014849092769907.bin","7a6792dcf05c598165356cefadfcdaa24d4af110b0ee57b86a049c1c26096243"},
-            {"qnn_binary_5345112681886111966.bin","f0798adfdddcd9f2f9daa30100706792b35044661efbad83d3722b509a3a3a70"}
-    };
-    private static boolean rejectSeed;
-    private static final String NEZHA_ID = "Xiaomi/nezha/nezha:16/BP2A.250605.031.A3/OS3.0.312.0.WPACNXM:user/release-keys";
-
-    private static File bundled(Context context, String token) {
-        if(rejectSeed)return null;
-        File bundled=JCamSeed.select(context,token);
-        if(bundled!=null)return bundled;
-        if(Build.VERSION.SDK_INT<31 || !"SM8850".equals(Build.SOC_MODEL)
-                || !NEZHA_ID.equals(Build.FINGERPRINT))return null;
-        if(!NEZHA_FILES[0][0].startsWith(token+"2.41.0_"))return null;
-        File root=context.getCodeCacheDir(), dst=new File(root,"n7v5-nezha-312-241-frame-f258c11f33a3");
-        File tmp=null;
-        try {
-            if(!dst.isDirectory()){
-                tmp=java.nio.file.Files.createTempDirectory(root.toPath(),"n7-htp-").toFile();
-                for(String[] item:NEZHA_FILES){
-                    try(java.io.InputStream in=context.getAssets().open("n7-nezha/"+item[0])){
-                        java.nio.file.Files.copy(in,new File(tmp,item[0]).toPath());
-                    }
-                }
-            }
-            File files=tmp==null?dst:tmp;
-            MessageDigest hash=MessageDigest.getInstance("SHA-256");
-            byte[] block=new byte[128*1024];
-            for(String[] item:NEZHA_FILES) {
-                try(FileInputStream in=new FileInputStream(new File(files,item[0]))){
-                    int n;
-                    while((n=in.read(block))>0)hash.update(block,0,n);
-                }
-                if(!new java.math.BigInteger(1,hash.digest()).equals(new java.math.BigInteger(item[1],16)))
-                    throw new java.io.IOException("QNN context checksum mismatch");
-            }
-            if(tmp!=null && !tmp.renameTo(dst))throw new java.io.IOException("Cannot publish QNN context");
-            tmp=null;
-            return dst;
-        } catch(Exception e) {
-            rejectSeed=true;
-            Log.w(TAG,"QNN precompiled cache unavailable, building on device",e);
-            return null;
-        } finally {
-            if(tmp!=null) {
-                for(String[] item:NEZHA_FILES)new File(tmp,item[0]).delete();
-                tmp.delete();
-            }
-        }
-    }
-
     private static final class Session {
         private final Backend backend;
         private final int index;
@@ -465,6 +408,8 @@ final class N7Htp {
         private final Interpreter interpreter;
         private final N7LiteRt accelerator;
         private final N7Worker isolated;
+        private File cache;
+        private boolean missing() {return backend==Backend.HTP && !FirstRunState.hasContext(cache);}
 
         Session(Context context, String name, Backend backend, int index, boolean mediatek) throws Exception {
             this.backend = backend;
@@ -484,7 +429,8 @@ final class N7Htp {
                 return;
             }
             accelerator = null;
-            MappedByteBuffer model;
+            // Android 14 lacks the covariant MappedByteBuffer.rewind() method.
+            ByteBuffer model;
             try (AssetFileDescriptor asset = context.getAssets().openFd("n7v5/" + name + ".tflite");
                  FileInputStream file = new FileInputStream(asset.getFileDescriptor())) {
                 model = file.getChannel().map(FileChannel.MapMode.READ_ONLY, asset.getStartOffset(), asset.getLength());
@@ -504,40 +450,26 @@ final class N7Htp {
             options.setHtpUseConvHmx(QnnDelegate.Options.HtpUseConvHmx.HTP_CONV_HMX_ON);
             options.setLogLevel(Log.isLoggable("JCamHTP", Log.DEBUG)
                     ? QnnDelegate.Options.LogLevel.LOG_LEVEL_INFO : QnnDelegate.Options.LogLevel.LOG_LEVEL_ERROR);
-            File cache = cacheDir(context,name);
-            File seed=null;
-            if (cache.isDirectory() || cache.mkdirs()) {
-                MessageDigest digest = MessageDigest.getInstance("SHA-256");
-                digest.update(((ByteBuffer) model).duplicate());
-                StringBuilder token = new StringBuilder("n7-" + name + "-");
-                for (byte b : digest.digest()) {
-                    token.append(Character.forDigit((b >> 4) & 15, 16));
-                    token.append(Character.forDigit(b & 15, 16));
-                }
-                seed=bundled(context,token.toString());
-                options.setCacheDir((seed==null?cache:seed).getPath());
-                options.setModelToken(token.toString());
-            }
-            QnnDelegate candidate=null;
-            Interpreter ready;
-            for(;;){
+            String token=HtpCache.token("n7-"+name+"-",model);
+            String legacy="prior".equals(name)?"n7v5-htp-607f97f9b308":"n7v5-htp";
+            cache=CachePreferences.cache(context).migrate(new File(context.getCodeCacheDir(),
+                    legacy+"-"+Build.FINGERPRINT.hashCode()),token);
+            options.setModelToken(token);
+            QnnDelegate[] accepted=new QnnDelegate[1];
+            interpreter=HtpCache.recover(cache,()->{
+                if(cache.isDirectory() || cache.mkdirs()) options.setCacheDir(cache.getPath());
+                model.rewind();
+                QnnDelegate candidate=new QnnDelegate(options);
                 try {
-                    candidate=new QnnDelegate(options);
-                    ready=new Interpreter(model,new Interpreter.Options().setUseXNNPACK(false).addDelegate(candidate));
-                    break;
-                } catch(RuntimeException | LinkageError | OutOfMemoryError failure) {
-                    if(candidate!=null)candidate.close();
-                    if(seed==null || failure instanceof OutOfMemoryError)throw failure;
-                    Log.w(TAG,"Retrying QNN with on-device cache",failure);
-                    candidate=null;
-                    seed=null;
-                    rejectSeed=true;
-                    options.setCacheDir(cache.getPath());
-                    ((ByteBuffer)model).rewind();
+                    Interpreter ready=new Interpreter(model,new Interpreter.Options().setUseXNNPACK(false).addDelegate(candidate));
+                    accepted[0]=candidate;
+                    return ready;
+                } catch(RuntimeException|Error failure) {
+                    candidate.close();
+                    throw failure;
                 }
-            }
-            delegate=candidate;
-            interpreter=ready;
+            });
+            delegate=accepted[0];
         }
 
         void run(Object[] inputs, Map<Integer, Object> outputs) {

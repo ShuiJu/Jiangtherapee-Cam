@@ -160,6 +160,9 @@ def assemble(args, tmp, qnn_additions=None):
                   "Compressed QNN libraries require APK extraction")
         for item in runtime.infolist():
             name = item.filename
+            # These bundled SM8850 contexts target QNN 2.41, never the dev runtime.
+            if not args.check_release and name.startswith(("assets/n7-nezha/", "assets/nezha112/")):
+                continue
             if name in spec["runtimeSources"]:
                 out.writestr(copy.copy(item), update_archive(runtime.read(item), spec["runtimeSources"][name], args.check_release))
             elif name in patches:

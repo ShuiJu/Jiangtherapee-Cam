@@ -14,10 +14,15 @@ final class NanoHdr {
     private final NanoBracket scene;
     private final long at=SystemClock.elapsedRealtime();
 
-    private NanoHdr(int[] pixels) { scene=new NanoBracket(pixels); }
+    private final BurstArm owner;
+    private NanoHdr(BurstArm owner,int[] pixels) {
+        this.owner=owner;
+        scene=new NanoBracket(pixels);
+    }
 
     static double meter(CameraEngine e,int[] pixels) {
-        e.power.hdr=new NanoHdr(pixels);
+        BurstArm shot=e.power.burstArm;
+        e.power.hdr=shot!=null && shot.brackets() ? new NanoHdr(shot,pixels) : null;
         return AutoExposure.n7HighlightScale(pixels);
     }
 
@@ -25,7 +30,8 @@ final class NanoHdr {
         int base=requests.size();
         NanoHdr hint=e.power.hdr;
         e.power.hdr=null;
-        if (hint==null || SystemClock.elapsedRealtime()-hint.at>1500 || base!=NanoBracket.BASE ||
+        if (hint==null || hint.owner!=e.power.burstArm || SystemClock.elapsedRealtime()-hint.at>1500 ||
+                base!=NanoBracket.BASE ||
                 e.night602 || e.manual || e.power.external || e.power.shot!=null || !e.lens.manual() ||
                 !Objects.equals(b.get(CaptureRequest.CONTROL_AE_MODE),CaptureRequest.CONTROL_AE_MODE_OFF)) return base;
         Range<Long> times=e.lens.sensor(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE);
@@ -34,8 +40,7 @@ final class NanoHdr {
         Long ns=b.get(CaptureRequest.SENSOR_EXPOSURE_TIME), frame=b.get(CaptureRequest.SENSOR_FRAME_DURATION);
         Integer iso=b.get(CaptureRequest.SENSOR_SENSITIVITY);
         if (times==null || gains==null || ns==null || iso==null || maxFrame==null || !gains.contains(iso)) return base;
-        long maximum=Math.min(maxFrame,times.getUpper());
-        if (!LiveExposure.trueExposure(e)) maximum=Math.min(maximum,e.lens.autoShutterLimitNs());
+        long maximum=Math.min(Math.min(maxFrame,times.getUpper()),RawTransaction.autoLimit(e,base));
         List<NanoBracket.Step> steps=hint.scene.plan(ns,iso,times.getLower(),maximum,gains.getLower());
         Log.i(TAG,"meter short="+hint.scene.shortStops+" long="+hint.scene.longStops+" base="+ns+"x"+iso+
                 " bounds="+times.getLower()+".."+maximum+" true="+LiveExposure.trueExposure(e));
@@ -58,6 +63,7 @@ final class NanoHdr {
             b.set(CaptureRequest.SENSOR_FRAME_DURATION,frame);
             b.setTag(base-1);
         }
+        hint.owner.target=requests.size();
         return requests.size();
     }
 

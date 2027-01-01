@@ -34,6 +34,13 @@ final class DirectJpegLook {
     // XMP slider semantics are approximations. Adobe's process version is proprietary.
     static double[] linear(ColorCalibration p,double[] rgb) {
         if (p==null || p.identity()) return rgb.clone();
+        double[] out=display(p,rgb);
+        adjust(p,out);
+        for (int i=0;i<3;i++) out[i]=decode(out[i]);
+        return out;
+    }
+
+    static double[] display(ColorCalibration p,double[] rgb) {
         double[] m=p.matrix();
         double gain=Math.pow(2,p.exposureEv);
         double[] out=new double[3];
@@ -47,12 +54,10 @@ final class DirectJpegLook {
             for (int i=0;i<3;i++) out[i]*=roll;
         }
         for (int i=0;i<3;i++) out[i]=encode(unit(out[i]));
-        adjust(p,out);
-        for (int i=0;i<3;i++) out[i]=decode(out[i]);
         return out;
     }
 
-    private static void adjust(ColorCalibration p,double[] c) {
+    static void adjust(ColorCalibration p,double[] c) {
         double r=c[0],g=c[1],b=c[2],max=Math.max(r,Math.max(g,b)),min=Math.min(r,Math.min(g,b));
         double chroma=max-min,l=(max+min)*.5;
         // Scale the foot instead of subtracting a constant that clips the shadow ramp.

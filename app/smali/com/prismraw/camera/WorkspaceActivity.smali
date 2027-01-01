@@ -4600,6 +4600,10 @@
 
     invoke-direct {p0, v2, v0, v1, v3}, Lcom/prismraw/camera/WorkspaceActivity;->preference(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)V
 
+    iget-object v0, p0, Lcom/prismraw/camera/WorkspaceActivity;->body:Landroid/widget/LinearLayout;
+
+    invoke-static {p0, v0}, Lcom/prismraw/camera/CachePreferences;->add(Landroid/content/Context;Landroid/widget/LinearLayout;)V
+
     const/4 v3, 0x1
 
     const-string v0, "\u5b58\u50a8\u4e0e\u8f93\u51fa"

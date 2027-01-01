@@ -158,6 +158,9 @@ final class DngGuard {
     }
     // Standard RAW export is already rotated. Never carry GPS or the old thumbnail.
     static byte[] rawExif(java.io.File jpeg,android.content.Context context,android.net.Uri source) {
+        return rawExif(jpeg,context,source,1);
+    }
+    static byte[] rawExif(java.io.File jpeg,android.content.Context context,android.net.Uri source,int orientation) {
         long start=android.os.SystemClock.elapsedRealtime();
         java.io.File stub=null;
         try {
@@ -165,11 +168,11 @@ final class DngGuard {
             // header and insert its APP1 when the original JPEG is copied to MediaStore.
             stub=java.io.File.createTempFile("jcam-exif-", ".jpg",jpeg.getParentFile());
             JpegProfile.header(jpeg,stub);
-            writeExif(stub,context,source);
+            writeExif(stub,context,source,orientation);
             return JpegProfile.readExif(stub);
         } catch (Exception unsupported) {
             android.util.Log.w("JCamColor","JPEG header EXIF unavailable, using full file",unsupported);
-            try { writeExif(jpeg,context,source); }
+            try { writeExif(jpeg,context,source,orientation); }
             catch (Exception e) { android.util.Log.w("JCam","JPEG EXIF unavailable",e); }
             return null;
         } finally {
@@ -178,10 +181,10 @@ final class DngGuard {
         }
     }
 
-    private static void writeExif(java.io.File jpeg,android.content.Context context,android.net.Uri source)
+    private static void writeExif(java.io.File jpeg,android.content.Context context,android.net.Uri source,int orientation)
             throws IOException {
         android.media.ExifInterface out=new android.media.ExifInterface(jpeg.getPath());
-        out.setAttribute("Orientation","1");
+        out.setAttribute("Orientation",Integer.toString(orientation));
         out.setAttribute("Software","JCam 11.3");
         try(android.os.ParcelFileDescriptor p=context.getContentResolver().openFileDescriptor(source,"r")){
             if(p!=null) copyTags(out,new android.media.ExifInterface(p.getFileDescriptor()));

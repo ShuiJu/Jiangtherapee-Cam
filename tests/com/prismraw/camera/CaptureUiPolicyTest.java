@@ -5,7 +5,10 @@ import static com.prismraw.camera.CaptureUiPolicy.*;
 public final class CaptureUiPolicyTest {
     private static void check(boolean ok) { if (!ok) throw new AssertionError(); }
     public static void main(String[] args) {
-        for (int mode:new int[]{10,11}) {
+        check(nano(10) && nano(12) && !nano(11));
+        check(name(10).equals("Nano") && name(12).equals("Nano HDR"));
+        check(!autoArm(12,10,true,true,true,true,true,null));
+        for (int mode:new int[]{10,11,12}) {
             for (int mask=0;mask<32;mask++) {
                 String result=refusal(mode,(mask&1)!=0,(mask&2)!=0,(mask&4)!=0,(mask&8)!=0,
                         (mask&16)!=0 ? "不支持" : null);
@@ -13,7 +16,7 @@ public final class CaptureUiPolicyTest {
             }
         }
         check(refusal(0,false,false,false,true,"error")==null);
-        for (int mode:new int[]{10,11}) {
+        for (int mode:new int[]{10,11,12}) {
             for (int mask=0;mask<128;mask++) {
                 boolean ready=autoArm(mode,(mask&1)!=0 ? mode : 21-mode,(mask&2)!=0,(mask&4)!=0,
                         (mask&8)!=0,(mask&16)!=0,(mask&32)!=0,(mask&64)!=0 ? "unsupported" : null);

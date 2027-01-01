@@ -47,6 +47,50 @@ final class InstantPreview {
    return "color_matrix";
   }catch(Exception e){Log.w("JCamPreview","Preview unavailable",e);return "none";}
  }
+ // Selection changes run on the UI thread. A superseded job must never restore
+ // a look after the user switches stocks, lenses, or selects no filter.
+ static final class Framing {
+  private TextureView view;
+  private int style,stock,revision;
+  private static final class Worker {
+   static final java.util.concurrent.ThreadPoolExecutor lane=BoundedWait.lane("JCam-framing");
+   static { lane.setRejectedExecutionHandler(new java.util.concurrent.ThreadPoolExecutor.DiscardOldestPolicy()); }
+  }
+  void select(TextureView target,int style,int stock,CameraEngine engine){
+   if(style==0&&FramingLook.supported(this.style))apply(target,null);
+   this.style=style;
+   this.stock=stock;
+   view=target;
+   refresh(engine);
+  }
+  void refresh(CameraEngine engine){
+   int token=++revision;
+   if(view==null||!FramingLook.supported(style))return;
+   TextureView target=view;
+   int selected=style,index=stock;
+   ColorCalibration calibration=engine==null?null:CaptureColor.active(engine);
+   Worker.lane.execute(()->{
+    FramingLook look=new FramingLook(selected,index,calibration);
+    target.post(()->{
+     if(token!=revision||!target.isAttachedToWindow())return;
+     if(Build.VERSION.SDK_INT>=33){
+      try{
+       int n=FramingLook.SIDE;
+       Bitmap lut=Bitmap.createBitmap(look.pixels,n*n,n,Bitmap.Config.ARGB_8888);
+       Api33.apply(target,lut,false);
+       return;
+      }catch(RuntimeException|LinkageError e){
+       Api33.clear(target);
+       Log.w("JCamPreview","Framing LUT unavailable",e);
+      }
+     }
+     Paint paint=new Paint();
+     paint.setColorFilter(new ColorMatrixColorFilter(look.matrix));
+     target.setLayerPaint(paint);
+    });
+   });
+  }
+ }
  static void exposure(View view,float value){if(Build.VERSION.SDK_INT>=33)Api33.exposure(view,value);}
  static boolean factory(View view){if(Build.VERSION.SDK_INT<33)return false;File f=new File(view.getContext().getFilesDir(),"instant-preview-factory.png");if(!f.isFile())return false;Bitmap b=BitmapFactory.decodeFile(f.getPath());if(b==null||b.getWidth()!=289||b.getHeight()!=17){if(b!=null)b.recycle();return false;}Api33.apply(view,b,false);return true;}
  @android.annotation.TargetApi(33) private static final class Api33 {

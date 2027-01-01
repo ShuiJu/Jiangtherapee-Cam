@@ -318,27 +318,29 @@ def finish(dest, reference, preview, spec, lens_data=b"", streamed=None, *, guar
                     output.seek(start)
                     output.truncate()
                     offsets, lengths = write_strips(source, output, w, h, rows, workers=1)
-            if black == 512:
-                # LibRaw's lossless DNG reader walks TileOffsets, but treats
-                # StripOffsets as one JPEG. Reuse complete full-width bands.
-                tile_width = (w + 15) & ~15
-                first = 0 if tile_width != w else h // rows
-                for i in range(first, len(offsets)):
-                    y = i * rows
-                    count = min(rows, h-y)
-                    source.seek(start + y*w*6)
-                    raw = source.read(count*w*6)
-                    if len(raw) != count*w*6:
-                        raise OSError("Incomplete N7 tile")
-                    if tile_width != w:
-                        pad = bytes(6*(tile_width-w))
-                        raw = b"".join(raw[x:x+w*6]+pad for x in range(0,len(raw),w*6))
-                    raw += bytes((rows-count)*tile_width*6)
-                    if i == first:
-                        output.seek(offsets[i])
-                        output.truncate()
-                    offsets[i] = output.tell()
-                    lengths[i] = output.write(encode_rgb16(raw,tile_width,rows))
+            # LibRaw's lossless DNG reader walks TileOffsets, but treats
+            # StripOffsets as one JPEG. Reuse complete full-width bands.
+            tile_width = (w + 15) & ~15
+            first = 0 if tile_width != w else h // rows
+            for i in range(first, len(offsets)):
+                y = i * rows
+                count = min(rows, h-y)
+                source.seek(start + y*w*6)
+                raw = source.read(count*w*6)
+                if len(raw) != count*w*6:
+                    raise OSError("Incomplete N7 tile")
+                if tile_width != w:
+                    pad = bytes(6*(tile_width-w))
+                    raw = b"".join(raw[x:x+w*6]+pad for x in range(0,len(raw),w*6))
+                raw += bytes((rows-count)*tile_width*6)
+                if i == first:
+                    output.seek(offsets[i])
+                    output.truncate()
+                offsets[i] = output.tell()
+                tile = encode_rgb16(raw, tile_width, rows)
+                lengths[i] = output.write(tile)
+                if not tile or lengths[i] != len(tile):
+                    raise OSError("Incomplete compressed N7 tile")
             preview_start = output.tell()
             private_offset = preview_start + jpeg_size
             if private_offset + (private_offset % 2) + len(lens_data) >= 2**32:
@@ -360,7 +362,9 @@ def finish(dest, reference, preview, spec, lens_data=b"", streamed=None, *, guar
                 raise ValueError("N7 DNG preview verification failed")
             if (main.tags[270].value != description or raw.subfiletype != 0
                     or main.tags[274].value != orientation or main.tags[305].value != "JCam N7 V5"
-                    or raw.shape != (h, w, 3) or raw.bitspersample != 16 or raw.photometric != 34892
+                    or raw.shape != (h, tile_width, 3) or raw.bitspersample != 16 or raw.photometric != 34892
+                    or not raw.is_tiled or raw.tilewidth != tile_width or raw.tilelength != rows
+                    or raw.tags[50829].value != (0, 0, h, w)
                     or raw.compression != 7 or raw.dataoffsets != tuple(offsets)
                     or raw.databytecounts != tuple(lengths) or raw.tags[50717].value != (white,) * 3
                     or raw.tags[50714].value != (black, 1) * 3
@@ -370,7 +374,7 @@ def finish(dest, reference, preview, spec, lens_data=b"", streamed=None, *, guar
             _unchanged(guards)
         commit_primary(dest.parent, packed, spec)
         packed.replace(dest)
-    print(f"N7_DNG {w}x{h} linear RGB16 lossless JPEG, {len(offsets)} strips, "
+    print(f"N7_DNG {w}x{h} linear RGB16 lossless JPEG, {len(offsets)} tiles, "
           f"{dest.stat().st_size} bytes, lens metadata {len(lens_data)} bytes", flush=True)
 
 
@@ -388,10 +392,12 @@ def write_header(output, w, h, pw, ph, start, black, white, orientation, identit
         50730: field(10, round(baseline * 1_000_000), 1_000_000),
         50970: field(4, 2),
     })
-    raw = image_fields(w, h, 16, 34892, 7, rows, offsets, lengths)
-    if black == 512:
-        raw[322] = field(4, (w + 15) & ~15)
-        raw[323], raw[324], raw[325] = raw.pop(278), raw.pop(273), raw.pop(279)
+    # LibRaw 0.22.2 wraps each decoded JPEG row at ImageWidth. Include
+    # horizontal padding in the stored raster and crop it with ActiveArea.
+    tile_width = (w + 15) & ~15
+    raw = image_fields(tile_width, h, 16, 34892, 7, rows, offsets, lengths)
+    raw[322] = field(4, tile_width)
+    raw[323], raw[324], raw[325] = raw.pop(278), raw.pop(273), raw.pop(279)
     raw.update({
         254: field(4, 0), 50713: field(3, 1, 1),
         50714: field(5, black, 1, black, 1, black, 1),
@@ -408,7 +414,7 @@ def write_header(output, w, h, pw, ph, start, black, white, orientation, identit
     else:
         # DNG permits LinearRaw in IFD0. Do not invent a thumbnail or leave
         # YCbCr metadata / a dangling SubIFD on the camera-linear raster.
-        for code in (330, 530, 531):
+        for code in (273, 278, 279, 330, 530, 531):
             del main[code]
         main.update(raw)
         raw_ifd = b""

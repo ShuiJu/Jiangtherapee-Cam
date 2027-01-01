@@ -35,6 +35,7 @@ final class DngRecovery {
     }
 
     static void retire(File dir) {
+        FusionJpeg.release(dir);
         try {
             Job task=candidates.remove(dir);
             if (task!=null && !task.stopping()) {

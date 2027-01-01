@@ -261,8 +261,3 @@ class NanoArchive {
     native void collect(File job, float[] profile, JSONObject measurements);
     native File input(int index, File target, boolean first) throws IOException;
 }
-
-class JCamSeed {
-    static native File select(Context context, String token);
-    static native void rejectNight();
-}

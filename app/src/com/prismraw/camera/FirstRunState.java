@@ -42,11 +42,11 @@ final class FirstRunState {
     synchronized boolean nanoCpu() { return nanoCpu; }
     synchronized boolean cpu() { return nanoCpu || state(Backend.NIGHT_CPU)==State.READY; }
     synchronized boolean ready(int mode) {
-        return mode==10 ? nanoReady() : mode==11 && nightReady();
+        return CaptureUiPolicy.nano(mode) ? nanoReady() : mode==11 && nightReady();
     }
     synchronized boolean running() { return running; }
     synchronized boolean waiting(int mode) {
-        return (mode==10 && nanoPending) || (mode==11 && nightPending);
+        return (CaptureUiPolicy.nano(mode) && nanoPending) || (mode==11 && nightPending);
     }
     synchronized int step() { return nanoPending ? (frameCheck ? 1 : 0) : nightPending ? 2 : 3; }
     synchronized void frame() {
@@ -57,6 +57,11 @@ final class FirstRunState {
     }
 
     // Reserve work before starting a thread. Retry only unresolved modes, never a healthy lane.
+    synchronized void reset() {
+        if(running) throw new IllegalStateException("正在准备拍摄");
+        java.util.Arrays.fill(states,State.UNPREPARED);
+        nanoCpu=started=frameCheck=nanoPending=nightPending=false;
+    }
     synchronized boolean begin(boolean retry) {
         if (running || started && !retry || nanoReady() && nightReady()) return false;
         started=running=true;
@@ -69,10 +74,10 @@ final class FirstRunState {
     // Mode selection owns preparation. A selected mode never starts the other
     // backend lane as incidental launch work.
     synchronized boolean beginMode(int mode, boolean retry) {
-        if (mode!=10 && mode!=11 || running || ready(mode)) return false;
+        if (!CaptureUiPolicy.burst(mode) || running || ready(mode)) return false;
         started=true;
         running=true;
-        nanoPending=mode==10 && !nanoReady();
+        nanoPending=CaptureUiPolicy.nano(mode) && !nanoReady();
         nightPending=mode==11 && !nightReady();
         frameCheck=false;
         return nanoPending || nightPending;
@@ -95,7 +100,7 @@ final class FirstRunState {
 
     void prepare(Setup setup, int mode) {
         try {
-            if (mode==10 && waiting(10)) attempt(Backend.NANO,setup);
+            if (CaptureUiPolicy.nano(mode) && waiting(mode)) attempt(Backend.NANO,setup);
             else if (mode==11 && waiting(11) && !Thread.currentThread().isInterrupted()) {
                 boolean qnn=false;
                 try { qnn=setup.supportsHtp(); }

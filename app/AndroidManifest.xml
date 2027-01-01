@@ -1,5 +1,5 @@
 <?xml version='1.0' encoding='utf-8'?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.jcam.camera.beta" android:versionCode="87" android:versionName="0.2.2">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.jcam.camera.beta" android:versionCode="88" android:versionName="0.2.3">
   <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35" />
   <uses-permission android:name="android.permission.CAMERA" />
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />

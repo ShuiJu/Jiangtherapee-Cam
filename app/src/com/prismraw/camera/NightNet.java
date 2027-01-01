@@ -20,9 +20,12 @@ final class NightNet implements AutoCloseable {
  private static volatile FutureTask<Boolean> warming;
  private static final ThreadPoolExecutor setup=FirstRunState.accelerator, cpu=BoundedWait.lane("night-cpu");
  static File cacheDir(Context app){
-    return new File(app.getCodeCacheDir(),"night-601750-"+android.os.Build.FINGERPRINT.hashCode());
+    return CachePreferences.cache(app).model(TOKEN);
  }
- static void warm(Context c){warm(c,false);}
+ static synchronized void resetPreparation() throws IOException {
+    if(setup.getActiveCount()!=0) throw new IOException("请等准备完成后再试");
+    warming=null;
+ }
  static synchronized void warm(Context c,boolean retry){
    if(!N7Htp.supportsHtp(c)||(warming!=null&&(!retry||!warming.isDone())))return;
    Context app=c.getApplicationContext();
@@ -38,10 +41,11 @@ final class NightNet implements AutoCloseable {
      if(f==null||f.isCancelled())return false;
      return deadline.get(f);
  }
- static boolean awaitWarm(Context app)throws Exception{
-     try{return awaitWarm(new BoundedWait.Deadline(FirstRunState.hasContext(cacheDir(app))
-             ? BoundedWait.Stage.WARM : BoundedWait.Stage.HTP_COMPILE));}
-     catch(IOException|CancellationException failed){Log.w("Night20","Warm unavailable",failed);return false;}
+ private ByteBuffer source;
+ private boolean recovered;
+ private void compile(ByteBuffer model,File libs,File cache) throws Exception {
+    model.rewind();
+    open(model,libs,cache,true);
  }
  static boolean isNight(int mode){return mode==11;}
  static long limit(long safe,boolean night){return night&&safe>0&&safe<Long.MAX_VALUE/2?safe*2:safe;}
@@ -80,15 +84,12 @@ final class NightNet implements AutoCloseable {
        model=f.getChannel().map(FileChannel.MapMode.READ_ONLY,afd.getStartOffset(),afd.getLength());
     }
     long start=android.os.SystemClock.elapsedRealtime();
-    File seed=htp?JCamSeed.select(app,TOKEN):null;
-    try {open(model,libs,seed==null?cache:seed,htp);}
-    catch(RuntimeException|LinkageError failure) {
-      if(seed==null||Thread.currentThread().isInterrupted())throw failure;
-      JCamSeed.rejectNight();
-      Log.w("Night20","retry local compile",failure);
-      it=null;delegate=null;model.rewind();
-      open(model,libs,cache,true);
-    }
+    if(htp) {
+       if(!TOKEN.equals(HtpCache.token("nt",model))) throw new IOException("Night model identity changed");
+       CachePreferences.cache(app).migrate(new File(app.getCodeCacheDir(),"night-601750-"+android.os.Build.FINGERPRINT.hashCode()),TOKEN);
+       source=model;
+       HtpCache.recover(cache,()->{compile(model,libs,cache);return null;});
+    } else open(model,libs,cache,false);
     Log.i("Night20",backend()+" ready ms="+(android.os.SystemClock.elapsedRealtime()-start));
  }
  NightNet(ByteBuffer model,File libs,File cache)throws Exception{open(model,libs,cache,true);}
@@ -139,10 +140,20 @@ final class NightNet implements AutoCloseable {
     catch(InterruptedException interrupted){Thread.currentThread().interrupt();}
     catch(TimeoutException|ExecutionException error){Log.w("Night20","Backend close",error);}
  }
- private void invoke(int i,int n)throws InterruptedException{
+ private void invoke(int i,int n)throws Exception{
     if(Thread.currentThread().isInterrupted())throw new InterruptedException("Night inference cancelled");
     ByteBuffer a=(i&1)==0||buffers.second==null?buffers.first:buffers.second;
-    a.rewind();buffers.result.rewind();it.run(a,buffers.result);
+    a.rewind();buffers.result.rewind();
+    try {it.run(a,buffers.result);}
+    catch(RuntimeException|LinkageError rejected) {
+       if(delegate==null || source==null || recovered || Thread.currentThread().isInterrupted())throw rejected;
+       recovered=true;
+       releaseBackend();
+       File cache=cacheDir(app);
+       HtpCache.remove(cache);
+       compile(source,new File(app.getApplicationInfo().nativeLibraryDir),cache);
+       a.rewind();buffers.result.rewind();it.run(a,buffers.result);
+    }
     if(Thread.currentThread().isInterrupted())throw new InterruptedException("Night inference cancelled");
     if(progress!=null)progress.update(i+1,n);
  }
@@ -234,16 +245,16 @@ final class NightNet implements AutoCloseable {
  }
  static NightNet load(Context c,N7CaptureDiagnostics diag)throws Exception{
     NightNet net=null;
-    boolean useHtp=N7Htp.supportsHtp(c)&&(warming==null?setup.getActiveCount()==0:awaitWarm(c));
-    BoundedWait.Deadline deadline=new BoundedWait.Deadline(BoundedWait.Stage.BACKEND);
+    boolean useHtp=N7Htp.supportsHtp(c);
+    BoundedWait.Deadline deadline=new BoundedWait.Deadline(BoundedWait.Stage.HTP_COMPILE);
     if(useHtp)try{
        net=prepare(c,true,deadline);
     }catch(InterruptedException interrupted){throw interrupted;}
     catch(Exception|LinkageError error){
-       if(setup.getActiveCount()!=0)warming=null; // Skip a still-blocked lane on the next job.
+
        Log.w("Night20","HTP unavailable",error);
     }
-    if(net==null){diag.stage("Night · CPU");net=prepare(c,false,deadline);}
+    if(net==null){diag.stage("Night · CPU");net=prepare(c,false);}
     net.diagnostics=diag;
     return net;
  }

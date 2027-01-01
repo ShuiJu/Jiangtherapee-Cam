@@ -6,7 +6,7 @@ import static com.prismraw.camera.CaptureBudget.*;
 /** Labels and admission policy shared by the camera sheet and shutter. */
 final class CameraAdvice {
     static Mode mode(int mode) {
-        return mode==10 ? Mode.NANO : mode==11 ? Mode.NIGHT : Mode.SINGLE_RAW;
+        return CaptureUiPolicy.nano(mode) ? Mode.NANO : mode==11 ? Mode.NIGHT : Mode.SINGLE_RAW;
     }
 
     static String af(PointAfController.State state, boolean continuous, boolean manual) {

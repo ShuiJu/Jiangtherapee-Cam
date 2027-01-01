@@ -2021,10 +2021,10 @@
     :cond_0
     :goto_0
     :try_start_5
-    invoke-static {v4}, Lcom/prismraw/camera/N7Job;->warm(Ljava/io/File;)V
+
 
     .line 147
-    invoke-static {v15, v1}, Lcom/prismraw/camera/N7Htp;->prewarm(Landroid/content/Context;Ljava/util/function/Consumer;)V
+
 
     .line 148
     iget-object v2, v5, Lcom/prismraw/camera/JsrSfBurst;->frames:[Lcom/prismraw/camera/JsrSfBurst$Frame;
@@ -5716,17 +5716,14 @@
     .line 376
     iget-object p4, p0, Lcom/prismraw/camera/JsrSfBurst;->n7AutoEv:Ljava/lang/Double;
 
-    if-eqz p4, :cond_2
-
+    move-object p0, p1
+    if-eqz p4, :matrix
     .line 377
-    const-string p4, "autoEv"
-
-    iget-object p0, p0, Lcom/prismraw/camera/JsrSfBurst;->n7AutoEv:Ljava/lang/Double;
-
-    invoke-virtual {p1, p4, p0}, Lorg/json/JSONObject;->put(Ljava/lang/String;Ljava/lang/Object;)Lorg/json/JSONObject;
-
+    const-string p0, "autoEv"
+    invoke-virtual {p1, p0, p4}, Lorg/json/JSONObject;->put(Ljava/lang/String;Ljava/lang/Object;)Lorg/json/JSONObject;
     move-result-object p0
 
+    :matrix
     new-instance p4, Lorg/json/JSONArray;
 
     invoke-direct {p4, p2}, Lorg/json/JSONArray;-><init>(Ljava/lang/Object;)V

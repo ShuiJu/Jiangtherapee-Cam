@@ -15,6 +15,7 @@ import static com.prismraw.camera.CameraEngine.Lens;
 final class PowerPanel {
     private final MainActivity a;
     private final SharedPreferences prefs;
+    private final InstantPreview.Framing framing=new InstantPreview.Framing();
     private final TextView focus;
     private final LinearLayout badges;
     private final ThemePalette colors;
@@ -381,8 +382,8 @@ final class PowerPanel {
     }
 
     private Job job(int mode) {
-        return PowerInventory.job(mode,mode==10 || mode==11 ? a.powerFrames(mode) : 1,
-                mode==10 && DngFirst.enabled(a));
+        return PowerInventory.job(mode,CaptureUiPolicy.burst(mode) ? a.powerFrames(mode) : 1,
+                CaptureUiPolicy.nano(mode) && DngFirst.enabled(a));
     }
 
     private static String refusal(Selection s) {
@@ -393,7 +394,7 @@ final class PowerPanel {
         if (cameraProblem!=null && (a.power==null || cameraProblem!=a.power.planRefusal))
             return cameraProblem;
         if (a.lens==null || a.power.inventory==null) return "等待镜头就绪";
-        if (mode==10 || mode==11) {
+        if (CaptureUiPolicy.burst(mode)) {
             GalleryThumbnails.trim();
             if (mode==11) N7Htp.trimForNight();
             else NightNet.trimIdle();
@@ -494,7 +495,6 @@ final class PowerPanel {
         a.power.clear();
         a.power.update();
         a.power.flash.configureSoon();
-        if (CaptureUiPolicy.burst(a.captureMode)) FirstRun.select(a,a.captureMode);
         if (a.power.area!=AfAreaMode.WIDE_AUTO && !a.manualFocus) {
             CameraEngine e=a.engine;
             CameraPower.Opened current=e.power.opened;
@@ -522,7 +522,7 @@ final class PowerPanel {
     }
 
     private boolean prepared() {
-        return FirstRun.ready(a.captureMode) && (a.captureMode!=10 || N7Htp.ready());
+        return FirstRun.ready(a.captureMode);
     }
 
     private Boolean lastShutterReady;
@@ -599,14 +599,16 @@ final class PowerPanel {
         SingleDng.controls(enabled);
         boolean busy=captureBusy(a);
         styleShutter(a,a.power!=null && a.power.shutterReady(busy,burst ? a.power.burstIssue(busy) : null));
-        String name=mode==10 ? "Nano" : "Night";
+        String name=CaptureUiPolicy.name(mode);
         a.shutter.setContentDescription(burst ? name+" 连拍并合成" : mode==7 ? "拍摄夜景" :
                 mode==9 ? "拍摄 SuperRAW" : "拍摄并保存原始 DNG");
         a.n7Bar.setVisibility(burst ? View.VISIBLE : View.GONE);
         if (burst && captured>=0) {
-            int count=a.powerFrames(mode);
+            BurstArm shot=a.engine==null ? null : a.engine.power.burstArm;
+            int count=shot!=null && shot.mode==mode ? shot.target : a.powerFrames(mode);
+            count=Math.max(captured,count);
             a.n7Bar.getBackground().setLevel(captured*10000/count);
-            String progress="请稳住手机 · "+captured+"/"+count;
+            String progress=name+" · 请稳住手机 · "+captured+"/"+count;
             a.n7Bar.setText(progress);
             a.n7Bar.setContentDescription(progress);
         }
@@ -634,8 +636,8 @@ final class PowerPanel {
         styleShutter(a,ready);
         if (!CaptureUiPolicy.burst(a.captureMode)) return 0;
         if (!a.burstBusy()) {
-            String name=a.captureMode==10 ? "Nano" : "Night";
-            boolean preparing=FirstRun.waiting(a.captureMode) || a.captureMode==10 && N7Htp.preparing()
+            String name=CaptureUiPolicy.name(a.captureMode);
+            boolean preparing=FirstRun.waiting(a.captureMode)
                     || !sessionReady() && planRefusal==null &&
                     a.n7Installed && a.engine!=null && a.engine.n7StreamProblem==null;
             boolean lowMemory=issue!=null && issue.startsWith(CameraAdvice.reason(CaptureBudget.Reason.PEAK_MEMORY));
@@ -688,7 +690,7 @@ final class PowerPanel {
     }
 
     static boolean outputs(MainActivity a) {
-        if (!a.power.flash.enabled() && a.captureMode!=10 && a.captureMode!=11) return false;
+        if (!a.power.flash.enabled() && !CaptureUiPolicy.burst(a.captureMode)) return false;
         a.power.toast("当前模式自动选择 RAW 输出");
         return true;
     }
@@ -768,8 +770,8 @@ final class PowerPanel {
             String rate=!supported ? "当前镜头或输出不支持 60 FPS。" :
                     "手动曝光超过 16.7 ms 时降至 30 FPS。"+
                     (fastRaw ? "" : "60 FPS 取景时暂停零延迟快门。");
-            note.setText("真实曝光开启时取消单帧 A 安全快门上限并关闭预览数码增益；关闭后保留 1/f 安全快门，并对直出 JPEG 自动补回欠曝亮度（不动 RAW）。\n"+
-                    rate+"\n关闭曝光预览会停用零延迟快门。Nano 和 Night 仅在就绪后可拍摄。");
+            note.setText("真实曝光开启时取消单帧 A、Nano 和 Nano HDR 的安全快门上限并关闭预览数码增益；关闭后保留 1/f 安全快门，并对直出 JPEG 自动补回欠曝亮度（不动 RAW）。\n"+
+                rate+"\n关闭曝光预览会停用零延迟快门。Nano、Nano HDR 和 Night 仅在就绪后可拍摄。");
         };
         refresh.run();
         trueExp.setOnCheckedChangeListener((v,on)->{
@@ -845,6 +847,10 @@ final class PowerPanel {
         }
         a.startActivity(next.setData(saved.uri));
     }
+    static void framing(MainActivity a,TextureView view,int style,int stock) {
+        if (a.power!=null) a.power.framing.select(view,style,stock,a.engine);
+    }
+
     private void colorOptions(LinearLayout body) {
         LinearLayout card=section(body,"色彩校准");
         String key=CaptureColor.key(a.engine);
@@ -869,11 +875,18 @@ final class PowerPanel {
         refresh.run();
         active.setOnCheckedChangeListener((v,on)->{
             ColorCalibration p=CaptureColor.load(prefs,key);
-            if (p!=null && p.enabled!=on) prefs.edit().putString(key,p.enabled(on).json()).apply();
+            if (p!=null && p.enabled!=on) {
+                prefs.edit().putString(key,p.enabled(on).json()).apply();
+                framing.refresh(a.engine);
+            }
         });
         clear.setOnClickListener(v->new android.app.AlertDialog.Builder(a,Ui.alertTheme(a))
                 .setMessage("清除当前镜头的色彩校准？").setNegativeButton("取消",null)
-                .setPositiveButton("清除",(d,i)->{ prefs.edit().remove(key).apply(); refresh.run(); }).show());
+                .setPositiveButton("清除",(d,i)->{
+                    prefs.edit().remove(key).apply();
+                    refresh.run();
+                    framing.refresh(a.engine);
+                }).show());
         xmp.setOnClickListener(v->CalibrationActivity.open(a,key,true));
         chart.setOnClickListener(v->CalibrationActivity.open(a,key,false));
         Ui.line(card,colors.divider);
