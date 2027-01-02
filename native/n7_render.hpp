@@ -49,17 +49,21 @@ public:
         std::memcpy(&meterSamples, data.data()+8, 4);
         if (!(std::isfinite(exposure) && exposure > 0.f)) exposure = fallback;
         if (data.size() == 12) return;
-        if (data.size() < 16 || be32(data.data()+12) != 4)
+        readMaps(data.data()+12,data.size()-12);
+    }
+
+    void readMaps(const uint8_t* data,size_t size) {
+        if (size < 4 || be32(data) != 4)
             throw std::runtime_error("Invalid N7 lens shading list");
-        size_t offset = 16;
+        size_t offset = 4;
         for (unsigned i = 0; i < 4; ++i) {
-            if (data.size()-offset < 16 || be32(data.data()+offset) != 9)
+            if (size-offset < 16 || be32(data+offset) != 9)
                 throw std::runtime_error("Invalid N7 lens shading opcode");
-            const size_t bytes = be32(data.data()+offset+12);
+            const size_t bytes = be32(data+offset+12);
             offset += 16;
-            if (bytes < 76 || data.size()-offset < bytes)
+            if (bytes < 76 || size-offset < bytes)
                 throw std::runtime_error("Incomplete N7 lens shading map");
-            const auto* body = data.data()+offset;
+            const auto* body = data+offset;
             const unsigned y = be32(body), x = be32(body+4);
             const unsigned rows = be32(body+32), cols = be32(body+36);
             const auto sy = bigEndian<double>(body+40), sx = bigEndian<double>(body+48);
@@ -79,7 +83,16 @@ public:
             addMap(2*y+x,rows,cols,sy,sx,oy,ox,values);
             offset += bytes;
         }
-        if (offset != data.size()) throw std::runtime_error("Unexpected N7 lens shading bytes");
+        if (offset != size) throw std::runtime_error("Unexpected N7 lens shading bytes");
+    }
+
+    float phaseGain(unsigned phase,unsigned x,unsigned y) const {
+        const auto& map=maps[phase];
+        if (!map.rows) return 1.f;
+        double pos=std::clamp((((y+.5)/height)-map.origin)/map.spacing,0.,double(map.rows-1));
+        unsigned top=unsigned(pos), bottom=std::min(top+1,map.rows-1);
+        const float a=map.horizontal[size_t(top)*width+x];
+        return a+(map.horizontal[size_t(bottom)*width+x]-a)*float(pos-top);
     }
 
     void addMap(unsigned phase, unsigned rows, unsigned cols, double sy, double sx,

@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -23,6 +24,85 @@ N7 = "libJCamN7.so"
 LIB = "lib/arm64-v8a/"
 QNN = json.loads((ROOT / "third_party/qnn-runtime.json").read_text("utf8"))
 EXTRA = {LIB + name: sha for name, sha in QNN["libraries"].items()}
+VERSION_NAME = re.compile(r'(android:versionName=")([^"]+)(")')
+VERSION_CODE = re.compile(r'(android:versionCode=")([0-9]+)(")')
+SEMVER = re.compile(r'^(\d+)\.(\d+)\.(\d+)$')
+
+
+def manifest_version(xml):
+    name = VERSION_NAME.search(xml)
+    code = VERSION_CODE.search(xml)
+    check(name and code, "Manifest is missing version metadata")
+    clean = re.split(r"-dev(?:\.|$)", name.group(2), maxsplit=1)[0]
+    semver = SEMVER.fullmatch(clean)
+    check(semver, f"Unsupported version name: {name.group(2)}")
+    return clean, int(code.group(2)), tuple(map(int, semver.groups()))
+
+
+def formal_release_manifest():
+    """Return the nearest exact vMAJOR.MINOR.PATCH manifest when tags exist."""
+    try:
+        tag = subprocess.check_output(
+            ["git", "describe", "--tags", "--match", "v[0-9]*.[0-9]*.[0-9]*", "--abbrev=0"],
+            cwd=ROOT, text=True, stderr=subprocess.DEVNULL,
+        ).strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    if not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
+        return None
+    try:
+        return subprocess.check_output(
+            ["git", "show", f"{tag}:app/AndroidManifest.xml"],
+            cwd=ROOT, text=True, stderr=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
+def resolve_dev_version(source_xml, release_xml):
+    """Resolve a paired next version from the tagged release baseline."""
+    current_name, current_code, current_semver = manifest_version(source_xml)
+    if release_xml is None:
+        # Shallow clones have no tag provenance. The checked-in clean manifest is
+        # the explicit next-version source of truth in that case.
+        return current_name, current_code
+    _, released_code, released_semver = manifest_version(release_xml)
+    major, minor, patch = released_semver
+    next_semver = (major, minor, patch + 1)
+    next_name, next_code = f"{major}.{minor}.{patch + 1}", released_code + 1
+    # A source manifest may have pre-incremented either field. Normalize both
+    # fields to the paired next value so one cannot lag the released baseline.
+    if current_semver <= released_semver or current_semver == next_semver:
+        check(current_semver >= released_semver and current_code >= released_code,
+              "Manifest version is behind the latest formal release tag")
+        check(current_semver <= next_semver and current_code <= next_code,
+              "Manifest version metadata is inconsistent")
+        return next_name, next_code
+    check(current_code > next_code, "Manifest version code lags its version name")
+    return current_name, current_code
+
+
+def development_manifest(target):
+    """Write a throwaway dev manifest with the current checkout identity."""
+    source = ROOT / "app/AndroidManifest.xml"
+    xml = source.read_text("utf8")
+    release_xml = formal_release_manifest()
+    if release_xml is None:
+        print("No reachable formal release tag; using the clean manifest as the next dev baseline")
+    base, code = resolve_dev_version(xml, release_xml)
+    sha = subprocess.check_output(
+        ["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, text=True
+    ).strip()
+    check(re.fullmatch(r"[0-9a-f]+", sha) is not None, "Invalid git revision")
+    name = VERSION_NAME.search(xml)
+    version_code = VERSION_CODE.search(xml)
+    check(name and version_code, "Manifest is missing version metadata")
+    check("-dev" not in name.group(2), "Release manifest must not contain a dev suffix")
+    dev_name = f"{base}-dev.{sha}"
+    xml = VERSION_NAME.sub(lambda match: match.group(1) + dev_name + match.group(3), xml, count=1)
+    xml = VERSION_CODE.sub(lambda match: match.group(1) + str(code) + match.group(3), xml, count=1)
+    target.write_text(xml, encoding="utf8")
+    return target
 
 
 def qnn_additions(runtime):
@@ -131,7 +211,9 @@ def build(args, spec):
     args.check_release = False
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=args.out.parent.resolve()) as tmp:
-        assemble(args, Path(tmp), qnn_additions(args.runtime_apk))
+        tmp = Path(tmp)
+        args.manifest = development_manifest(tmp / "AndroidManifest.xml")
+        assemble(args, tmp, qnn_additions(args.runtime_apk))
 
 
 def main():

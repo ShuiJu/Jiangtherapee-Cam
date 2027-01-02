@@ -19,6 +19,9 @@ public final class ProcessingService extends Service {
     private static boolean starting;
     private static Runnable delayedRaw;
 
+    // Read on the same main looper as begin/finish. JTL exports are outside Processing.live.
+    static boolean exporting() { return jobs.exporting(); }
+
     static void begin(Context app,String id,Kind kind) {
         MAIN.post(()->{
             Change change=jobs.begin(id,kind);

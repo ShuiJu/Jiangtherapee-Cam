@@ -13,16 +13,14 @@ import org.json.JSONObject;
 
 /** Everything below the render boundary owns only the finished bitmap and immutable shot data. */
 final class CaptureJpeg {
-    private static native boolean encode420(Bitmap image,String path);
+    private static native boolean encode420(Bitmap image,String path,boolean mono);
     private static volatile boolean hasEncoder=true;
 
-    private static void compress(Bitmap image,File file,boolean direct) throws IOException {
-        // Only renderCapture guarantees opaque RGBA. Keep editor and film exports
-        // on the platform path, including their color-space handling.
+    private static void compress(Bitmap image,File file,boolean direct,boolean mono) throws IOException {
         if (direct && hasEncoder && image.getConfig()==Bitmap.Config.ARGB_8888 &&
                 image.getColorSpace()!=null && image.getColorSpace().isSrgb() && CaptureColor.NativeLook.available) {
             try {
-                if (encode420(image,file.getPath())) {
+                if (encode420(image,file.getPath(),mono)) {
                     Log.i("JCamColor","JPEG encoder=turbo420");
                     return;
                 }
@@ -35,17 +33,18 @@ final class CaptureJpeg {
     }
 
     static void write(RawRenderPipeline owner,Context context,String name,Uri source,EditRecipe recipe,
-                      Bitmap image,float ev,RenderPipeline.Callback callback,long start,double meter,boolean capture) {
+                      Bitmap image,float ev,RenderPipeline.Callback callback,long start,double meter,boolean capture,
+                      JSONObject metadata) {
         SingleDng.encode(context,image.getAllocationByteCount(),()->{
             Uri output;
             try {
-                output=publish(context,name,source,image,capture,recipe.mode==0);
+                output=publish(context,name,source,image,capture,recipe,ev,metadata);
                 JSONObject audit=new JSONObject().put("source",source.toString()).put("output",output.toString())
                         .put("mode",recipe.mode).put("recipe",recipe.toJson(source.toString()))
                         .put("elapsedMs",(SystemClock.elapsedRealtimeNanos()-start)/1e6)
                         .put("embeddedIcc",true).put("sourceUnmodified",true);
                 boolean fast=capture && recipe.mode==0;
-                if (fast) audit.put("renderer","s5m2x").put("renderEv",ev).put("autoMeter",!Double.isFinite(meter));
+                if (fast) audit.put("renderer","s5m2x").put("renderEv",ev).put("autoMeter",Double.isFinite(meter));
                 RawStore.audit(context,"last-render.json",audit);
                 if (capture) Log.i("JCamCapture","JPEG_SAVED "+name+" source="+source+" output="+output+
                         (fast?" renderer=s5m2x ev="+ev:""));
@@ -60,19 +59,21 @@ final class CaptureJpeg {
         });
     }
 
-    private static Uri publish(Context context,String name,Uri source,Bitmap image,boolean capture,boolean direct) throws Exception {
+    private static Uri publish(Context context,String name,Uri source,Bitmap image,boolean capture,EditRecipe recipe,
+                               float ev,JSONObject metadata) throws Exception {
         File file=File.createTempFile("jcam-export-",".jpg",context.getCacheDir());
         try {
             long started=SystemClock.elapsedRealtime();
-            compress(image,file,capture && direct);
+            compress(image,file,capture,recipe.mode==2);
             CaptureColor.logStage("compress",started);
             Bitmap thumbnail=capture ? GalleryThumbnails.snapshot(image) : null;
             image.recycle();
-            return publishEncoded(context,name,source,file,thumbnail,1);
+            UltraHdr hdr=capture ? CaptureGain.single(context,source,file,metadata,recipe,ev) : null;
+            return publishEncoded(context,name,source,file,thumbnail,1,hdr);
         } finally { file.delete(); }
     }
 
-    static Uri publishEncoded(Context context,String name,Uri source,File file,Bitmap thumbnail,int orientation) throws Exception {
+    static Uri publishEncoded(Context context,String name,Uri source,File file,Bitmap thumbnail,int orientation,UltraHdr hdr) throws Exception {
         byte[] exif=DngGuard.rawExif(file,context,source,orientation);
         long t=SystemClock.elapsedRealtime();
         ContentResolver resolver=context.getContentResolver();
@@ -86,13 +87,22 @@ final class CaptureJpeg {
         boolean published=false;
         try {
             byte[] profile=FilmEngine.asset(context,"srgb.icc");
-            try (InputStream in=new BufferedInputStream(new FileInputStream(file));
-                 OutputStream out=resolver.openOutputStream(output,"w")) {
-                if (out==null) throw new IOException("JPEG open failed");
-                long copy=SystemClock.elapsedRealtime();
-                JpegProfile.publish(in,out,profile,exif);
-                CaptureColor.logStage("replace",copy);
+            long copy=SystemClock.elapsedRealtime();
+            for (;;) {
+                // Truncate any partial HDR index or gain image before retrying the SDR spool.
+                try (InputStream in=new BufferedInputStream(new FileInputStream(file));
+                     OutputStream out=resolver.openOutputStream(output,"wt")) {
+                    if (out==null) throw new IOException("JPEG open failed");
+                    JpegProfile.publish(in,out,profile,exif,hdr,file.length());
+                    break;
+                } catch (IOException | RuntimeException | LinkageError | OutOfMemoryError failure) {
+                    if (hdr==null) throw failure;
+                    hdr=null;
+                    Log.w("JCamCapture","Ultra HDR write failed, retrying SDR",failure);
+                }
             }
+            Log.i("JCamCapture","JPEG ultraHdr="+(hdr!=null));
+            CaptureColor.logStage("replace",copy);
             values.clear();
             values.put("is_pending",0);
             if (resolver.update(output,values,null,null)!=1) throw new IOException("JPEG publish failed");

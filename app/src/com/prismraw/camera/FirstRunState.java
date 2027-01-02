@@ -44,6 +44,10 @@ final class FirstRunState {
     synchronized boolean ready(int mode) {
         return CaptureUiPolicy.nano(mode) ? nanoReady() : mode==11 && nightReady();
     }
+    synchronized void contextLost(int mode) {
+        if (CaptureUiPolicy.nano(mode) && nanoReady() && !nanoCpu) states[Backend.NANO.ordinal()]=State.FAILED;
+        if (mode==11 && state(Backend.NIGHT_HTP)==State.READY) states[Backend.NIGHT_HTP.ordinal()]=State.FAILED;
+    }
     synchronized boolean running() { return running; }
     synchronized boolean waiting(int mode) {
         return (CaptureUiPolicy.nano(mode) && nanoPending) || (mode==11 && nightPending);

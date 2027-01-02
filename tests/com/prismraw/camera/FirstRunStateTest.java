@@ -76,12 +76,22 @@ public final class FirstRunStateTest {
         assert s.state(NIGHT_HTP)==READY && s.state(NIGHT_CPU)==UNPREPARED;
         assert s.quiet(true,false) && !s.quiet(false,false) && !s.quiet(true,true);
         assert !s.begin(true) && fast.nanos==1 && fast.warms==1 && fast.cpus==0;
+        s.contextLost(12);
+        assert !s.ready(10) && !s.ready(12) && s.ready(11) && s.beginMode(12,true);
+        s.prepare(fast,12);
+        assert s.ready(10) && s.ready(12) && fast.nanos==2 && fast.warms==1;
+        s.contextLost(11);
+        assert s.ready(12) && !s.ready(11) && s.beginMode(11,true);
+        s.prepare(fast,11);
+        assert s.ready(11) && fast.nanos==2 && fast.warms==2;
 
         Fake fallback=new Fake();
         fallback.slowWarm=true;
         fallback.run(false);
         assert fallback.state.state(NIGHT_HTP)==TIMED_OUT && fallback.state.state(NIGHT_CPU)==READY;
         assert fallback.state.cpu() && !fallback.state.quiet(true,false) && fallback.failures==1;
+        fallback.state.contextLost(11);
+        assert fallback.state.ready(11);
 
         Fake hdr=new Fake();
         assert hdr.state.beginMode(12,false);

@@ -1228,13 +1228,15 @@
     iget-object v4, v1, Lcom/prismraw/camera/RawRenderPipeline;->context:Landroid/content/Context;
     move-object/from16 v6, p1
     move-object v7, v0
+    iget-object v10, v1, Lcom/prismraw/camera/RawRenderPipeline;->metadata:Lorg/json/JSONObject;
+    move-object/from16 v16, v10
     move-object v10, v2
     move-wide/from16 v13, p4
     const/4 v15, 0x0
     if-eqz p3, :publish
     const/4 v15, 0x1
     :publish
-    invoke-static/range {v3 .. v15}, Lcom/prismraw/camera/CaptureJpeg;->write(Lcom/prismraw/camera/RawRenderPipeline;Landroid/content/Context;Ljava/lang/String;Landroid/net/Uri;Lcom/prismraw/camera/EditRecipe;Landroid/graphics/Bitmap;FLcom/prismraw/camera/RenderPipeline$Callback;JDZ)V
+    invoke-static/range {v3 .. v16}, Lcom/prismraw/camera/CaptureJpeg;->write(Lcom/prismraw/camera/RawRenderPipeline;Landroid/content/Context;Ljava/lang/String;Landroid/net/Uri;Lcom/prismraw/camera/EditRecipe;Landroid/graphics/Bitmap;FLcom/prismraw/camera/RenderPipeline$Callback;JDZLorg/json/JSONObject;)V
     :end_render
     .catch Ljava/lang/Exception; {:try_render .. :end_render} :failed
     .catch Ljava/lang/LinkageError; {:try_render .. :end_render} :failed

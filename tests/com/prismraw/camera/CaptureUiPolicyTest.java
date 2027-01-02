@@ -9,13 +9,13 @@ public final class CaptureUiPolicyTest {
         check(name(10).equals("Nano") && name(12).equals("Nano HDR"));
         check(!autoArm(12,10,true,true,true,true,true,null));
         for (int mode:new int[]{10,11,12}) {
-            for (int mask=0;mask<32;mask++) {
-                String result=refusal(mode,(mask&1)!=0,(mask&2)!=0,(mask&4)!=0,(mask&8)!=0,
-                        (mask&16)!=0 ? "不支持" : null);
-                check((result==null)==(mask==7));
+            for (int mask=0;mask<16;mask++) {
+                String result=refusal(mode,(mask&1)!=0,(mask&2)!=0,(mask&4)!=0,
+                        (mask&8)!=0 ? "不支持" : null);
+                check((result==null)==(mask==3));
             }
         }
-        check(refusal(0,false,false,false,true,"error")==null);
+        check(refusal(0,false,false,true,"error")==null);
         for (int mode:new int[]{10,11,12}) {
             for (int mask=0;mask<128;mask++) {
                 boolean ready=autoArm(mode,(mask&1)!=0 ? mode : 21-mode,(mask&2)!=0,(mask&4)!=0,
@@ -29,6 +29,7 @@ public final class CaptureUiPolicyTest {
             boolean ready=shutterReady((mask&1)!=0,(mask&2)!=0,(mask&4)!=0,(mask&8)!=0,
                     (mask&16)!=0,(mask&32)!=0);
             check(ready==(mask==12 || mask==14 || mask==15));
+            check(shutterColor(ready)==(ready ? 0xffffffff : 0xff4e5056));
         }
         check(!zslAllowed(true,false,true) && !zslAllowed(false,true,false));
         check(zslAllowed(false,true,true) && zslAllowed(false,false,false));

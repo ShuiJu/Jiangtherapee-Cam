@@ -20,6 +20,7 @@ final class ProcessingKeepalive {
     }
 
     boolean active() { return !jobs.isEmpty(); }
+    boolean exporting() { return jobs.containsValue(Kind.EXPORT); }
 
     String text() {
         if (jobs.isEmpty()) return "";

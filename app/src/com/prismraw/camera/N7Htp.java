@@ -47,8 +47,7 @@ final class N7Htp {
     private volatile Session prior;
     private volatile Session frame;
     private volatile Fallback fallback;
-    // Only accessed on the inference executor.
-    private int jobs;
+    private final Usage usage = new Usage();
     private boolean flushOnIdle;
     private static boolean attemptedCacheFlush;
 
@@ -90,26 +89,70 @@ final class N7Htp {
         return engine==null ? cpuRequired : engine.fallback!=null;
     }
 
+    // Job counts belong to the inference executor. The UI may request one
+    // trim per completed burst, never for an untouched launch warmup.
+    static final class Usage {
+        private int jobs;
+        private final AtomicBoolean usedHtp = new AtomicBoolean();
+
+        boolean idle() { return jobs==0; }
+        void acquire() {
+            usedHtp.set(false);
+            jobs++;
+        }
+        boolean release(boolean htp) {
+            if (--jobs!=0) return false;
+            usedHtp.set(htp);
+            return true;
+        }
+        boolean requestTrim(int mode, CaptureBudget.Reason reason) {
+            return reason==CaptureBudget.Reason.PEAK_MEMORY && CaptureUiPolicy.nano(mode)
+                    && usedHtp.compareAndSet(true,false);
+        }
+        boolean canRestore(File prior, File frame) {
+            return idle() && prior!=null && frame!=null
+                    && FirstRunState.hasContext(prior) && FirstRunState.hasContext(frame);
+        }
+    }
+
+    // A used interpreter keeps its tensor arena resident. Only retire it on
+    // a real refusal, with both context binaries available for the next job.
+    static void trimForMemory(int mode, CaptureBudget.Reason reason) {
+        N7Htp engine=active;
+        if (engine==null || !engine.usage.requestTrim(mode,reason)) return;
+        inference.execute(() -> {
+            if (engine!=active || !engine.usage.canRestore(engine.prior.cache,engine.frame.cache)) return;
+            long before=android.os.Debug.getNativeHeapAllocatedSize();
+            engine.retireIdle();
+            Log.i(TAG,"Retired idle Nano HTP for memory nativeBytes="+before+
+                    " -> "+android.os.Debug.getNativeHeapAllocatedSize());
+        });
+    }
+
     // Night owns a different model. Retire idle Nano delegates on their EGL
     // owner, serialized with job acquisition, warmup and release.
     static void trimForNight() {
         inference.execute(() -> {
             N7Htp engine=active;
-            if (engine==null || engine.jobs!=0) return;
-            active=null;
-            for (Session session : new Session[]{engine.frame,engine.prior}) {
-                try { session.close(); }
-                catch (RuntimeException | LinkageError error) { Log.w(TAG,"Nano teardown",error); }
-            }
+            if (engine==null || !engine.usage.idle()) return;
+            engine.retireIdle();
             Log.i(TAG,"Retired idle Nano sessions for Night");
         });
+    }
+
+    private void retireIdle() {
+        active=null;
+        for (Session session : new Session[]{frame,prior}) {
+            try { session.close(); }
+            catch (RuntimeException | LinkageError error) { Log.w(TAG,"Nano teardown",error); }
+        }
     }
 
     static void clearIdle(Context app) throws Exception {
         onInference(()->{
             N7Htp engine=active;
             if(engine!=null) {
-                if(engine.jobs!=0) throw new java.io.IOException("请等合成完成后再试");
+                if(!engine.usage.idle()) throw new java.io.IOException("请等合成完成后再试");
                 active=null;
                 try {engine.frame.close();} finally {engine.prior.close();}
             }
@@ -148,7 +191,7 @@ final class N7Htp {
     static String prepareLaunch(Context app) throws Exception {
         return onInference(() -> {
             N7Htp engine=get(app);
-            if(engine.flushOnIdle && engine.jobs==0){
+            if(engine.flushOnIdle && engine.usage.idle()){
                 attemptedCacheFlush=true;
                 active=null;
                 try {engine.frame.close();} finally {engine.prior.close();}
@@ -184,7 +227,7 @@ final class N7Htp {
     static Job openJob(Context context, Consumer<Fallback> onFallback, N7CaptureDiagnostics diagnostics) throws Exception {
         Job job = onInference(() -> {
             N7Htp previous=active;
-            if(previous!=null && previous.jobs==0 && supportsHtp(context) &&
+            if(previous!=null && previous.usage.idle() && supportsHtp(context) &&
                     (previous.prior.missing() || previous.frame.missing())) {
                 active=null;
                 try {previous.frame.close();} finally {previous.prior.close();}
@@ -193,7 +236,7 @@ final class N7Htp {
             N7Htp engine = get(context);
             if (engine.fallback != null) CpuFallback.require(context);
             Job result = new Job(engine, onFallback, diagnostics);
-            engine.jobs++;
+            engine.usage.acquire();
             return result;
         });
         try {
@@ -296,8 +339,8 @@ final class N7Htp {
         void releaseAfterFusion() {
             if (!released.compareAndSet(false, true)) return;
             inference.execute(() -> {
-                if (--engine.jobs != 0 || active != engine || !engine.flushOnIdle) return;
-                if (engine.frame.backend != Backend.HTP || engine.prior.backend != Backend.HTP) return;
+                boolean htp=engine.frame.backend==Backend.HTP && engine.prior.backend==Backend.HTP;
+                if (!engine.usage.release(htp) || active!=engine || !engine.flushOnIdle || !htp) return;
                 attemptedCacheFlush = true;
                 active = null;
                 long t = SystemClock.elapsedRealtime();

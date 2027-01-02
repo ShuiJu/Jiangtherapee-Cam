@@ -32,7 +32,7 @@ def run(*args):
 def resources(args, tmp):
     out = tmp / "resources.apk"
     run(args.tools / "aapt2", "compile", "--dir", ROOT / "app/res", "-o", tmp / "res.zip")
-    manifest = ROOT / "app/AndroidManifest.xml"
+    manifest = Path(getattr(args, "manifest", ROOT / "app/AndroidManifest.xml"))
     if args.check_release:
         # The production overlay kept the 8.6 ordering of the AXML string pool.
         # Use the same version placeholder to reproduce that ordering for comparison.

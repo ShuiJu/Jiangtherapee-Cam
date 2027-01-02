@@ -7030,6 +7030,8 @@
     invoke-direct {p0}, Lcom/prismraw/camera/MainActivity;->n7ControlProblem()Ljava/lang/String;
     move-result-object v0
     if-eqz v0, :cond_5
+    const/4 v1, 0x0
+    invoke-static {p0, v1}, Lcom/prismraw/camera/PowerPanel;->styleShutter(Lcom/prismraw/camera/MainActivity;Z)V
     invoke-static {p0, v0}, Lcom/prismraw/camera/StatusNotify;->warn(Landroid/content/Context;Ljava/lang/String;)V
     return-void
 
@@ -7068,7 +7070,12 @@
     sget-object v2, Lcom/prismraw/camera/MainActivity$N7State;->ARMED:Lcom/prismraw/camera/MainActivity$N7State;
 
     if-eq v0, v2, :burst_accepted
+    # Commit a one-tap arm only after both shutter and N7 preflights succeeded.
+    sget-object v3, Lcom/prismraw/camera/MainActivity$N7State;->IDLE:Lcom/prismraw/camera/MainActivity$N7State;
+    if-eq v0, v3, :burst_arm
     return-void
+    :burst_arm
+    iput-object v2, p0, Lcom/prismraw/camera/MainActivity;->n7State:Lcom/prismraw/camera/MainActivity$N7State;
     :burst_accepted
 
     .line 767

@@ -63,8 +63,9 @@ final class FusionJpeg {
             if(!encode(look.raw.getFd(),job.getPath(),file.getPath(),spec.getInt("width"),spec.getInt("height"),
                     spec.getInt("black"),spec.getInt("scale"),(float)spec.getDouble("renderExposureScale"),matrix,phase,lut))
                 throw new IOException("Direct JPEG encoder unavailable");
+            UltraHdr hdr=CaptureGain.fusion(look.raw.getFd(),job,file,spec,matrix,phase,lut!=null && look.style==2);
             look.raw.close();
-            Uri output=CaptureJpeg.publishEncoded(app,name,saved.uri,file,null,spec.getInt("orientation"));
+            Uri output=CaptureJpeg.publishEncoded(app,name,saved.uri,file,null,spec.getInt("orientation"),hdr);
             saved.metadata.put("jpegDeferred",false).put("jpegUri",output.toString());
             if(saved.metadata.has("originalId")) DngFirst.developed(app,saved.uri,true);
             Log.i("JCamCapture","JPEG_SAVED "+name+" fused turbo420 style="+(lut==null?0:look.style)+" stock="+look.stock);

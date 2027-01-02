@@ -4,7 +4,48 @@ import static com.prismraw.camera.ShutterArm.Source.*;
 import static com.prismraw.camera.PointAfController.*;
 
 public final class ShutterArmTest {
+    private static void burstTap(int mode) {
+        ShutterArm gesture=new ShutterArm();
+        BurstArm shot=null;
+        int starts=0;
+        // A tap commits on UP. Even a second complete tap sees the accepted burst as busy.
+        for (int tap=0;tap<2;tap++) {
+            boolean busy=shot!=null;
+            String issue=CaptureUiPolicy.refusal(mode,true,true,busy,null);
+            boolean ready=CaptureUiPolicy.shutterReady(true,issue==null,true,true,busy,false);
+            assert ready==(tap==0);
+            if (issue!=null) {
+                assert issue.equals(CaptureUiPolicy.name(mode)+" 正在处理，请稍后再试");
+                continue;
+            }
+            assert gesture.begin(SCREEN,100) && !gesture.hold(150);
+            assert gesture.release(SCREEN) && !gesture.release(SCREEN);
+            assert CaptureUiPolicy.refusal(mode,true,true,false,null)==null;
+            shot=new BurstArm(mode,20);
+            shot.begin(gesture.armed(),150);
+            starts++;
+        }
+        assert starts==1 && shot.state()==BurstArm.State.COMMITTED_COLLECTING;
+
+        String memory=CameraAdvice.verdict(new CaptureBudget.Decision(
+                CaptureBudget.Reason.PEAK_MEMORY,null,1800L<<20,1700L<<20));
+        for (String problem:new String[]{memory,"缺少多帧重建组件",CpuFallback.MESSAGE}) {
+            // A previously white shutter is no authorization if preflight changes before UP.
+            assert gesture.begin(SCREEN,300) && gesture.release(SCREEN);
+            String refusal=CaptureUiPolicy.refusal(mode,true,true,false,problem);
+            assert problem.equals(refusal);
+            assert !CaptureUiPolicy.shutterReady(true,refusal==null,true,true,false,false);
+            assert !gesture.release(SCREEN) && !gesture.armed();
+        }
+        String waiting=CaptureUiPolicy.name(mode)+" 尚未就绪，请稍后再试";
+        assert waiting.equals(CaptureUiPolicy.refusal(mode,false,true,false,null));
+        assert waiting.equals(CaptureUiPolicy.refusal(mode,true,false,false,null));
+    }
+
     public static void main(String[] args) {
+        for (int mode:new int[]{10,11,12}) burstTap(mode);
+        assert CaptureUiPolicy.refusal(0,false,false,true,"burst only")==null;
+        assert CaptureUiPolicy.shutterReady(false,false,true,true,false,false);
         ShutterArm a=new ShutterArm();
         assert a.begin(SCREEN,100);
         assert !a.hold(299) && !a.armed();

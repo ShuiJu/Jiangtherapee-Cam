@@ -14,6 +14,10 @@ public final class ProcessingKeepaliveTest {
         assert jobs.begin("x",Kind.NIGHT)==UPDATE && jobs.text().equals("照片处理 · 2 项进行中");
         assert jobs.finish("n")==UPDATE && jobs.finish("n")==NONE;
         assert jobs.active() && jobs.text().equals("夜景合成 · 1 项进行中");
+        assert !jobs.exporting();
+        assert jobs.begin("e1",Kind.EXPORT)==UPDATE && jobs.begin("e2",Kind.EXPORT)==UPDATE;
+        assert jobs.exporting() && jobs.finish("e1")==UPDATE && jobs.exporting();
+        assert jobs.finish("e2")==UPDATE && !jobs.exporting();
         assert jobs.finish("x")==STOP && !jobs.active() && jobs.text().isEmpty();
         for (Kind kind:Kind.values()) {
             for (State result:new State[]{State.DONE,State.CANCELLED,State.FAILED,State.UNCERTAIN}) {

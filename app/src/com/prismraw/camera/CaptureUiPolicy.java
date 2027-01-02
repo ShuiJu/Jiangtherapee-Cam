@@ -18,13 +18,16 @@ final class CaptureUiPolicy {
         return enabled && cameraReady && !captureBusy && !flashBusy && (!burst || burstReady);
     }
 
-    static String refusal(int mode,boolean armed,boolean session,boolean prepared,boolean busy,String issue) {
+    static int shutterColor(boolean ready) { return ready ? 0xffffffff : 0xff4e5056; }
+
+    // Both IDLE and ARMED can shoot. Arming is committed only after the final click checks.
+    static String refusal(int mode,boolean session,boolean prepared,boolean busy,String issue) {
         if (!burst(mode)) return null;
         String name=name(mode);
         if (busy) return name+" 正在处理，请稍后再试";
         if (issue!=null) return issue;
         if (!session || !prepared) return name+" 尚未就绪，请稍后再试";
-        return armed ? null : "请先轻点取景框上方的 "+name+" 按钮就绪";
+        return null;
     }
 
     static boolean zslAllowed(boolean smooth,boolean fast,boolean fastRaw) {

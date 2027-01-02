@@ -69,7 +69,11 @@ final class FirstRun {
     static synchronized void select(Activity activity,int mode) {
         // A failed fallback says nothing about a fresh accelerator attempt.
         // CPU permission is still checked before opening either CPU backend.
-        if(!CaptureUiPolicy.burst(mode) || state.ready(mode))return;
+        if(!CaptureUiPolicy.burst(mode))return;
+        if(state.ready(mode)) {
+            if(ready(activity,mode))return;
+            state.contextLost(mode);
+        }
         if(task!=null && !finished) {
             queuedMode=mode==activeMode || CaptureUiPolicy.nano(mode) && CaptureUiPolicy.nano(activeMode) ? 0 : mode;
             return;
@@ -160,7 +164,13 @@ final class FirstRun {
         return mode==11 ? state.state(FirstRunState.Backend.NIGHT_CPU)==FirstRunState.State.READY
                 : CaptureUiPolicy.nano(mode) && state.nanoCpu();
     }
-    static boolean ready(int mode) { return state.ready(mode); }
+    static boolean ready(Context app,int mode) {
+        if(!state.ready(mode))return false;
+        // Warmup can outlive the contexts needed to reopen a retired HTP engine.
+        if(cpuInUse(mode))return true;
+        return CaptureUiPolicy.nano(mode) ? !N7Htp.coldHtp(app) :
+                FirstRunState.hasContext(NightNet.cacheDir(app));
+    }
     static boolean waiting(int mode) {return state.waiting(mode);}
     static boolean hold(Activity activity,int mode){
         if(!CaptureUiPolicy.burst(mode) || state.ready(mode))return false;
